@@ -8,17 +8,17 @@ use crate::error::{Error, Result};
 /// Directory inside the user's data directory. Debug builds (`cargo run`)
 /// use their own, so development never touches the real database.
 const APP_DIR: &str = if cfg!(debug_assertions) {
-    "problems-tracker-dev"
+    "upsolvep-dev"
 } else {
-    "problems-tracker"
+    "upsolvep"
 };
 
 const DB_NAME: &str = "problems.db";
 
 /// Path of the database file, creating its directory if missing.
 ///
-/// On Linux: `$XDG_DATA_HOME/problems-tracker/problems.db`, by default
-/// `~/.local/share/problems-tracker/problems.db`.
+/// On Linux: `$XDG_DATA_HOME/upsolvep/problems.db`, by default
+/// `~/.local/share/upsolvep/problems.db`.
 pub fn db_file() -> Result<PathBuf> {
     let data_dir = dirs::data_dir().ok_or(Error::NoDataDir)?;
     db_file_in(&data_dir)
@@ -55,10 +55,8 @@ mod tests {
 
     impl TempDir {
         fn new(name: &str) -> TempDir {
-            let path = std::env::temp_dir().join(format!(
-                "problems-tracker-test-{}-{name}",
-                std::process::id()
-            ));
+            let path =
+                std::env::temp_dir().join(format!("upsolvep-test-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             TempDir(path)
         }
@@ -110,6 +108,6 @@ mod tests {
     #[test]
     fn debug_builds_use_the_dev_directory() {
         // `cargo test` builds with debug assertions on.
-        assert_eq!(APP_DIR, "problems-tracker-dev");
+        assert_eq!(APP_DIR, "upsolvep-dev");
     }
 }

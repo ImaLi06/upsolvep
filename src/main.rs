@@ -14,7 +14,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("problems-tracker: {e}");
+            eprintln!("upsolvep: {e}");
             ExitCode::FAILURE
         }
     }

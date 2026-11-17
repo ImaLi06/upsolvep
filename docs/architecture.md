@@ -1,4 +1,4 @@
-# Problems Tracker — Architecture
+# upsolvep — Architecture
 
 ## Layers
 
@@ -41,13 +41,13 @@ ui::run(&mut app)    takes the terminal, runs until q, gives it back
 ```
 
 Any error is returned with `?` up to `main`, which prints
-`problems-tracker: <error>` and exits with status 1. Everything is closed when
+`upsolvep: <error>` and exits with status 1. Everything is closed when
 it goes out of scope (`Drop`); there is no explicit cleanup.
 
 ## Source layout
 
 ```
-problems-tracker-r/
+upsolvep/
 ├── Cargo.toml
 ├── docs/                    architecture, testing, scope, schema.puml
 └── src/
@@ -114,8 +114,8 @@ Tables are `STRICT` (wrong types are rejected), booleans and enums are
 
 | Build                       | File                                          |
 |-----------------------------|-----------------------------------------------|
-| debug (`cargo run`, tests)  | `<data dir>/problems-tracker-dev/problems.db` |
-| release (installed binary)  | `<data dir>/problems-tracker/problems.db`     |
+| debug (`cargo run`, tests)  | `<data dir>/upsolvep-dev/problems.db` |
+| release (installed binary)  | `<data dir>/upsolvep/problems.db`     |
 
 `<data dir>` is `$XDG_DATA_HOME` or `~/.local/share` on Linux (from the
 `dirs` crate; other systems use their own). The choice is made at compile

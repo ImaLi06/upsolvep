@@ -1,4 +1,4 @@
-# Problems Tracker — Testing
+# upsolvep — Testing
 
 ## Running
 
@@ -21,7 +21,7 @@ cargo clippy --all-targets          # --all-targets also lints the tests
 cargo test
 ```
 
-`cargo test` and `cargo clippy` do not rebuild `target/debug/problems-tracker-r`.
+`cargo test` and `cargo clippy` do not rebuild `target/debug/upsolvep`.
 To try the program after a change, use `cargo run` (or `cargo build` first).
 
 ## Where tests live
@@ -159,8 +159,8 @@ Copy the real database into the development one (the real file is opened
 read-only) and run the debug build, which only uses the development copy:
 
 ```sh
-sqlite3 "file:$HOME/.local/share/problems-tracker/problems.db?mode=ro" \
-  ".backup $HOME/.local/share/problems-tracker-dev/problems.db"
+sqlite3 "file:$HOME/.local/share/upsolvep/problems.db?mode=ro" \
+  ".backup $HOME/.local/share/upsolvep-dev/problems.db"
 cargo run
 ```
 
@@ -175,8 +175,8 @@ cargo build
 tmp=$(mktemp -d)
 ( sleep 1; printf 'a'; sleep 0.3; printf 'New problem'; sleep 0.3
   printf '\x13'; sleep 0.3; printf 'q' ) |                 # \x13 = Ctrl-S
-  XDG_DATA_HOME=$tmp script -qec "stty cols 120 rows 30; target/debug/problems-tracker-r" /dev/null
-sqlite3 "$tmp/problems-tracker-dev/problems.db" "SELECT id, name FROM problem"
+  XDG_DATA_HOME=$tmp script -qec "stty cols 120 rows 30; target/debug/upsolvep" /dev/null
+sqlite3 "$tmp/upsolvep-dev/problems.db" "SELECT id, name FROM problem"
 ```
 
 Then check the result in the database with `sqlite3`. The sleeps give the

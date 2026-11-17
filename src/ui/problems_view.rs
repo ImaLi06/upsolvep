@@ -258,7 +258,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
         app.problems.len(),
         solved,
     );
-    frame.render_widget(Line::styled("  ◆ problems-tracker", bold(ACCENT)), area);
+    frame.render_widget(Line::styled("  ◆ upsolvep", bold(ACCENT)), area);
     frame.render_widget(Line::styled(summary, fg(DIM)).right_aligned(), area);
 }
 
@@ -414,7 +414,7 @@ mod tests {
         let screen = render(&mut ProblemsView::default(), &app, 100, 16);
         println!("{screen}"); // visible with `cargo test -- --nocapture`
 
-        assert!(screen.contains("◆ problems-tracker"));
+        assert!(screen.contains("◆ upsolvep"));
         assert!(screen.contains("Default · all · 3 shown · 1 solved"));
         assert!(screen.contains("╭─ Problems "));
         assert!(screen.contains(" ✓ Two Sum"));
