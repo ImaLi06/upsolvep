@@ -1,0 +1,195 @@
+# Problems Tracker — Testing
+
+## Running
+
+```sh
+cargo test                          # everything
+cargo test db::                     # one layer (module path prefix)
+cargo test db::problem::            # one module
+cargo test load_with_filters        # tests whose name contains this text
+cargo test draws_ -- --nocapture    # also print what the tests print
+```
+
+Tests never touch the real data: database tests use in-memory databases and
+the `paths` tests use temporary directories.
+
+Before committing:
+
+```sh
+cargo fmt
+cargo clippy --all-targets          # --all-targets also lints the tests
+cargo test
+```
+
+`cargo test` and `cargo clippy` do not rebuild `target/debug/problems-tracker-r`.
+To try the program after a change, use `cargo run` (or `cargo build` first).
+
+## Where tests live
+
+Each file ends with its own tests:
+
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn something_specific() { ... }
+}
+```
+
+`#[cfg(test)]` compiles the module only for `cargo test`. Being a child
+module, it can test private functions too (`db::problem::load_query`,
+`paths::db_file_in`, the pickers' cursor logic, ...).
+
+| Layer            | What the tests cover |
+|------------------|----------------------|
+| `paths`          | Directories created (also missing parents), private mode `0700`, dev directory in debug builds |
+| `model`          | `IdSet` (no duplicates, order kept, equality ignores order), `find`, `FilterStatus` cycle and conversion, every checkbox-tree rule and `normalize` |
+| `db`             | Foreign keys on and enforced, `STRICT` types, schema applied twice; seed (counts, no writes on a second run, updates in place, default filter left alone); every repository function, including invalid data, missing ids and all-or-nothing transactions; the filtered problem list |
+| `app`            | Startup state, cursor rules (kept on a saved problem, next row after a delete, clamped), messages for invalid data, filter lifecycle (save as, activate, edit, delete the active one) |
+| `ui`             | `fit` / `width` / `wrap_columns`, colour mapping, key bar, text field editing and scrolling, picker cursor and ticks, popups, forms and filter popup key handling, and what each screen draws |
+
+## Database tests
+
+Every test opens its **own** fresh database, so tests are independent and can
+run in parallel (the default):
+
+```rust
+let conn = db::open_in_memory().unwrap();     // schema + seed applied
+```
+
+`open_in_memory` exists only in test builds. Helpers:
+
+- `db::testing::query_int(&conn, "SELECT count(*) FROM problem")` runs a
+  query that returns one integer: counts, `min(id)`, a stored status...
+- `err.is_constraint()` (on `crate::error::Error`) is true when the schema
+  rejected the data (`CHECK`, `NOT NULL`, `UNIQUE`, foreign key).
+- `conn.is_autocommit()` is false while a transaction is open: tests of
+  failed writes check it to prove nothing was left half done.
+- Ids for valid data come from the seed rather than being hard-coded:
+  `SELECT min(id) FROM platform`, `SELECT max(id) FROM topic`, ...
+
+Bigger repository tests build a small `Setup` struct (connection + seeded ids)
+with helper methods (`problem("name")`, `count("table")`), so each test
+states only what is specific to it:
+
+```rust
+#[test]
+fn create_is_atomic() {
+    // The problem row is valid but its second topic is not.
+    let mut s = setup();
+    let mut p = s.problem("Half valid");
+    p.topic_ids = [s.topic_a, 999999].into_iter().collect();
+
+    let err = create(&mut s.conn, &p).unwrap_err();
+    assert!(err.is_constraint());
+    assert_eq!(s.count("problem"), 0);
+    assert!(s.conn.is_autocommit(), "no transaction left open");
+}
+```
+
+## App tests
+
+`App::new(db::open_in_memory().unwrap())` gives an app on a fresh database.
+The helpers in `app::tests` (`app()`, `problem(&app, name)`) are shared with
+`app::problems` and `app::filters`. Actions are called as the UI would and the
+test checks the resulting state: `app.problems`, `app.cursor`, `app.filter`,
+`app.message`.
+
+The UI cannot reach the database, and neither can UI tests: they check
+everything through `App`.
+
+## Screen tests
+
+ratatui's `TestBackend` is a terminal in memory. Drawing a frame on it and
+reading its cells shows exactly what the user would see:
+
+```rust
+let mut terminal = Terminal::new(TestBackend::new(100, 16)).unwrap();
+terminal.draw(|frame| view.draw(frame, &app)).unwrap();
+
+let buffer = terminal.backend().buffer();
+let screen: String = (0..16)
+    .map(|y| (0..100).map(|x| buffer[(x, y)].symbol()).collect::<String>())
+    .collect::<Vec<_>>()
+    .join("\n");
+assert!(screen.contains("Default · all · 3 shown · 1 solved"));
+```
+
+- Assert on short, stable pieces of text (a title, a row, a hint), not on the
+  whole screen.
+- Styles can be checked through the cell too
+  (`buffer[(x, y)].modifier.contains(Modifier::REVERSED)` finds the text
+  field's cursor).
+- The screen tests print the frame; run them with `-- --nocapture` to look at
+  it.
+- Icons from icon fonts may print as nothing in some terminals; in the buffer
+  they still take their column.
+
+## Key handling tests
+
+Keys are tested without a terminal because no `handle_key` opens anything by
+itself: it changes state and returns what should happen next
+(`Option<Modal>` on the main screen, `Step` in forms and the filter popup,
+`Outcome` in pickers).
+
+```rust
+let d = KeyEvent::from(KeyCode::Char('d'));
+assert_eq!(view.handle_key(&mut app, d), Some(Modal::ConfirmDelete));
+assert_eq!(app.problems.len(), 3, "nothing deleted before the answer");
+
+let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+assert_eq!(form.handle_key(&mut app, ctrl_s), Step::Close { saved: true });
+```
+
+When a step needs an answer from a popup, the test calls what the loop would
+do after that answer (e.g. `fv.delete_selected(&mut app)` after "y").
+
+## Not covered by `cargo test`
+
+The modal loops themselves (`ui::run`, `popup::confirm`, `popup::prompt`,
+`picker::single` / `multi`, `problem_form::run`, `filter_view::run`) read the
+real keyboard, so unit tests cannot drive them. They are thin: draw, read a
+key, call a tested `handle_key`. Check them by running the program.
+
+### By hand, with real data
+
+Copy the real database into the development one (the real file is opened
+read-only) and run the debug build, which only uses the development copy:
+
+```sh
+sqlite3 "file:$HOME/.local/share/problems-tracker/problems.db?mode=ro" \
+  ".backup $HOME/.local/share/problems-tracker-dev/problems.db"
+cargo run
+```
+
+### Scripted, in a pseudo-terminal
+
+`script` runs the program in a pseudo-terminal, so keys can be piped in. With
+`XDG_DATA_HOME` pointing to a temporary directory it uses a throwaway
+database:
+
+```sh
+cargo build
+tmp=$(mktemp -d)
+( sleep 1; printf 'a'; sleep 0.3; printf 'New problem'; sleep 0.3
+  printf '\x13'; sleep 0.3; printf 'q' ) |                 # \x13 = Ctrl-S
+  XDG_DATA_HOME=$tmp script -qec "stty cols 120 rows 30; target/debug/problems-tracker-r" /dev/null
+sqlite3 "$tmp/problems-tracker-dev/problems.db" "SELECT id, name FROM problem"
+```
+
+Then check the result in the database with `sqlite3`. The sleeps give the
+program time to draw between keys.
+
+## Conventions
+
+- One behaviour per test, named after it: `delete_moves_to_next`,
+  `default_filter_cannot_be_deleted`, `long_url_is_shown_whole_over_several_lines`.
+- Minimal data: just the rows the behaviour needs (the checkbox-tree tests use
+  a hand-made catalog of four topics in two categories).
+- Prefer `assert_eq!` (it prints both values on failure) and add a message to
+  `assert!` when the condition alone does not explain the intent.
+- Check that failed operations change nothing: counts before and after, the
+  stored row, `is_autocommit()`.
+- A bug fix comes with the test that would have caught it.
