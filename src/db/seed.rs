@@ -1,0 +1,296 @@
+//! Predefined data, upserted on every startup.
+//!
+//! - To add an entry, append a line to the matching array.
+//! - Changing a non-key field (e.g. a colour) updates the existing row.
+//! - Renaming an entry creates a NEW row; the old one stays in the database.
+//! - Removing a line does NOT delete anything from the database.
+//!
+//! Upserts only write when a value changed, so a normal startup performs no
+//! writes. The caller runs everything in one transaction.
+
+use rusqlite::{Connection, params};
+
+use crate::error::Result;
+
+/// (name, colour as 0xRRGGBB tuned for dark terminal backgrounds)
+const PLATFORMS: &[(&str, u32)] = &[
+    ("Codeforces", 0x1F8ACB),
+    ("AtCoder", 0xA0A0A0),
+    ("CSES", 0xFF8700),
+    ("LeetCode", 0xFFA116),
+    ("CodeChef", 0xA67C52),
+    ("SPOJ", 0x3C8DBC),
+    ("Kattis", 0xF3C300),
+    ("UVa Online Judge", 0xC0392B),
+    ("HackerRank", 0x2EC866),
+    ("USACO", 0x6C5CE7),
+    ("Vjudge", 0x16A085),
+    ("POJ", 0xE84393),
+    ("LightOJ", 0x00B8D4),
+    ("Project Euler", 0x8BC34A),
+    ("HDU", 0xCB89D9),
+    ("QOJ", 0xFF6B6B),
+    ("beecrowd", 0xD4AC0D),
+    ("Library Checker", 0xE0E0E0),
+    ("oj.uz", 0xFF4FD8),
+    ("Timus", 0x81D4FA),
+    ("AOJ", 0x7986CB),
+    ("DMOJ", 0xFFF176),
+    ("Meta Hacker Cup", 0x90A4AE),
+    ("LibreOJ", 0xA5D6A7),
+    ("Luogu", 0xFFAB91),
+    ("Toph", 0x4FC3F7),
+];
+
+/// (name, icon shown next to its topics, e.g. a Nerd Font glyph)
+const CATEGORIES: &[(&str, &str)] = &[
+    ("Combinatorics", "  "),
+    ("Basics", " * "),
+    ("Data Structures", "  "),
+    ("Graph Theory", " 󱁊 "),
+    ("Number Theory", "  "),
+    ("Dynamic Programming", "  "),
+    ("Math", "  "),
+    ("Strings", "  "),
+    ("Game Theory", "  "),
+    ("Geometry", " 󰔷 "),
+    ("Miscellaneous", " 󰎟 "),
+];
+
+/// (name, category name: must match a name in CATEGORIES)
+const TOPICS: &[(&str, &str)] = &[
+    ("Stars and bars", "Combinatorics"),
+    ("Pigeonhole principle", "Combinatorics"),
+    ("Basic counting", "Combinatorics"),
+    ("Inclusion and exclusion", "Combinatorics"),
+    ("Contribution technique", "Combinatorics"),
+    ("Product trick", "Combinatorics"),
+    ("Catalan numbers", "Combinatorics"),
+    ("Catalan convolution", "Combinatorics"),
+    ("Derangements", "Combinatorics"),
+    ("Inclusion exclusion on multiples", "Combinatorics"),
+    ("Lucas theorem", "Combinatorics"),
+    ("nCr modulo any mod", "Combinatorics"),
+    ("Legendre's formula", "Combinatorics"),
+    ("Stirling numbers", "Combinatorics"),
+    ("Bertrand's Ballot theorem", "Combinatorics"),
+    ("Greedy", "Basics"),
+    ("Constructive", "Basics"),
+    ("Binary search", "Basics"),
+    ("Segment tree", "Data Structures"),
+    ("Segment tree with lazy propagation", "Data Structures"),
+    ("Persistent segment tree", "Data Structures"),
+    ("2D segment tree", "Data Structures"),
+    ("Fenwick tree", "Data Structures"),
+    ("Sparse table", "Data Structures"),
+    ("DSU", "Data Structures"),
+    ("Sparse table 2D", "Data Structures"),
+    ("Trie", "Data Structures"),
+    ("DSU with rollback", "Data Structures"),
+    ("SQRT decomposition", "Data Structures"),
+    ("Mo's algorithm", "Data Structures"),
+    ("Centroid decomposition", "Data Structures"),
+    ("Binary search tree", "Data Structures"),
+    ("Treap", "Data Structures"),
+    ("Ordered set", "Data Structures"),
+    ("DFS", "Graph Theory"),
+    ("BFS", "Graph Theory"),
+    ("DFS tree", "Graph Theory"),
+    ("MST", "Graph Theory"),
+    ("Dijkstra", "Graph Theory"),
+    ("Topological sorting", "Graph Theory"),
+    ("Tree diameter", "Graph Theory"),
+    ("Euler tour technique", "Graph Theory"),
+    ("Inverse graph", "Graph Theory"),
+    ("Binary lifting and LCA", "Graph Theory"),
+    ("LCA in O(1)", "Graph Theory"),
+    ("Strong orientation", "Graph Theory"),
+    ("Maximum flow / Min cut", "Graph Theory"),
+    ("Min cost max flow", "Graph Theory"),
+    ("2 SAT", "Graph Theory"),
+    ("Cycle detection", "Graph Theory"),
+    ("Floyd Warshall", "Graph Theory"),
+    ("Bellman Ford", "Graph Theory"),
+    ("0/1 BFS", "Graph Theory"),
+    ("Prime factorization", "Number Theory"),
+    ("Pollard Rho", "Number Theory"),
+    ("Linear sieve", "Number Theory"),
+    ("Segmented sieve", "Number Theory"),
+    ("Miller-Rabin primality test", "Number Theory"),
+    ("Prime gap", "Number Theory"),
+    ("Prime counting function", "Number Theory"),
+    ("Sigma function", "Number Theory"),
+    ("Knapsack", "Dynamic Programming"),
+    ("Basic DP", "Dynamic Programming"),
+    ("Digit DP", "Dynamic Programming"),
+    ("Bitmask DP", "Dynamic Programming"),
+    ("Divisors", "Math"),
+    ("GCD and LCM", "Math"),
+    ("Harmonic numbers", "Math"),
+];
+
+pub fn run(conn: &Connection) -> Result<()> {
+    seed_platforms(conn)?;
+    seed_categories(conn)?;
+    seed_topics(conn)?;
+    seed_default_filter(conn)?;
+    Ok(())
+}
+
+fn seed_platforms(conn: &Connection) -> Result<()> {
+    // The WHERE clause skips the write when nothing changed.
+    let mut st = conn.prepare(
+        "INSERT INTO platform (name, color) VALUES (?1, ?2)
+         ON CONFLICT(name) DO UPDATE SET color = excluded.color
+         WHERE color IS NOT excluded.color",
+    )?;
+    for &(name, color) in PLATFORMS {
+        st.execute(params![name, color])?;
+    }
+    Ok(())
+}
+
+fn seed_categories(conn: &Connection) -> Result<()> {
+    let mut st = conn.prepare(
+        "INSERT INTO category (name, icon) VALUES (?1, ?2)
+         ON CONFLICT(name) DO UPDATE SET icon = excluded.icon
+         WHERE icon IS NOT excluded.icon",
+    )?;
+    for &(name, icon) in CATEGORIES {
+        st.execute(params![name, icon])?;
+    }
+    Ok(())
+}
+
+fn seed_topics(conn: &Connection) -> Result<()> {
+    // Topics name their category; the id is looked up here. An unknown
+    // name makes query_row fail (no rows), so a typo is an error, not a skip.
+    let mut find = conn.prepare("SELECT id FROM category WHERE name = ?1")?;
+    let mut upsert = conn.prepare(
+        "INSERT INTO topic (name, category_id) VALUES (?1, ?2)
+         ON CONFLICT(name) DO UPDATE SET category_id = excluded.category_id
+         WHERE category_id IS NOT excluded.category_id",
+    )?;
+    for &(name, category) in TOPICS {
+        let category_id: i64 = find.query_row([category], |row| row.get(0))?;
+        upsert.execute(params![name, category_id])?;
+    }
+    Ok(())
+}
+
+fn seed_default_filter(conn: &Connection) -> Result<()> {
+    // Created only if no default exists. Never updated afterwards: its
+    // status and selections are user state, not seed data.
+    conn.execute(
+        "INSERT INTO saved_filter (name, is_default, status)
+         SELECT 'Default', 1, 0
+         WHERE NOT EXISTS (SELECT 1 FROM saved_filter WHERE is_default = 1)",
+        [],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_in_memory;
+
+    /// Run a query that returns one integer (SQLite integers are i64).
+    fn count(conn: &Connection, sql: &str) -> usize {
+        let n: i64 = conn.query_row(sql, [], |row| row.get(0)).unwrap();
+        usize::try_from(n).unwrap()
+    }
+
+    #[test]
+    fn every_topic_names_a_known_category() {
+        for &(topic, category) in TOPICS {
+            assert!(
+                CATEGORIES.iter().any(|&(name, _)| name == category),
+                "topic {topic:?}: unknown category {category:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn seeds_everything_once() {
+        // Equal counts also catch a name repeated in an array (the second
+        // line would update the first row instead of adding one).
+        let conn = open_in_memory().unwrap();
+        assert_eq!(
+            count(&conn, "SELECT count(*) FROM platform"),
+            PLATFORMS.len()
+        );
+        assert_eq!(
+            count(&conn, "SELECT count(*) FROM category"),
+            CATEGORIES.len()
+        );
+        assert_eq!(count(&conn, "SELECT count(*) FROM topic"), TOPICS.len());
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT count(*) FROM saved_filter WHERE is_default = 1"
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn second_run_writes_nothing() {
+        let conn = open_in_memory().unwrap();
+        let before = conn.total_changes();
+        run(&conn).unwrap();
+        assert_eq!(conn.total_changes(), before);
+    }
+
+    #[test]
+    fn changed_value_updates_the_same_row() {
+        let conn = open_in_memory().unwrap();
+        let (name, color) = PLATFORMS[0];
+        let id_before: i64 = conn
+            .query_row("SELECT id FROM platform WHERE name = ?1", [name], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        conn.execute("UPDATE platform SET color = 0 WHERE name = ?1", [name])
+            .unwrap();
+
+        run(&conn).unwrap();
+
+        let (id, stored): (i64, u32) = conn
+            .query_row(
+                "SELECT id, color FROM platform WHERE name = ?1",
+                [name],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(stored, color);
+        assert_eq!(id, id_before);
+    }
+
+    #[test]
+    fn default_filter_is_user_state() {
+        let conn = open_in_memory().unwrap();
+        conn.execute(
+            "UPDATE saved_filter SET status = 2 WHERE is_default = 1",
+            [],
+        )
+        .unwrap();
+
+        run(&conn).unwrap();
+
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT count(*) FROM saved_filter WHERE is_default = 1"
+            ),
+            1
+        );
+        assert_eq!(
+            count(
+                &conn,
+                "SELECT status FROM saved_filter WHERE is_default = 1"
+            ),
+            2
+        );
+    }
+}

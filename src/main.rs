@@ -22,6 +22,7 @@ fn main() -> ExitCode {
 
 /// Open the database, run the UI, close everything. Filled in step by step.
 fn run() -> Result<()> {
-    let _db_path = paths::db_file()?; // opened in step 3
+    let db_path = paths::db_file()?;
+    let _conn = db::open(&db_path)?; // used by the app layer in step 4
     Ok(())
 }
