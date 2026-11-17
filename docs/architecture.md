@@ -79,7 +79,8 @@ upsolvep/
     │                        delete_saved_filter
     └── ui/
         ├── mod.rs           run(): terminal setup, main loop, read_key()
-        ├── theme.rs         colours, rounded_box, fit / width / wrap_columns
+        ├── theme.rs         colours, styles, rounded_box, platform colours
+        ├── text.rs          width / fit / wrap_columns: text by terminal columns
         ├── keybar.rs        bottom bar of shortcuts
         ├── text_input.rs    one-line text field
         ├── popup.rs         popup_box, confirm(), prompt(), hints()
@@ -293,7 +294,7 @@ the UI.
 - **Main loop:** draw → read a key → clear `message` (a message lasts one
   key) → `ProblemsView::handle_key` → repeat until `app.quit`.
 - **Text:** widths are measured in terminal columns, not bytes or chars
-  (`theme::width`, `unicode-width`); characters the Unicode tables do not know,
+  (`text::width`, `unicode-width`); characters the Unicode tables do not know,
   such as icon fonts, count as one column. `fit` cuts a text to an exact width
   with "…"; `wrap_columns` splits it over several lines (long URLs in the
   details panel).

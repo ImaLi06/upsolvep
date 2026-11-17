@@ -9,6 +9,7 @@ mod picker;
 mod popup;
 mod problem_form;
 mod problems_view;
+mod text;
 mod text_input;
 mod theme;
 

@@ -9,7 +9,8 @@ use ratatui::{DefaultTerminal, Frame};
 
 use super::popup::popup_frame;
 use super::read_key;
-use super::theme::{ACCENT, DIM, GREEN, SELECTED_BG, fg, fit, rgb};
+use super::text::fit;
+use super::theme::{ACCENT, DIM, GREEN, SELECTED_BG, fg, rgb};
 use crate::error::Result;
 use crate::model::IdSet;
 

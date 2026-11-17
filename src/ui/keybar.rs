@@ -2,7 +2,8 @@
 
 use ratatui::text::{Line, Span};
 
-use super::theme::{ACCENT, DIM, bold, fg, width};
+use super::text::width;
+use super::theme::{ACCENT, DIM, bold, fg};
 
 /// The hints as one line: keys in the accent colour, labels dimmed. Hints
 /// that do not fit in `cols` columns are left out instead of wrapping.

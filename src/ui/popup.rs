@@ -12,8 +12,9 @@ use ratatui::widgets::{Clear, Padding, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 
 use super::read_key;
+use super::text::{fit, width};
 use super::text_input::TextInput;
-use super::theme::{ACCENT, DIM, RED, bold, fg, fit, rounded_box, width};
+use super::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
 use crate::error::Result;
 
 /// Blank a `height` x `width` rectangle centred on the screen and draw a

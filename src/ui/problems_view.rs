@@ -9,9 +9,8 @@ use ratatui::widgets::{Cell, Padding, Paragraph, Row, Table, TableState};
 use ratatui::{DefaultTerminal, Frame};
 
 use super::keybar::keybar;
-use super::theme::{
-    ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg, fit, rgb, rounded_box, width, wrap_columns,
-};
+use super::text::{fit, width, wrap_columns};
+use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, rounded_box};
 use super::{filter_view, popup, problem_form};
 use crate::app::App;
 use crate::error::Result;
