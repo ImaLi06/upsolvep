@@ -9,8 +9,8 @@ use ratatui::widgets::{Cell, Padding, Paragraph, Row, Table, TableState};
 use ratatui::{DefaultTerminal, Frame};
 
 use super::keybar::keybar;
-use super::popup;
 use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg, fit, rgb, rounded_box, width};
+use super::{popup, problem_form};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{FilterStatus, Problem, Topic, find};
@@ -33,6 +33,8 @@ pub fn status_name(s: FilterStatus) -> &'static str {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Modal {
     ConfirmDelete,
+    AddProblem,
+    EditProblem,
 }
 
 /// State of the screen that is not app state.
@@ -150,10 +152,12 @@ impl ProblemsView {
             KeyCode::Char('s') => app.cycle_status(),
             KeyCode::Char('q') => app.quit = true,
             KeyCode::Char('d') if app.selected().is_some() => return Some(Modal::ConfirmDelete),
-            // TEMPORARY: form and filter come in steps 5c-5d.
-            KeyCode::Char('a' | 'e' | 'f') | KeyCode::Enter => {
-                app.message = "Not implemented yet".into();
+            KeyCode::Char('a') => return Some(Modal::AddProblem),
+            KeyCode::Char('e') | KeyCode::Enter if app.selected().is_some() => {
+                return Some(Modal::EditProblem);
             }
+            // TEMPORARY: the filter popup comes in step 5d.
+            KeyCode::Char('f') => app.message = "Not implemented yet".into(),
             _ => {}
         }
         None
@@ -179,6 +183,16 @@ impl ProblemsView {
                     app.delete_selected();
                 }
             }
+            Modal::AddProblem => {
+                problem_form::run(terminal, self, app, None)?;
+            }
+            Modal::EditProblem => {
+                // A copy: the form edits it, the list stays as it is.
+                let existing = app.selected().cloned();
+                if existing.is_some() {
+                    problem_form::run(terminal, self, app, existing)?;
+                }
+            }
         }
         Ok(())
     }
@@ -192,7 +206,7 @@ fn topic_icon<'a>(app: &'a App, t: &Topic) -> &'a str {
 }
 
 /// The platform's name in its own colour.
-fn platform_style(app: &App, platform_id: i64) -> (String, Style) {
+pub(super) fn platform_style(app: &App, platform_id: i64) -> (String, Style) {
     match find(&app.platforms, platform_id) {
         Some(pl) => (
             pl.name.clone(),
@@ -438,6 +452,21 @@ mod tests {
 
         let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
         assert_eq!(view.handle_key(&mut empty, d), None);
+    }
+
+    #[test]
+    fn a_adds_and_e_edits_only_with_a_selection() {
+        let mut app = app();
+        let mut view = ProblemsView::default();
+        let k = |c| KeyEvent::from(KeyCode::Char(c));
+        assert_eq!(view.handle_key(&mut app, k('a')), Some(Modal::AddProblem));
+        assert_eq!(view.handle_key(&mut app, k('e')), Some(Modal::EditProblem));
+        let enter = KeyEvent::from(KeyCode::Enter);
+        assert_eq!(view.handle_key(&mut app, enter), Some(Modal::EditProblem));
+
+        let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
+        assert_eq!(view.handle_key(&mut empty, k('a')), Some(Modal::AddProblem));
+        assert_eq!(view.handle_key(&mut empty, k('e')), None);
     }
 
     #[test]

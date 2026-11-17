@@ -1,0 +1,755 @@
+//! Add or edit a problem in a popup form (modal), plus the small form on top
+//! of it that creates a contest.
+//!
+//! Fields: Name, URL (text), Platform (←/→ or Enter), Contest (Enter: pick
+//! one, none, or create a new one), Topics (Enter: tick several), Status
+//! (space). Tab / ↑↓ move between fields, Ctrl-S saves, Esc cancels.
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::{DefaultTerminal, Frame};
+
+use super::picker::{self, PickerItem};
+use super::popup::{hints, popup_box};
+use super::problems_view::{ProblemsView, platform_style};
+use super::read_key;
+use super::text_input::TextInput;
+use super::theme::{ACCENT, DIM, GREEN, RED, bold, fg, fit};
+use crate::app::App;
+use crate::error::Result;
+use crate::model::{Contest, Problem, find};
+
+const FORM_WIDTH: u16 = 76;
+const FORM_HEIGHT: u16 = 14;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Name,
+    Url,
+    Platform,
+    Contest,
+    Topics,
+    Status,
+}
+
+impl Field {
+    const ALL: [Field; 6] = [
+        Field::Name,
+        Field::Url,
+        Field::Platform,
+        Field::Contest,
+        Field::Topics,
+        Field::Status,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Field::Name => "Name",
+            Field::Url => "URL",
+            Field::Platform => "Platform",
+            Field::Contest => "Contest",
+            Field::Topics => "Topics",
+            Field::Status => "Status",
+        }
+    }
+
+    /// Shown next to the focused field: how to change it.
+    fn pick_hint(self) -> Option<&'static str> {
+        match self {
+            Field::Platform => Some("(←/→)"),
+            Field::Contest | Field::Topics => Some("(enter)"),
+            Field::Status => Some("(space)"),
+            Field::Name | Field::Url => None,
+        }
+    }
+
+    /// The next field, wrapping around (`step` = 1 or -1).
+    fn step(self, step: isize) -> Field {
+        let n = Self::ALL.len() as isize;
+        Self::ALL[(self as isize + step).rem_euclid(n) as usize]
+    }
+}
+
+/// What a key did to the form.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Stay,
+    Close {
+        saved: bool,
+    },
+    /// Open a picker: it needs the terminal, so the loop does it.
+    Pick(Pick),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    Platform,
+    Contest,
+    Topics,
+}
+
+/// Run the form over the main screen. `existing`: `None` for a new
+/// problem, otherwise a copy to edit (the app is not touched until it is
+/// saved). Returns true if the problem was saved.
+pub fn run(
+    terminal: &mut DefaultTerminal,
+    view: &mut ProblemsView,
+    app: &mut App,
+    existing: Option<Problem>,
+) -> Result<bool> {
+    let mut form = ProblemForm::new(app, existing);
+    loop {
+        terminal.draw(|f| {
+            view.draw(f, app); // the main screen stays underneath
+            form.draw(f, app);
+        })?;
+        let Some(key) = read_key()? else { continue };
+        app.message.clear();
+        match form.handle_key(app, key) {
+            Step::Stay => {}
+            Step::Close { saved } => return Ok(saved),
+            Step::Pick(what) => form.pick(terminal, view, app, what)?,
+        }
+    }
+}
+
+struct ProblemForm {
+    /// The edited copy.
+    p: Problem,
+    name: TextInput,
+    url: TextInput,
+    field: Field,
+}
+
+impl ProblemForm {
+    fn new(app: &App, existing: Option<Problem>) -> Self {
+        let p = existing.unwrap_or_else(|| Problem {
+            // New problem: same platform as the selected one, else the first.
+            platform_id: app
+                .selected()
+                .map(|s| s.platform_id)
+                .or(app.platforms.first().map(|pl| pl.id))
+                .unwrap_or(0),
+            ..Problem::default()
+        });
+        ProblemForm {
+            name: TextInput::new(&p.name),
+            url: TextInput::new(&p.url),
+            p,
+            field: Field::Name,
+        }
+    }
+
+    fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Step {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => return Step::Close { saved: false },
+            KeyCode::Char('s') if ctrl => {
+                if self.save(app) {
+                    return Step::Close { saved: true };
+                }
+            }
+            KeyCode::Tab | KeyCode::Down => self.field = self.field.step(1),
+            KeyCode::BackTab | KeyCode::Up => self.field = self.field.step(-1),
+            _ => return self.field_key(app, key),
+        }
+        Step::Stay
+    }
+
+    /// A key for the focused field.
+    fn field_key(&mut self, app: &App, key: KeyEvent) -> Step {
+        let enter = key.code == KeyCode::Enter;
+        let enter_or_space = enter || key.code == KeyCode::Char(' ');
+        match self.field {
+            Field::Name | Field::Url if enter => self.field = self.field.step(1),
+            Field::Name => {
+                self.name.handle_key(key);
+            }
+            Field::Url => {
+                self.url.handle_key(key);
+            }
+            Field::Platform => match key.code {
+                KeyCode::Left | KeyCode::Char('h') => self.cycle_platform(app, -1),
+                KeyCode::Right | KeyCode::Char('l') => self.cycle_platform(app, 1),
+                _ if enter_or_space => return Step::Pick(Pick::Platform),
+                _ => {}
+            },
+            Field::Contest if enter_or_space => return Step::Pick(Pick::Contest),
+            Field::Topics if enter_or_space => return Step::Pick(Pick::Topics),
+            Field::Status if enter_or_space => self.p.solved = !self.p.solved,
+            Field::Contest | Field::Topics | Field::Status => {}
+        }
+        Step::Stay
+    }
+
+    /// Store the problem. On error the app's message says why.
+    fn save(&mut self, app: &mut App) -> bool {
+        self.p.name = self.name.text();
+        self.p.url = self.url.text();
+        if self.p.name.is_empty() {
+            app.message = "The name cannot be empty".into();
+            self.field = Field::Name;
+            return false;
+        }
+        app.save_problem(&self.p)
+    }
+
+    /// Index of the current platform in the catalog (0 if not found).
+    fn platform_index(&self, app: &App) -> usize {
+        app.platforms
+            .iter()
+            .position(|pl| pl.id == self.p.platform_id)
+            .unwrap_or(0)
+    }
+
+    /// Previous (-1) or next (1) platform, wrapping around.
+    fn cycle_platform(&mut self, app: &App, step: isize) {
+        let n = app.platforms.len() as isize;
+        if n == 0 {
+            return;
+        }
+        let i = (self.platform_index(app) as isize + step).rem_euclid(n);
+        self.p.platform_id = app.platforms[i as usize].id;
+    }
+
+    /// Open a picker over the form and store what was chosen.
+    fn pick(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+        view: &mut ProblemsView,
+        app: &mut App,
+        what: Pick,
+    ) -> Result<()> {
+        match what {
+            Pick::Platform => {
+                let items: Vec<PickerItem> = app
+                    .platforms
+                    .iter()
+                    .map(|pl| PickerItem {
+                        label: pl.name.clone(),
+                        id: pl.id,
+                        color: pl.color,
+                        ..Default::default()
+                    })
+                    .collect();
+                let initial = self.platform_index(app);
+                let background = |f: &mut Frame| {
+                    view.draw(f, app);
+                    self.draw(f, app);
+                };
+                if let Some(i) = picker::single(terminal, background, "Platform", &items, initial)?
+                {
+                    self.p.platform_id = items[i].id;
+                }
+            }
+
+            Pick::Contest => {
+                // Entry 0: no contest; 1: create one; then every contest.
+                let mut items = vec![
+                    PickerItem {
+                        label: "— none —".into(),
+                        ..Default::default()
+                    },
+                    PickerItem {
+                        label: "+ new contest…".into(),
+                        id: -1,
+                        ..Default::default()
+                    },
+                ];
+                items.extend(app.contests.iter().map(|c| PickerItem {
+                    label: format!("{} {}", c.name, c.year),
+                    id: c.id,
+                    ..Default::default()
+                }));
+                let initial = self
+                    .p
+                    .contest_id
+                    .and_then(|id| app.contests.iter().position(|c| c.id == id))
+                    .map_or(0, |i| i + 2);
+                let background = |f: &mut Frame| {
+                    view.draw(f, app);
+                    self.draw(f, app);
+                };
+                match picker::single(terminal, background, "Contest", &items, initial)? {
+                    None => {}
+                    Some(0) => self.p.contest_id = None,
+                    Some(1) => {
+                        // The contest form changes the app (it creates the
+                        // contest), so its background gets the app as an
+                        // argument instead of keeping a borrow of it.
+                        let background = |f: &mut Frame, app: &App| {
+                            view.draw(f, app);
+                            self.draw(f, app);
+                        };
+                        if let Some(id) = new_contest(terminal, background, app)? {
+                            self.p.contest_id = Some(id);
+                        }
+                    }
+                    Some(i) => self.p.contest_id = Some(items[i].id),
+                }
+            }
+
+            Pick::Topics => {
+                // Each category as a header, followed by its topics.
+                let mut items = Vec::new();
+                for cat in &app.categories {
+                    items.push(PickerItem {
+                        label: cat.name.clone(),
+                        icon: cat.icon.clone(),
+                        id: cat.id,
+                        header: true,
+                        ..Default::default()
+                    });
+                    items.extend(
+                        app.topics
+                            .iter()
+                            .filter(|t| t.category_id == cat.id)
+                            .map(|t| PickerItem {
+                                label: t.name.clone(),
+                                id: t.id,
+                                ..Default::default()
+                            }),
+                    );
+                }
+                // Copied first: the background closure below borrows the
+                // whole form (to redraw it), so `self.p.topic_ids` cannot be
+                // lent to the picker at the same time.
+                let checked = self.p.topic_ids.clone();
+                let background = |f: &mut Frame| {
+                    view.draw(f, app);
+                    self.draw(f, app);
+                };
+                if let Some(ids) = picker::multi(terminal, background, "Topics", &items, &checked)?
+                {
+                    self.p.topic_ids = ids;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self, frame: &mut Frame, app: &App) {
+        let screen = frame.area();
+        if screen.width < 80 || screen.height < 14 {
+            return; // the main screen already says "too small"
+        }
+        let width = (screen.width - 8).min(FORM_WIDTH);
+        let title = if self.p.id == 0 {
+            "New problem"
+        } else {
+            "Edit problem"
+        };
+        let inner = popup_box(frame, FORM_HEIGHT, width, ACCENT, title);
+
+        let value_x = inner.x + 12;
+        let value_cols = width - 27;
+        for (i, field) in Field::ALL.into_iter().enumerate() {
+            let focused = field == self.field;
+            let y = inner.y + i as u16;
+            let (marker, label_style) = if focused {
+                (Span::styled("›", bold(ACCENT)), bold(ACCENT))
+            } else {
+                (Span::raw(" "), fg(DIM))
+            };
+            let label = Line::from(vec![
+                marker,
+                Span::raw(" "),
+                Span::styled(field.label(), label_style),
+            ]);
+            frame.render_widget(
+                label,
+                Rect {
+                    y,
+                    height: 1,
+                    ..inner
+                },
+            );
+
+            let value_area = Rect {
+                x: value_x,
+                y,
+                width: value_cols,
+                height: 1,
+            };
+            self.draw_value(frame, app, field, value_area, focused);
+
+            if let (true, Some(hint)) = (focused, field.pick_hint()) {
+                let x = value_x + value_cols + 1;
+                let area = Rect {
+                    x,
+                    y,
+                    width: inner.right().saturating_sub(x),
+                    height: 1,
+                };
+                frame.render_widget(Line::styled(hint, fg(DIM)), area);
+            }
+        }
+
+        let bottom = |offset: u16| Rect {
+            y: inner.y + FORM_HEIGHT - offset,
+            height: 1,
+            ..inner
+        };
+        if !app.message.is_empty() {
+            let msg = fit(&app.message, usize::from(inner.width));
+            frame.render_widget(Line::styled(msg, bold(RED)), bottom(5));
+        }
+        let keys = hints(&[
+            ("tab", "next", ACCENT),
+            ("enter", "pick", ACCENT),
+            ("^s", "save", ACCENT),
+            ("esc", "cancel", ACCENT),
+        ]);
+        frame.render_widget(keys, bottom(4));
+    }
+
+    fn draw_value(
+        &mut self,
+        frame: &mut Frame,
+        app: &App,
+        field: Field,
+        area: Rect,
+        focused: bool,
+    ) {
+        let cols = usize::from(area.width);
+        let line = match field {
+            Field::Name => return self.name.render(frame, area, Style::new(), focused),
+            Field::Url => return self.url.render(frame, area, Style::new(), focused),
+            Field::Platform => {
+                let (name, style) = platform_style(app, self.p.platform_id);
+                let text = if focused {
+                    format!("‹ {name} ›")
+                } else {
+                    name
+                };
+                Line::styled(fit(&text, cols), style)
+            }
+            Field::Contest => match self.p.contest_id.and_then(|id| find(&app.contests, id)) {
+                Some(c) => Line::raw(fit(&format!("{} {}", c.name, c.year), cols)),
+                None => Line::styled("—", fg(DIM)),
+            },
+            Field::Topics => {
+                let names: Vec<&str> = self
+                    .p
+                    .topic_ids
+                    .iter()
+                    .filter_map(|id| find(&app.topics, id))
+                    .map(|t| t.name.as_str())
+                    .collect();
+                if names.is_empty() {
+                    Line::styled("—", fg(DIM))
+                } else {
+                    Line::raw(fit(&names.join(", "), cols))
+                }
+            }
+            Field::Status if self.p.solved => Line::styled("✓ solved", fg(GREEN)),
+            Field::Status => Line::styled("○ unsolved", fg(RED)),
+        };
+        frame.render_widget(line, area);
+    }
+}
+
+/* ---- New contest (small form over the problem form) ----------------- */
+
+const CONTEST_LABELS: [&str; 3] = ["Name", "Year", "URL"];
+const C_NAME: usize = 0;
+const C_YEAR: usize = 1;
+const C_URL: usize = 2;
+
+/// Run the new-contest form. Returns the new contest's id, or `None` if
+/// cancelled.
+fn new_contest(
+    terminal: &mut DefaultTerminal,
+    mut background: impl FnMut(&mut Frame, &App),
+    app: &mut App,
+) -> Result<Option<i64>> {
+    let mut form = ContestForm::default();
+    loop {
+        terminal.draw(|f| {
+            background(f, app);
+            form.draw(f, app);
+        })?;
+        let Some(key) = read_key()? else { continue };
+        app.message.clear();
+        if let ContestStep::Done(created) = form.handle_key(app, key) {
+            return Ok(created);
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ContestStep {
+    Stay,
+    /// The new contest's id, or `None` if cancelled.
+    Done(Option<i64>),
+}
+
+#[derive(Default)]
+struct ContestForm {
+    fields: [TextInput; 3],
+    field: usize,
+}
+
+impl ContestForm {
+    fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> ContestStep {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let last = self.field == C_URL;
+        match key.code {
+            KeyCode::Esc => return ContestStep::Done(None),
+            KeyCode::Char('s') if ctrl => return self.save(app),
+            KeyCode::Enter if last => return self.save(app),
+            KeyCode::Tab | KeyCode::Down | KeyCode::Enter => self.field = (self.field + 1) % 3,
+            KeyCode::BackTab | KeyCode::Up => self.field = (self.field + 2) % 3,
+            _ => {
+                self.fields[self.field].handle_key(key);
+            }
+        }
+        ContestStep::Stay
+    }
+
+    fn save(&mut self, app: &mut App) -> ContestStep {
+        let name = self.fields[C_NAME].text();
+        if name.is_empty() {
+            app.message = "The contest name cannot be empty".into();
+            self.field = C_NAME;
+            return ContestStep::Stay;
+        }
+        let Some(year) = parse_year(&self.fields[C_YEAR].text()) else {
+            app.message = "The year must be a number like 2024".into();
+            self.field = C_YEAR;
+            return ContestStep::Stay;
+        };
+        let url = self.fields[C_URL].text();
+        let contest = Contest {
+            id: 0,
+            name,
+            year,
+            url: (!url.is_empty()).then_some(url), // empty: no official page
+        };
+        match app.create_contest(&contest) {
+            Some(id) => ContestStep::Done(Some(id)),
+            None => ContestStep::Stay, // the app's message says why
+        }
+    }
+
+    fn draw(&mut self, frame: &mut Frame, app: &App) {
+        let inner = popup_box(frame, 10, 56, ACCENT, "New contest");
+        for (i, label) in CONTEST_LABELS.into_iter().enumerate() {
+            let focused = i == self.field;
+            let y = inner.y + i as u16;
+            let style = if focused { bold(ACCENT) } else { fg(DIM) };
+            frame.render_widget(
+                Line::styled(label, style),
+                Rect {
+                    y,
+                    height: 1,
+                    ..inner
+                },
+            );
+            let area = Rect {
+                x: inner.x + 7,
+                y,
+                width: inner.width.saturating_sub(7),
+                height: 1,
+            };
+            self.fields[i].render(frame, area, Style::new(), focused);
+        }
+        let row = |offset: u16| Rect {
+            y: inner.y + offset,
+            height: 1,
+            ..inner
+        };
+        if !app.message.is_empty() {
+            let msg = fit(&app.message, usize::from(inner.width));
+            frame.render_widget(Line::styled(msg, bold(RED)), row(5));
+        }
+        let keys = "tab next   ^s / enter save   esc cancel";
+        frame.render_widget(Line::styled(keys, fg(DIM)), row(6));
+    }
+}
+
+/// A year like "2024": a whole number from 1 to 9999.
+fn parse_year(s: &str) -> Option<i32> {
+    s.parse().ok().filter(|y| (1..=9999).contains(y))
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+    use crate::db;
+
+    fn app() -> App {
+        App::new(db::open_in_memory().unwrap()).unwrap()
+    }
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::from(code)
+    }
+
+    fn ctrl_s() -> KeyEvent {
+        KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)
+    }
+
+    fn type_text(form: &mut ProblemForm, app: &mut App, s: &str) {
+        for c in s.chars() {
+            assert_eq!(form.handle_key(app, key(KeyCode::Char(c))), Step::Stay);
+        }
+    }
+
+    #[test]
+    fn fields_wrap_around() {
+        assert_eq!(Field::Name.step(1), Field::Url);
+        assert_eq!(Field::Status.step(1), Field::Name);
+        assert_eq!(Field::Name.step(-1), Field::Status);
+    }
+
+    #[test]
+    fn new_problem_typed_and_saved() {
+        let mut app = app();
+        let mut form = ProblemForm::new(&app, None);
+        assert_eq!(form.p.platform_id, app.platforms[0].id);
+
+        type_text(&mut form, &mut app, "Two sums"); // 's' is typed, not saved
+        assert_eq!(form.handle_key(&mut app, key(KeyCode::Enter)), Step::Stay);
+        assert_eq!(form.field, Field::Url);
+        type_text(&mut form, &mut app, "https://x.y/1");
+
+        assert_eq!(
+            form.handle_key(&mut app, ctrl_s()),
+            Step::Close { saved: true }
+        );
+        let saved = app.selected().unwrap();
+        assert_eq!(
+            (saved.name.as_str(), saved.url.as_str()),
+            ("Two sums", "https://x.y/1")
+        );
+    }
+
+    #[test]
+    fn empty_name_is_not_saved() {
+        let mut app = app();
+        let mut form = ProblemForm::new(&app, None);
+        form.field = Field::Status;
+        assert_eq!(form.handle_key(&mut app, ctrl_s()), Step::Stay);
+        assert_eq!(app.message, "The name cannot be empty");
+        assert_eq!(form.field, Field::Name, "focus goes to the name");
+        assert!(app.problems.is_empty());
+    }
+
+    #[test]
+    fn edit_keeps_the_id() {
+        let mut app = app();
+        let mut form = ProblemForm::new(&app, None);
+        type_text(&mut form, &mut app, "Old");
+        form.handle_key(&mut app, ctrl_s());
+        let existing = app.selected().cloned();
+        let id = existing.as_ref().unwrap().id;
+
+        let mut form = ProblemForm::new(&app, existing);
+        type_text(&mut form, &mut app, " name");
+        form.field = Field::Status;
+        form.handle_key(&mut app, key(KeyCode::Char(' ')));
+        assert_eq!(
+            form.handle_key(&mut app, ctrl_s()),
+            Step::Close { saved: true }
+        );
+
+        assert_eq!(app.problems.len(), 1);
+        let p = &app.problems[0];
+        assert_eq!((p.id, p.name.as_str(), p.solved), (id, "Old name", true));
+    }
+
+    #[test]
+    fn platform_cycles_and_pickers_are_requested() {
+        let mut app = app();
+        let n = app.platforms.len();
+        let mut form = ProblemForm::new(&app, None);
+        form.field = Field::Platform;
+
+        form.handle_key(&mut app, key(KeyCode::Char('h'))); // first -> last
+        assert_eq!(form.p.platform_id, app.platforms[n - 1].id);
+        form.handle_key(&mut app, key(KeyCode::Right)); // last -> first
+        assert_eq!(form.p.platform_id, app.platforms[0].id);
+
+        let enter = key(KeyCode::Enter);
+        assert_eq!(form.handle_key(&mut app, enter), Step::Pick(Pick::Platform));
+        form.field = Field::Contest;
+        assert_eq!(form.handle_key(&mut app, enter), Step::Pick(Pick::Contest));
+        form.field = Field::Topics;
+        assert_eq!(
+            form.handle_key(&mut app, key(KeyCode::Char(' '))),
+            Step::Pick(Pick::Topics)
+        );
+        assert_eq!(
+            form.handle_key(&mut app, key(KeyCode::Esc)),
+            Step::Close { saved: false }
+        );
+    }
+
+    #[test]
+    fn contest_form_validates_and_creates() {
+        let mut app = app();
+        let mut form = ContestForm::default();
+        assert_eq!(form.handle_key(&mut app, ctrl_s()), ContestStep::Stay);
+        assert_eq!(app.message, "The contest name cannot be empty");
+
+        for c in "ICPC".chars() {
+            form.handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        form.handle_key(&mut app, key(KeyCode::Enter)); // next: year
+        for c in "20x4".chars() {
+            form.handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        assert_eq!(form.handle_key(&mut app, ctrl_s()), ContestStep::Stay);
+        assert_eq!(app.message, "The year must be a number like 2024");
+        assert_eq!(form.field, C_YEAR);
+
+        form.fields[C_YEAR] = TextInput::new("2024");
+        form.field = C_URL;
+        let ContestStep::Done(Some(id)) = form.handle_key(&mut app, key(KeyCode::Enter)) else {
+            panic!("Enter on the last field saves");
+        };
+        let created = find(&app.contests, id).unwrap();
+        assert_eq!(
+            (created.name.as_str(), created.year, &created.url),
+            ("ICPC", 2024, &None)
+        );
+    }
+
+    #[test]
+    fn year_parsing() {
+        assert_eq!(parse_year("2024"), Some(2024));
+        for bad in ["", "0", "10000", "-5", "20x4", " 2024"] {
+            assert_eq!(parse_year(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn draws_fields_hints_and_message() {
+        let mut app = app();
+        app.message = "The name cannot be empty".into();
+        let mut form = ProblemForm::new(&app, None);
+        form.field = Field::Platform;
+
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|f| form.draw(f, &app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let screen: Vec<String> = (0..24)
+            .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        println!("{}", screen.join("\n"));
+        let text = screen.join("\n");
+
+        assert!(text.contains("╭─ New problem "));
+        assert!(text.contains("› Platform  ‹ AOJ ›"));
+        assert!(text.contains("(←/→)"));
+        assert!(text.contains("  Status    ○ unsolved"));
+        assert!(text.contains("The name cannot be empty"));
+        assert!(text.contains("tab next   enter pick   ^s save   esc cancel"));
+    }
+}

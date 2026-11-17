@@ -20,6 +20,25 @@ use crate::error::Result;
 /// rounded border with a title. Returns the area inside it, 2 columns from
 /// the sides and 1 row from the top.
 pub fn popup_box(frame: &mut Frame, height: u16, width: u16, border: Color, title: &str) -> Rect {
+    popup_frame(
+        frame,
+        height,
+        width,
+        border,
+        title,
+        Padding::new(2, 2, 1, 0),
+    )
+}
+
+/// Same as `popup_box`, with the given space between border and content.
+pub fn popup_frame(
+    frame: &mut Frame,
+    height: u16,
+    width: u16,
+    border: Color,
+    title: &str,
+    padding: Padding,
+) -> Rect {
     let screen = frame.area();
     let (w, h) = (width.min(screen.width), height.min(screen.height));
     let area = Rect {
@@ -29,18 +48,18 @@ pub fn popup_box(frame: &mut Frame, height: u16, width: u16, border: Color, titl
         height: h,
     };
     frame.render_widget(Clear, area); // erase what the background drew there
-    let block = rounded_box(title, border).padding(Padding::new(2, 2, 1, 0));
+    let block = rounded_box(title, border).padding(padding);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     inner
 }
 
-/// "key label  key label" hints for the bottom row of a popup.
-fn hints(pairs: &[(&'static str, &'static str, Color)]) -> Line<'static> {
+/// "key label   key label" hints for the bottom row of a popup.
+pub fn hints(pairs: &[(&'static str, &'static str, Color)]) -> Line<'static> {
     let mut spans = Vec::new();
     for (i, &(key, label, color)) in pairs.iter().enumerate() {
         if i > 0 {
-            spans.push(Span::raw("  "));
+            spans.push(Span::raw("   "));
         }
         spans.push(Span::styled(key, bold(color)));
         spans.push(Span::raw(" "));
@@ -162,7 +181,7 @@ mod tests {
         // 52 columns centred in 80: from column 14; 7 rows centred in 12: from row 2.
         assert!(lines[2][14..].starts_with("╭─ Delete problem ─"));
         assert!(lines[4].contains("│  Delete \"Two Sum\"?"));
-        assert!(lines[6].contains("y yes  any key cancel"));
+        assert!(lines[6].contains("y yes   any key cancel"));
         assert!(lines[0].chars().all(|c| c == '.'), "background untouched");
         assert!(
             lines[5].starts_with("..............│ "),
@@ -176,7 +195,7 @@ mod tests {
         let screen = render(|f| draw_prompt(f, "Save filter", "Name", &mut field));
         println!("{screen}");
         assert!(screen.contains("│  Name  Graphs"));
-        assert!(screen.contains("enter save  esc cancel"));
+        assert!(screen.contains("enter save   esc cancel"));
     }
 
     #[test]

@@ -4,7 +4,9 @@
 //! Never talks to the database directly. Depends on `app` and `model`.
 
 mod keybar;
+mod picker;
 mod popup;
+mod problem_form;
 mod problems_view;
 mod text_input;
 mod theme;
