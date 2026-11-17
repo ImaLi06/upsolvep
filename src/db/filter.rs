@@ -164,7 +164,7 @@ pub fn delete(conn: &Connection, id: i64) -> Result<()> {
 mod tests {
     use super::*;
     use crate::db::open_in_memory;
-    use crate::db::testing::{is_constraint, query_int};
+    use crate::db::testing::query_int;
     use crate::model::IdSet;
 
     /// A database plus seeded ids to build selections with.
@@ -280,7 +280,7 @@ mod tests {
         f.status = FilterStatus::Unsolved;
         f.category_ids.insert(s.cat_a);
         f.topic_ids.insert(999999); // unknown topic
-        assert!(is_constraint(&update(&mut s.conn, &f).unwrap_err()));
+        assert!(update(&mut s.conn, &f).unwrap_err().is_constraint());
 
         assert_eq!(get_default(&s.conn).unwrap(), before);
         assert!(s.conn.is_autocommit(), "no transaction left open");
@@ -317,16 +317,18 @@ mod tests {
         let empty = Filter::default();
         for name in ["", "Default", "Taken"] {
             let err = save_as(&mut s.conn, &empty, name).unwrap_err();
-            assert!(is_constraint(&err), "{name:?}: {err}");
+            assert!(err.is_constraint(), "{name:?}: {err}");
         }
         // Valid name, unknown category: the new filter row is undone too.
         let half_valid = Filter {
             category_ids: [999999].into_iter().collect(),
             ..Filter::default()
         };
-        assert!(is_constraint(
-            &save_as(&mut s.conn, &half_valid, "Half valid").unwrap_err()
-        ));
+        assert!(
+            save_as(&mut s.conn, &half_valid, "Half valid")
+                .unwrap_err()
+                .is_constraint()
+        );
 
         assert_eq!(
             query_int(&s.conn, "SELECT count(*) FROM saved_filter"),

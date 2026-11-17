@@ -166,7 +166,7 @@ pub fn delete(conn: &Connection, id: i64) -> Result<()> {
 mod tests {
     use super::*;
     use crate::db::open_in_memory;
-    use crate::db::testing::{is_constraint, query_int};
+    use crate::db::testing::query_int;
     use crate::model::IdSet;
 
     /// A database plus seeded ids to build valid problems with.
@@ -268,7 +268,7 @@ mod tests {
 
         for bad in [empty_name, bad_platform, bad_contest] {
             let err = create(&mut s.conn, &bad).unwrap_err();
-            assert!(is_constraint(&err), "{}: {err}", bad.name);
+            assert!(err.is_constraint(), "{}: {err}", bad.name);
         }
         assert_eq!(s.count("problem"), before);
     }
@@ -281,7 +281,7 @@ mod tests {
         p.topic_ids = [s.topic_a, 999999].into_iter().collect();
 
         let err = create(&mut s.conn, &p).unwrap_err();
-        assert!(is_constraint(&err));
+        assert!(err.is_constraint());
         assert_eq!(s.count("problem"), 0);
         assert_eq!(s.count("problem_topic"), 0);
         assert!(s.conn.is_autocommit(), "no transaction left open");
@@ -348,12 +348,12 @@ mod tests {
         let mut p = get(&s.conn, id).unwrap();
         p.name = "Changed".into();
         p.topic_ids.insert(999999);
-        assert!(is_constraint(&update(&mut s.conn, &p).unwrap_err()));
+        assert!(update(&mut s.conn, &p).unwrap_err().is_constraint());
 
         // Invalid field (empty name): rejected before touching the topics.
         let mut p = get(&s.conn, id).unwrap();
         p.name = String::new();
-        assert!(is_constraint(&update(&mut s.conn, &p).unwrap_err()));
+        assert!(update(&mut s.conn, &p).unwrap_err().is_constraint());
 
         let got = get(&s.conn, id).unwrap();
         assert_eq!(got.name, "Original");

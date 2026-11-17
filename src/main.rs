@@ -1,13 +1,17 @@
+// TEMPORARY (until step 5): the UI is what calls the app actions, so until
+// it exists most of app/, db/ and model/ looks unused to the compiler.
+#![allow(dead_code, unused_imports)]
+
 mod app;
 mod db;
 mod error;
-#[allow(dead_code, unused_imports)] // nothing uses the model until steps 3 and 4
 mod model;
 mod paths;
 mod ui;
 
 use std::process::ExitCode;
 
+use app::App;
 use error::Result;
 
 fn main() -> ExitCode {
@@ -20,9 +24,11 @@ fn main() -> ExitCode {
     }
 }
 
-/// Open the database, run the UI, close everything. Filled in step by step.
+/// Open the database, load the state, run the UI. Everything is closed when
+/// `app` goes out of scope.
 fn run() -> Result<()> {
     let db_path = paths::db_file()?;
-    let _conn = db::open(&db_path)?; // used by the app layer in step 4
+    let conn = db::open(&db_path)?;
+    let _app = App::new(conn)?; // drawn by the UI in step 5
     Ok(())
 }

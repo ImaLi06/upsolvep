@@ -38,7 +38,7 @@ pub fn load(conn: &Connection) -> Result<Vec<Contest>> {
 mod tests {
     use super::*;
     use crate::db::open_in_memory;
-    use crate::db::testing::{is_constraint, query_int};
+    use crate::db::testing::query_int;
 
     fn contest(name: &str, year: i32, url: Option<&str>) -> Contest {
         Contest {
@@ -83,7 +83,7 @@ mod tests {
             contest("Bad year", 0, None),
         ] {
             let err = create(&conn, &bad).unwrap_err();
-            assert!(is_constraint(&err), "{bad:?}: {err}");
+            assert!(err.is_constraint(), "{bad:?}: {err}");
         }
         assert_eq!(query_int(&conn, "SELECT count(*) FROM contest"), before);
     }

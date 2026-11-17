@@ -20,6 +20,18 @@ pub enum Error {
 /// `Result` with this crate's `Error`, so signatures read `Result<T>`.
 pub type Result<T> = std::result::Result<T, Error>;
 
+impl Error {
+    /// True if the schema rejected the data (CHECK, NOT NULL, UNIQUE or a
+    /// foreign key): what C returned as SQLITE_CONSTRAINT.
+    pub fn is_constraint(&self) -> bool {
+        matches!(
+            self,
+            Error::Db(rusqlite::Error::SqliteFailure(f, _))
+                if f.code == rusqlite::ErrorCode::ConstraintViolation
+        )
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

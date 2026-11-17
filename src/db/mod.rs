@@ -4,15 +4,10 @@
 //! Each function runs one operation and knows nothing about the screen.
 //! Depends on `model`.
 
-// The repositories: one module per entity. Nothing calls them until the
-// app layer (step 4), hence the temporary allow.
-#[allow(dead_code)]
+// The repositories: one module per entity.
 pub mod catalog;
-#[allow(dead_code)]
 pub mod contest;
-#[allow(dead_code)]
 pub mod filter;
-#[allow(dead_code)]
 pub mod problem;
 
 mod links;
@@ -62,23 +57,11 @@ fn init(mut conn: Connection) -> Result<Connection> {
 /// Helpers shared by the repository tests.
 #[cfg(test)]
 pub mod testing {
-    use rusqlite::{Connection, ErrorCode};
-
-    use crate::error::Error;
+    use rusqlite::Connection;
 
     /// Run a query that returns one integer (e.g. `SELECT count(*) ...`).
     pub fn query_int(conn: &Connection, sql: &str) -> i64 {
         conn.query_row(sql, [], |row| row.get(0)).unwrap()
-    }
-
-    /// True if the schema rejected the data (CHECK, NOT NULL, UNIQUE or a
-    /// foreign key): what C returned as SQLITE_CONSTRAINT.
-    pub fn is_constraint(e: &Error) -> bool {
-        matches!(
-            e,
-            Error::Db(rusqlite::Error::SqliteFailure(f, _))
-                if f.code == ErrorCode::ConstraintViolation
-        )
     }
 }
 
