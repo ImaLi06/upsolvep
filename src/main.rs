@@ -1,6 +1,7 @@
 mod app;
 mod db;
 mod error;
+#[allow(dead_code, unused_imports)] // nothing uses the model until steps 3 and 4
 mod model;
 mod paths;
 mod ui;
