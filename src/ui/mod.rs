@@ -4,7 +4,9 @@
 //! Never talks to the database directly. Depends on `app` and `model`.
 
 mod keybar;
+mod popup;
 mod problems_view;
+mod text_input;
 mod theme;
 
 use ratatui::DefaultTerminal;
@@ -35,7 +37,9 @@ fn main_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
             continue; // resize or other event: just redraw
         };
         app.message.clear(); // a message lasts until the next key
-        view.handle_key(app, key);
+        if let Some(modal) = view.handle_key(app, key) {
+            view.open(terminal, app, modal)?;
+        }
     }
     Ok(())
 }

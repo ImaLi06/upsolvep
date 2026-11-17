@@ -1,16 +1,18 @@
 //! The main screen: header, problem list, details of the selected problem
 //! and the key bar.
 
-use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Cell, Padding, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Cell, Padding, Paragraph, Row, Table, TableState};
+use ratatui::{DefaultTerminal, Frame};
 
 use super::keybar::keybar;
-use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg, fit, rgb, width};
+use super::popup;
+use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg, fit, rgb, rounded_box, width};
 use crate::app::App;
+use crate::error::Result;
 use crate::model::{FilterStatus, Problem, Topic, find};
 
 const MIN_COLS: u16 = 80;
@@ -24,6 +26,13 @@ pub fn status_name(s: FilterStatus) -> &'static str {
         FilterStatus::Unsolved => "unsolved",
         FilterStatus::Solved => "solved",
     }
+}
+
+/// A modal the main screen asks the loop to open. Modals need the terminal
+/// (they run their own key loop), so `handle_key` only names them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Modal {
+    ConfirmDelete,
 }
 
 /// State of the screen that is not app state.
@@ -61,7 +70,7 @@ impl ProblemsView {
     }
 
     fn draw_list(&mut self, frame: &mut Frame, area: Rect, app: &App) {
-        let block = rounded_box("Problems");
+        let block = rounded_box("Problems", DIM);
         let inner = block.inner(area);
         frame.render_widget(block, area);
         self.list_rows = usize::from(inner.height);
@@ -118,13 +127,14 @@ impl ProblemsView {
         frame.render_stateful_widget(table, inner, &mut self.table);
     }
 
-    /// Apply a key. Returns nothing: every effect goes through `app`.
-    pub fn handle_key(&mut self, app: &mut App, key: KeyEvent) {
+    /// Apply a key: either directly through `app`, or by returning the
+    /// modal to open (see `open`).
+    pub fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Option<Modal> {
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
-            return; // no Ctrl / Alt shortcuts on this screen
+            return None; // no Ctrl / Alt shortcuts on this screen
         }
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
         let len = app.problems.len() as isize;
@@ -139,24 +149,39 @@ impl ProblemsView {
             KeyCode::Char(' ') => app.toggle_solved(),
             KeyCode::Char('s') => app.cycle_status(),
             KeyCode::Char('q') => app.quit = true,
-            // TEMPORARY: popups, form and filter come in steps 5b-5d.
-            KeyCode::Char('a' | 'e' | 'd' | 'f') | KeyCode::Enter => {
+            KeyCode::Char('d') if app.selected().is_some() => return Some(Modal::ConfirmDelete),
+            // TEMPORARY: form and filter come in steps 5c-5d.
+            KeyCode::Char('a' | 'e' | 'f') | KeyCode::Enter => {
                 app.message = "Not implemented yet".into();
             }
             _ => {}
         }
+        None
     }
-}
 
-/// A rounded box with a title on its top border: "╭─ Problems ───╮".
-fn rounded_box(title: &str) -> Block<'_> {
-    Block::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(fg(DIM))
-        .title(Line::from(vec![
-            Span::styled("─", fg(DIM)),
-            Span::styled(format!(" {title} "), bold(ACCENT)),
-        ]))
+    /// Run a modal over this screen until it is answered.
+    pub fn open(
+        &mut self,
+        terminal: &mut DefaultTerminal,
+        app: &mut App,
+        modal: Modal,
+    ) -> Result<()> {
+        match modal {
+            Modal::ConfirmDelete => {
+                let Some(p) = app.selected() else {
+                    return Ok(());
+                };
+                let question = format!("Delete \"{}\"?", p.name);
+                // The closure borrows app only while the popup draws.
+                let yes =
+                    popup::confirm(terminal, |f| self.draw(f, app), "Delete problem", &question)?;
+                if yes {
+                    app.delete_selected();
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Icon of the category a topic belongs to ("" if unknown or none).
@@ -220,7 +245,7 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
-    let block = rounded_box("Details").padding(Padding::new(2, 2, 1, 0));
+    let block = rounded_box("Details", DIM).padding(Padding::new(2, 2, 1, 0));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(p) = app.selected() else { return };
@@ -397,10 +422,22 @@ mod tests {
 
         // Ctrl-Q is not q.
         let ctrl_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
-        view.handle_key(&mut app, ctrl_q);
+        assert_eq!(view.handle_key(&mut app, ctrl_q), None);
         assert!(!app.quit);
         press(&mut view, &mut app, KeyCode::Char('q'));
         assert!(app.quit);
+    }
+
+    #[test]
+    fn d_asks_to_confirm_only_with_a_selection() {
+        let mut app = app();
+        let mut view = ProblemsView::default();
+        let d = KeyEvent::from(KeyCode::Char('d'));
+        assert_eq!(view.handle_key(&mut app, d), Some(Modal::ConfirmDelete));
+        assert_eq!(app.problems.len(), 3, "nothing deleted before the answer");
+
+        let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
+        assert_eq!(view.handle_key(&mut empty, d), None);
     }
 
     #[test]

@@ -3,6 +3,8 @@
 use std::sync::LazyLock;
 
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType};
 use unicode_width::UnicodeWidthChar;
 
 /* Theme colours: the same xterm-256 palette indices as the C version. */
@@ -20,6 +22,17 @@ pub fn fg(color: Color) -> Style {
 
 pub fn bold(color: Color) -> Style {
     Style::new().fg(color).add_modifier(Modifier::BOLD)
+}
+
+/// A rounded box with a title on its top border: "╭─ Problems ───╮".
+pub fn rounded_box(title: &str, border: Color) -> Block<'_> {
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(fg(border))
+        .title(Line::from(vec![
+            Span::styled("─", fg(border)),
+            Span::styled(format!(" {title} "), bold(ACCENT)),
+        ]))
 }
 
 /// True if the terminal says it shows 24-bit colour (most modern ones do).
@@ -75,7 +88,7 @@ fn xterm256(r: u8, g: u8, b: u8) -> u8 {
 
 /// Columns a character takes on screen. Characters the Unicode tables do
 /// not know (e.g. icon fonts) count as one.
-fn char_width(c: char) -> usize {
+pub fn char_width(c: char) -> usize {
     c.width().unwrap_or(1)
 }
 
