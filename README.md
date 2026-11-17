@@ -1,0 +1,115 @@
+# upsolvep
+
+A terminal app to keep a personal log of competitive programming problems:
+save the problems you meet on Codeforces, AtCoder, CSES and other judges, tag
+them by topic, mark them solved, and filter the list to decide what to
+practice next.
+
+```
+  ◆ upsolvep                                                    Default · all · 6 shown · 4 solved
+╭─ Problems ───────────────────────────────────────────────╮╭─ Details ────────────────────────────╮
+│ ○ Counting Rooms          CSES           DFS           +1││                                      │
+│ ✓ Dijkstra?               Codeforces     Dijkstra        ││  Static Range Minimum Queries        │
+│ ✓ Frog 1                  AtCoder        Basic DP        ││  https://cses.fi/problemset/task/16  │
+│ ○ Knapsack 1              AtCoder        Knapsack        ││  47                                  │
+│ ✓ Static Range Minimum Q… CSES           Sparse table  +1││                                      │
+│ ✓ Watermelon              Codeforces   * Greedy          ││  Platform  CSES                      │
+│                                                          ││  Contest   —                         │
+│                                                          ││  Status    ✓ solved                  │
+│                                                          ││                                      │
+│                                                          ││  Topics                              │
+│                                                          ││       Sparse table  Data Structures  │
+│                                                          ││       Segment tree  Data Structures  │
+╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────╯
+  a add   e edit   space solved   s all   f filter   d delete   q quit
+```
+
+## Features
+
+- **Problems** with name, URL, platform, contest (optional), topics and
+  solved / unsolved status. Add, edit, delete.
+- **A predefined catalog**: more than 25 judges with their colours, and
+  around 70 techniques (segment tree, Dijkstra, digit DP, ...) grouped in
+  categories (Graph Theory, Data Structures, ...).
+- **Contests**: say where a problem comes from (ICPC World Finals 2019, ...);
+  new contests are created from the problem form.
+- **Filters** by status and by topic: tick whole categories or single topics
+  in a checkbox tree. The default filter keeps its state between runs, and
+  you can **save** filters under a name and switch between them.
+- **Everything in one local file** (SQLite), no account, no server.
+
+## Requirements
+
+- A terminal of at least **80×14**.
+- Optional: a [Nerd Font](https://www.nerdfonts.com/) for the category icons.
+  Without it the icons show as blanks or boxes; everything else works.
+- To build: **Rust** (install it with [rustup](https://rustup.rs/)) and a C
+  compiler, used to compile the SQLite bundled in the program
+  (`build-essential` on Debian / Ubuntu, Xcode command line tools on macOS).
+
+Developed and tested on Linux. macOS and Windows should work, but have not been
+tried.
+
+## Install
+
+From a clone of this repository:
+
+```sh
+cargo install --path .
+```
+
+This builds an optimized binary and puts it in `~/.cargo/bin/` (already in
+your `PATH` if Rust was installed with rustup). Then, from any directory:
+
+```sh
+upsolvep
+```
+
+To update, pull the new version and run `cargo install --path .` again. To
+remove it, `cargo uninstall upsolvep` (your data is kept).
+
+## Usage
+
+| Where        | Keys |
+|--------------|------|
+| Main screen  | `j/k` or `↑↓` move, `g/G` first / last, `a` add, `e` or `Enter` edit, `space` solved / unsolved, `s` show all / unsolved / solved, `f` filter, `d` delete, `q` quit |
+| Problem form | `Tab` / `Shift-Tab` move between fields, `Enter` open a list (platform, contest, topics), `←/→` change platform, `space` solved, `Ctrl-S` save, `Esc` cancel |
+| Filter popup | `space` tick a category or topic, `s` status, `Tab` saved filters, `Enter` activate, `n` save as, `x` delete, `Esc` close |
+
+The full list is in [docs/architecture.md](docs/architecture.md#keys).
+
+## Your data
+
+Everything is stored in one SQLite file:
+
+| System  | File |
+|---------|------|
+| Linux   | `~/.local/share/upsolvep/problems.db` (or `$XDG_DATA_HOME/upsolvep/`) |
+| macOS   | `~/Library/Application Support/upsolvep/problems.db` |
+| Windows | `%APPDATA%\upsolvep\problems.db` |
+
+It is created on the first run. To back it up, copy the file; with the
+`sqlite3` tool you can also do it while the app is open:
+
+```sh
+sqlite3 ~/.local/share/upsolvep/problems.db ".backup problems-backup.db"
+```
+
+## Development
+
+```sh
+cargo run                      # debug build, uses its own database (upsolvep-dev/)
+cargo test
+cargo clippy --all-targets
+cargo fmt
+```
+
+Debug builds never touch the installed app's data: they use
+`upsolvep-dev/` next to `upsolvep/`.
+
+- [docs/architecture.md](docs/architecture.md): layers, modules, data, UI
+  model, keys.
+- [docs/testing.md](docs/testing.md): how the code is tested and how to test
+  by hand.
+- [docs/scope.md](docs/scope.md): what is done and what comes next.
+- [docs/schema.puml](docs/schema.puml): the database schema (PlantUML).
