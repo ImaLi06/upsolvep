@@ -1,3 +1,7 @@
+// The compiler rejects any `unsafe` in this crate (dependencies are not
+// affected). `forbid`, unlike `deny`, cannot be undone by an `allow`.
+#![forbid(unsafe_code)]
+
 mod app;
 mod db;
 mod error;
