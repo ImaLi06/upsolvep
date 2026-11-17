@@ -1,0 +1,96 @@
+//! Contests, created by the user from the problem form.
+//!
+//! Invalid data (empty name, year <= 0, a (name, year) pair that already
+//! exists) is rejected by the schema with a constraint error.
+
+use rusqlite::{Connection, params};
+
+use crate::error::Result;
+use crate::model::Contest;
+
+/// Insert `c` (its id is ignored) and return the new id.
+pub fn create(conn: &Connection, c: &Contest) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO contest (name, year, url) VALUES (?1, ?2, ?3)",
+        params![c.name, c.year, c.url], // url None -> NULL
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Every contest, newest year first, then by name.
+pub fn load(conn: &Connection) -> Result<Vec<Contest>> {
+    let mut st = conn.prepare(
+        "SELECT id, name, year, url FROM contest
+         ORDER BY year DESC, name COLLATE NOCASE",
+    )?;
+    let rows = st.query_map([], |row| {
+        Ok(Contest {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            year: row.get(2)?,
+            url: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_in_memory;
+    use crate::db::testing::{is_constraint, query_int};
+
+    fn contest(name: &str, year: i32, url: Option<&str>) -> Contest {
+        Contest {
+            id: 0,
+            name: name.into(),
+            year,
+            url: url.map(String::from),
+        }
+    }
+
+    #[test]
+    fn create_and_load() {
+        let conn = open_in_memory().unwrap();
+        let a = create(
+            &conn,
+            &contest("ICPC World Finals", 2019, Some("https://icpc.global")),
+        )
+        .unwrap();
+        let b = create(&conn, &contest("ICPC World Finals", 2021, None)).unwrap();
+        let c = create(&conn, &contest("ACM Regional", 2021, None)).unwrap();
+        assert!(a > 0 && a != b && b != c);
+
+        // Newest year first, then by name.
+        let list = load(&conn).unwrap();
+        let ids: Vec<i64> = list.iter().map(|c| c.id).collect();
+        assert_eq!(ids, [c, b, a]);
+        assert_eq!(list[0].name, "ACM Regional");
+        assert_eq!(list[1].url, None);
+        assert_eq!(list[2].year, 2019);
+        assert_eq!(list[2].url.as_deref(), Some("https://icpc.global"));
+    }
+
+    #[test]
+    fn create_rejects_invalid() {
+        let conn = open_in_memory().unwrap();
+        create(&conn, &contest("ICPC World Finals", 2019, None)).unwrap();
+        let before = query_int(&conn, "SELECT count(*) FROM contest");
+
+        for bad in [
+            contest("ICPC World Finals", 2019, None), // same name and year
+            contest("", 2020, None),                  // empty name
+            contest("Bad year", 0, None),
+        ] {
+            let err = create(&conn, &bad).unwrap_err();
+            assert!(is_constraint(&err), "{bad:?}: {err}");
+        }
+        assert_eq!(query_int(&conn, "SELECT count(*) FROM contest"), before);
+    }
+
+    #[test]
+    fn load_empty() {
+        let conn = open_in_memory().unwrap();
+        assert!(load(&conn).unwrap().is_empty());
+    }
+}

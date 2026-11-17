@@ -11,6 +11,10 @@ pub enum Error {
     Io(std::io::Error),
     /// The user's data directory is unknown (e.g. `$HOME` is not set).
     NoDataDir,
+    /// No row with the given id (it was deleted, or never existed).
+    NotFound,
+    /// The default filter must always exist, so it cannot be deleted.
+    DefaultFilter,
 }
 
 /// `Result` with this crate's `Error`, so signatures read `Result<T>`.
@@ -22,6 +26,8 @@ impl fmt::Display for Error {
             Error::Db(e) => write!(f, "database error: {e}"),
             Error::Io(e) => write!(f, "I/O error: {e}"),
             Error::NoDataDir => write!(f, "cannot find the data directory (is $HOME set?)"),
+            Error::NotFound => write!(f, "not found"),
+            Error::DefaultFilter => write!(f, "the default filter cannot be deleted"),
         }
     }
 }
@@ -31,7 +37,7 @@ impl std::error::Error for Error {
         match self {
             Error::Db(e) => Some(e),
             Error::Io(e) => Some(e),
-            Error::NoDataDir => None,
+            Error::NoDataDir | Error::NotFound | Error::DefaultFilter => None,
         }
     }
 }

@@ -1,0 +1,488 @@
+//! Problems: CRUD, their topics (`problem_topic`) and the filtered list.
+//!
+//! Invalid data (empty name, unknown platform / contest / topic) is rejected
+//! by the schema with a constraint error.
+
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
+
+use super::links::Links;
+use crate::error::{Error, Result};
+use crate::model::{Filter, FilterStatus, Problem};
+
+/// problem_topic is a rowid table, so rowid follows insertion order.
+const TOPICS: Links = Links {
+    insert_sql: "INSERT INTO problem_topic (problem_id, topic_id) VALUES (?1, ?2)",
+    load_sql: "SELECT topic_id FROM problem_topic WHERE problem_id = ?1 ORDER BY rowid",
+    delete_sql: "DELETE FROM problem_topic WHERE problem_id = ?1",
+};
+
+/// Columns read by `read_row`, in this order.
+const COLUMNS: &str = "p.id, p.name, p.url, p.platform_id, p.contest_id, p.solved";
+
+/// A problem from a row of `SELECT COLUMNS`, without its topics yet.
+fn read_row(row: &Row) -> rusqlite::Result<Problem> {
+    Ok(Problem {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        url: row.get(2)?,
+        platform_id: row.get(3)?,
+        contest_id: row.get(4)?, // NULL -> None
+        solved: row.get(5)?,     // 0 / 1 -> bool
+        topic_ids: Default::default(),
+    })
+}
+
+/// Insert `p` and its topics, all or nothing. Its id is ignored; returns the
+/// new id.
+pub fn create(conn: &mut Connection, p: &Problem) -> Result<i64> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO problem (name, url, platform_id, contest_id, solved)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![p.name, p.url, p.platform_id, p.contest_id, p.solved],
+    )?;
+    let id = tx.last_insert_rowid();
+    // If a topic fails, `?` returns before commit(): the row is undone too.
+    TOPICS.insert(&tx, id, &p.topic_ids)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+/// Problem `id` with its topics (in the order they were added).
+pub fn get(conn: &Connection, id: i64) -> Result<Problem> {
+    let mut p = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM problem p WHERE p.id = ?1"),
+            [id],
+            read_row,
+        )
+        .optional()? // no row -> Ok(None) instead of an error
+        .ok_or(Error::NotFound)?;
+    p.topic_ids = TOPICS.load(conn, id)?;
+    Ok(p)
+}
+
+/// Every problem that matches `f` (see `Filter` for the rules), each with
+/// its topics, ordered by name.
+pub fn load(conn: &Connection, f: &Filter) -> Result<Vec<Problem>> {
+    let (sql, values) = load_query(f);
+    let mut st = conn.prepare(&sql)?;
+    let mut problems = st
+        .query_map(params_from_iter(values), read_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for p in &mut problems {
+        p.topic_ids = TOPICS.load(conn, p.id)?;
+    }
+    Ok(problems)
+}
+
+/// The SELECT for `f` and the values for its `?` placeholders, in order.
+/// Only the conditions that apply are added. Building both together keeps
+/// them in sync.
+fn load_query(f: &Filter) -> (String, Vec<i64>) {
+    let mut sql = format!("SELECT {COLUMNS} FROM problem p WHERE 1");
+    let mut values = Vec::new();
+
+    if f.status != FilterStatus::All {
+        sql.push_str(" AND p.solved = ?");
+        values.push(i64::from(f.status == FilterStatus::Solved));
+    }
+
+    if f.has_selection() {
+        // Any selected topic OR any topic inside a selected category.
+        let mut any_of = Vec::new();
+        if !f.topic_ids.is_empty() {
+            any_of.push(format!(
+                "pt.topic_id IN ({})",
+                placeholders(f.topic_ids.len())
+            ));
+            values.extend(f.topic_ids.iter());
+        }
+        if !f.category_ids.is_empty() {
+            any_of.push(format!(
+                "t.category_id IN ({})",
+                placeholders(f.category_ids.len())
+            ));
+            values.extend(f.category_ids.iter());
+        }
+        // EXISTS, not JOIN: a problem matching twice must still appear once.
+        sql.push_str(&format!(
+            " AND EXISTS (SELECT 1 FROM problem_topic pt
+                          JOIN topic t ON t.id = pt.topic_id
+                          WHERE pt.problem_id = p.id AND ({}))",
+            any_of.join(" OR ")
+        ));
+    }
+
+    sql.push_str(" ORDER BY p.name COLLATE NOCASE, p.id");
+    (sql, values)
+}
+
+/// `n` comma-separated `?` placeholders: "?, ?, ?".
+fn placeholders(n: usize) -> String {
+    vec!["?"; n].join(", ")
+}
+
+/// Overwrite problem `p.id` with every field of `p` and replace its topics
+/// with `p`'s, all or nothing.
+pub fn update(conn: &mut Connection, p: &Problem) -> Result<()> {
+    let tx = conn.transaction()?;
+    let changed = tx.execute(
+        "UPDATE problem SET name = ?1, url = ?2, platform_id = ?3,
+                            contest_id = ?4, solved = ?5
+         WHERE id = ?6",
+        params![p.name, p.url, p.platform_id, p.contest_id, p.solved, p.id],
+    )?;
+    if changed == 0 {
+        return Err(Error::NotFound); // tx dropped: nothing was written
+    }
+    TOPICS.replace(&tx, p.id, &p.topic_ids)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Mark problem `id` as solved / unsolved, touching nothing else.
+pub fn set_solved(conn: &Connection, id: i64, solved: bool) -> Result<()> {
+    let changed = conn.execute(
+        "UPDATE problem SET solved = ?1 WHERE id = ?2",
+        params![solved, id],
+    )?;
+    if changed == 0 {
+        return Err(Error::NotFound);
+    }
+    Ok(())
+}
+
+/// Delete problem `id`; its topic links go with it (ON DELETE CASCADE).
+pub fn delete(conn: &Connection, id: i64) -> Result<()> {
+    let changed = conn.execute("DELETE FROM problem WHERE id = ?1", [id])?;
+    if changed == 0 {
+        return Err(Error::NotFound);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_in_memory;
+    use crate::db::testing::{is_constraint, query_int};
+    use crate::model::IdSet;
+
+    /// A database plus seeded ids to build valid problems with.
+    struct Setup {
+        conn: Connection,
+        platform: i64,
+        topic_a: i64,
+        topic_b: i64,
+    }
+
+    fn setup() -> Setup {
+        let conn = open_in_memory().unwrap();
+        let platform = query_int(&conn, "SELECT min(id) FROM platform");
+        let topic_a = query_int(&conn, "SELECT min(id) FROM topic");
+        let topic_b = query_int(&conn, "SELECT max(id) FROM topic");
+        assert!(platform > 0 && topic_a > 0 && topic_b > topic_a);
+        Setup {
+            conn,
+            platform,
+            topic_a,
+            topic_b,
+        }
+    }
+
+    impl Setup {
+        /// A valid problem without contest or topics.
+        fn problem(&self, name: &str) -> Problem {
+            Problem {
+                name: name.into(),
+                url: "https://example.com/problem".into(),
+                platform_id: self.platform,
+                ..Problem::default()
+            }
+        }
+
+        /// Create a problem with topics a, b and return its id.
+        fn create_with_topics(&mut self, name: &str) -> i64 {
+            let mut p = self.problem(name);
+            p.topic_ids = [self.topic_a, self.topic_b].into_iter().collect();
+            create(&mut self.conn, &p).unwrap()
+        }
+
+        fn count(&self, table: &str) -> i64 {
+            query_int(&self.conn, &format!("SELECT count(*) FROM {table}"))
+        }
+    }
+
+    fn ids(s: &IdSet) -> Vec<i64> {
+        s.iter().collect()
+    }
+
+    #[test]
+    fn create_and_get() {
+        let mut s = setup();
+        let mut p = s.problem("Two Sum");
+        p.solved = true;
+        p.topic_ids = [s.topic_b, s.topic_a].into_iter().collect(); // order kept: b, a
+
+        let id = create(&mut s.conn, &p).unwrap();
+        assert!(id > 0);
+
+        let got = get(&s.conn, id).unwrap();
+        assert_eq!(got.id, id);
+        assert_eq!(got.name, "Two Sum");
+        assert_eq!(got.url, p.url);
+        assert_eq!(got.platform_id, s.platform);
+        assert_eq!(got.contest_id, None);
+        assert!(got.solved);
+        assert_eq!(ids(&got.topic_ids), [s.topic_b, s.topic_a]);
+    }
+
+    #[test]
+    fn with_contest() {
+        let mut s = setup();
+        s.conn
+            .execute("INSERT INTO contest (name, year) VALUES ('ICPC', 2024)", [])
+            .unwrap();
+        let contest_id = s.conn.last_insert_rowid();
+
+        let mut p = s.problem("With contest");
+        p.contest_id = Some(contest_id);
+        let id = create(&mut s.conn, &p).unwrap();
+
+        let got = get(&s.conn, id).unwrap();
+        assert_eq!(got.contest_id, Some(contest_id));
+        assert!(got.topic_ids.is_empty());
+    }
+
+    #[test]
+    fn create_rejects_invalid() {
+        let mut s = setup();
+        let before = s.count("problem");
+
+        let empty_name = s.problem("");
+        let mut bad_platform = s.problem("Bad platform");
+        bad_platform.platform_id = 999999;
+        let mut bad_contest = s.problem("Bad contest");
+        bad_contest.contest_id = Some(999999);
+
+        for bad in [empty_name, bad_platform, bad_contest] {
+            let err = create(&mut s.conn, &bad).unwrap_err();
+            assert!(is_constraint(&err), "{}: {err}", bad.name);
+        }
+        assert_eq!(s.count("problem"), before);
+    }
+
+    #[test]
+    fn create_is_atomic() {
+        // The problem row is valid but its second topic is not.
+        let mut s = setup();
+        let mut p = s.problem("Half valid");
+        p.topic_ids = [s.topic_a, 999999].into_iter().collect();
+
+        let err = create(&mut s.conn, &p).unwrap_err();
+        assert!(is_constraint(&err));
+        assert_eq!(s.count("problem"), 0);
+        assert_eq!(s.count("problem_topic"), 0);
+        assert!(s.conn.is_autocommit(), "no transaction left open");
+    }
+
+    #[test]
+    fn get_missing() {
+        let s = setup();
+        assert!(matches!(get(&s.conn, 999999), Err(Error::NotFound)));
+    }
+
+    #[test]
+    fn delete_cascades_to_topics() {
+        let mut s = setup();
+        let id = s.create_with_topics("To delete");
+        assert_eq!(s.count("problem_topic"), 2);
+
+        delete(&s.conn, id).unwrap();
+        assert!(matches!(get(&s.conn, id), Err(Error::NotFound)));
+        assert_eq!(s.count("problem_topic"), 0); // ON DELETE CASCADE
+        assert!(matches!(delete(&s.conn, id), Err(Error::NotFound)));
+    }
+
+    #[test]
+    fn update_replaces_fields_and_topics() {
+        let mut s = setup();
+        let id = s.create_with_topics("Before");
+
+        // Edit the loaded copy, as the form does.
+        let mut p = get(&s.conn, id).unwrap();
+        p.name = "After".into();
+        p.solved = true;
+        p.topic_ids.remove(s.topic_a); // topics: a, b -> b
+        update(&mut s.conn, &p).unwrap();
+
+        let mut got = get(&s.conn, id).unwrap();
+        assert_eq!(got.name, "After");
+        assert!(got.solved);
+        assert_eq!(ids(&got.topic_ids), [s.topic_b]);
+
+        // Clearing every topic works too.
+        got.topic_ids = IdSet::new();
+        update(&mut s.conn, &got).unwrap();
+        assert!(get(&s.conn, id).unwrap().topic_ids.is_empty());
+    }
+
+    #[test]
+    fn update_missing() {
+        let mut s = setup();
+        let mut p = s.problem("Ghost");
+        p.id = 999999;
+        p.topic_ids = [s.topic_a].into_iter().collect();
+
+        assert!(matches!(update(&mut s.conn, &p), Err(Error::NotFound)));
+        assert_eq!(s.count("problem_topic"), 0, "no orphan links");
+    }
+
+    #[test]
+    fn update_is_atomic() {
+        let mut s = setup();
+        let id = s.create_with_topics("Original");
+
+        // Valid fields but an unknown topic: the whole update is undone.
+        let mut p = get(&s.conn, id).unwrap();
+        p.name = "Changed".into();
+        p.topic_ids.insert(999999);
+        assert!(is_constraint(&update(&mut s.conn, &p).unwrap_err()));
+
+        // Invalid field (empty name): rejected before touching the topics.
+        let mut p = get(&s.conn, id).unwrap();
+        p.name = String::new();
+        assert!(is_constraint(&update(&mut s.conn, &p).unwrap_err()));
+
+        let got = get(&s.conn, id).unwrap();
+        assert_eq!(got.name, "Original");
+        assert_eq!(ids(&got.topic_ids), [s.topic_a, s.topic_b]);
+        assert!(s.conn.is_autocommit());
+    }
+
+    #[test]
+    fn set_solved_touches_only_solved() {
+        let mut s = setup();
+        let id = s.create_with_topics("Toggle");
+
+        set_solved(&s.conn, id, true).unwrap();
+        let got = get(&s.conn, id).unwrap();
+        assert!(got.solved);
+        assert_eq!(got.name, "Toggle");
+        assert_eq!(got.topic_ids.len(), 2);
+
+        set_solved(&s.conn, id, false).unwrap();
+        assert!(!get(&s.conn, id).unwrap().solved);
+
+        assert!(matches!(
+            set_solved(&s.conn, 999999, true),
+            Err(Error::NotFound)
+        ));
+    }
+
+    #[test]
+    fn load_with_filters() {
+        let mut s = setup();
+        let conn = &s.conn;
+        // Topics: t1, t1b in category c1; t2 in category c2.
+        let t1 = query_int(conn, "SELECT min(id) FROM topic");
+        let c1 = query_int(
+            conn,
+            &format!("SELECT category_id FROM topic WHERE id = {t1}"),
+        );
+        let t1b = query_int(
+            conn,
+            &format!("SELECT min(id) FROM topic WHERE category_id = {c1} AND id <> {t1}"),
+        );
+        let t2 = query_int(
+            conn,
+            &format!("SELECT min(id) FROM topic WHERE category_id <> {c1}"),
+        );
+        let c2 = query_int(
+            conn,
+            &format!("SELECT category_id FROM topic WHERE id = {t2}"),
+        );
+        assert!(t1b > 0 && t2 > 0 && c1 != c2, "the seed has what we need");
+
+        // Inserted out of order on purpose: the result is sorted by name.
+        for (name, solved, topics) in [
+            ("E", false, vec![t1, t2]), // topics in both categories
+            ("C", false, vec![t2]),
+            ("A", false, vec![t1]),
+            ("D", true, vec![]), // no topics
+            ("B", true, vec![t1b]),
+        ] {
+            let mut p = s.problem(name);
+            p.solved = solved;
+            p.topic_ids = topics.into_iter().collect();
+            create(&mut s.conn, &p).unwrap();
+        }
+
+        let names = |f: &Filter| -> String {
+            let list = load(&s.conn, f).unwrap();
+            list.iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+
+        // Empty filter: everything, with topics loaded.
+        let mut f = Filter::default();
+        assert_eq!(names(&f), "A,B,C,D,E");
+        let all = load(&s.conn, &f).unwrap();
+        assert_eq!(ids(&all[4].topic_ids), [t1, t2]);
+
+        // Status only.
+        f.status = FilterStatus::Solved;
+        assert_eq!(names(&f), "B,D");
+        f.status = FilterStatus::Unsolved;
+        assert_eq!(names(&f), "A,C,E");
+        f.status = FilterStatus::All;
+
+        // One topic; two topics = any of them.
+        f.topic_ids.insert(t1);
+        assert_eq!(names(&f), "A,E");
+        f.topic_ids.insert(t2);
+        assert_eq!(names(&f), "A,C,E");
+        f.topic_ids = IdSet::new();
+
+        // A category = all its topics (t1 and t1b).
+        f.category_ids.insert(c1);
+        assert_eq!(names(&f), "A,B,E");
+        // Category + topic of another category: union.
+        f.topic_ids.insert(t2);
+        assert_eq!(names(&f), "A,B,C,E");
+        f.topic_ids = IdSet::new();
+        // Both categories: E matches twice but appears once.
+        f.category_ids.insert(c2);
+        assert_eq!(names(&f), "A,B,C,E");
+
+        // Selection + status.
+        f.status = FilterStatus::Solved;
+        assert_eq!(names(&f), "B");
+        f.category_ids.remove(c1);
+        assert_eq!(names(&f), ""); // c2 has no solved problem
+
+        // Unknown ids simply match nothing.
+        let unknown = Filter {
+            topic_ids: [999999].into_iter().collect(),
+            ..Filter::default()
+        };
+        assert_eq!(names(&unknown), "");
+    }
+
+    #[test]
+    fn load_query_placeholders_match_values() {
+        let f = Filter {
+            status: FilterStatus::Unsolved,
+            category_ids: [7, 8].into_iter().collect(),
+            topic_ids: [3].into_iter().collect(),
+            ..Filter::default()
+        };
+        let (sql, values) = load_query(&f);
+        assert_eq!(sql.matches('?').count(), values.len());
+        // Status first, then topics, then categories.
+        assert_eq!(values, [0, 3, 7, 8]);
+    }
+}
