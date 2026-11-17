@@ -8,6 +8,7 @@ mod catalog;
 mod contest;
 mod filter;
 mod id_set;
+mod note;
 mod problem;
 
 // Re-exported so the other layers write `model::Problem`, not
@@ -16,6 +17,7 @@ pub use catalog::{Category, Platform, Topic};
 pub use contest::Contest;
 pub use filter::{CategoryTick, Filter, FilterStatus};
 pub use id_set::IdSet;
+pub use note::Note;
 pub use problem::Problem;
 
 /// Anything identified by a database id.

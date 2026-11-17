@@ -6,6 +6,8 @@
 --     problem deleted      -> its problem_topic rows are deleted
 --     contest deleted      -> problem.contest_id becomes NULL
 --     saved_filter deleted -> its category/topic rows are deleted
+--     note deleted         -> its topic/problem links are deleted
+--     problem/topic deleted -> their note links are deleted (not the notes)
 --     platform/category    -> cannot be deleted while referenced
 -- - Changing an existing table later needs a migration (PRAGMA user_version);
 --   CREATE TABLE IF NOT EXISTS does not alter tables that already exist.
@@ -76,6 +78,29 @@ CREATE TABLE IF NOT EXISTS saved_filter_topic (
   PRIMARY KEY (filter_id, topic_id)
 ) STRICT;
 
+-- Notes: independent of problems and topics. Links are optional, and deleting
+-- a problem or a topic only deletes its links, never the note.
+
+CREATE TABLE IF NOT EXISTS note (
+  id         INTEGER PRIMARY KEY,
+  title      TEXT    NOT NULL CHECK (title <> ''),
+  body       TEXT    NOT NULL DEFAULT '',   -- Markdown, with LaTeX formulas
+  created_at INTEGER NOT NULL,              -- Unix time, in seconds
+  updated_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS note_topic (
+  note_id  INTEGER NOT NULL REFERENCES note (id) ON DELETE CASCADE,
+  topic_id INTEGER NOT NULL REFERENCES topic (id) ON DELETE CASCADE,
+  PRIMARY KEY (note_id, topic_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS note_problem (
+  note_id    INTEGER NOT NULL REFERENCES note (id) ON DELETE CASCADE,
+  problem_id INTEGER NOT NULL REFERENCES problem (id) ON DELETE CASCADE,
+  PRIMARY KEY (note_id, problem_id)
+) STRICT;
+
 -- At most one default filter
 CREATE UNIQUE INDEX IF NOT EXISTS saved_filter_one_default
   ON saved_filter (is_default) WHERE is_default = 1;
@@ -89,3 +114,5 @@ CREATE INDEX IF NOT EXISTS saved_filter_category_category
   ON saved_filter_category (category_id);
 CREATE INDEX IF NOT EXISTS saved_filter_topic_topic
   ON saved_filter_topic (topic_id);
+CREATE INDEX IF NOT EXISTS note_topic_topic ON note_topic (topic_id);
+CREATE INDEX IF NOT EXISTS note_problem_problem ON note_problem (problem_id);

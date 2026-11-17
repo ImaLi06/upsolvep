@@ -60,15 +60,17 @@ upsolvep/
     │   ├── catalog.rs       Platform, Category, Topic
     │   ├── contest.rs       Contest
     │   ├── problem.rs       Problem
+    │   ├── note.rs          Note
     │   └── filter.rs        Filter, FilterStatus, CategoryTick + checkbox tree
     ├── db/
     │   ├── mod.rs           open(), open_in_memory() (tests), testing helpers
     │   ├── schema.sql       tables and indexes, embedded with include_str!
     │   ├── seed.rs          predefined platforms, categories, topics, default filter
-    │   ├── links.rs         junction tables (problem_topic, saved_filter_*)
+    │   ├── links.rs         junction tables (problem_topic, saved_filter_*, note_*)
     │   ├── catalog.rs       platforms(), categories(), topics()
     │   ├── contest.rs       create(), load()
     │   ├── problem.rs       create(), get(), load(filter), update(), set_solved(), delete()
+    │   ├── note.rs          create(), get(), load(), update(), delete()
     │   └── filter.rs        get(), get_default(), load_saved(), update(), save_as(), delete()
     ├── app/
     │   ├── mod.rs           App struct, new(), cursor, reload()
@@ -104,6 +106,7 @@ API documentation comes from the `//!` and `///` comments:
 | problem                | user       | Full CRUD                                      |
 | saved_filter (default) | seed       | Exactly one row, always exists, never deleted  |
 | saved_filter (named)   | user       | Create (from the current filter), activate, delete |
+| note                   | user       | Full CRUD; optional links to topics and problems |
 
 The schema is in `src/db/schema.sql` and drawn in [schema.puml](schema.puml).
 Tables are `STRICT` (wrong types are rejected), booleans and enums are
@@ -189,9 +192,23 @@ alone, a partly ticked one as its ticked topic ids alone. `Filter::normalize`
 brings any filter read from the database to that form; it never changes which
 problems it selects.
 
+### Notes
+
+A **note** has a title, a Markdown body (with LaTeX formulas) and optional
+links to topics and problems (`note_topic`, `note_problem`, in the order they
+were added).
+
+- Notes are **independent**: deleting a linked problem or topic deletes only
+  the link (`ON DELETE CASCADE` on the link tables); the note stays. Deleting
+  a note deletes its links and nothing else.
+- `created_at` / `updated_at` are Unix seconds set by SQLite (`unixepoch()`):
+  both on create, `updated_at` on every update. The list is ordered by
+  `updated_at`, most recent first.
+- An empty title is rejected by the schema; an empty body is fine.
+
 ## Database layer
 
-Conventions shared by `src/db/{catalog,contest,problem,filter}.rs`:
+Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
 
 - Called as `db::<module>::<verb>`: `db::problem::load(&conn, &filter)`.
   `load*` returns a `Vec`, `get*` one item by id, plus `create`, `update`,

@@ -1,0 +1,337 @@
+//! Notes: CRUD and their links to topics (`note_topic`) and problems
+//! (`note_problem`).
+//!
+//! Notes are independent: deleting a linked problem or topic only deletes the
+//! link (ON DELETE CASCADE on the link tables). An empty title is rejected by
+//! the schema with a constraint error, and so is a link to an unknown topic or
+//! problem.
+//!
+//! Timestamps come from SQLite's clock (`unixepoch()`, Unix seconds).
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+use super::links::Links;
+use crate::error::{Error, Result};
+use crate::model::Note;
+
+const TOPICS: Links = Links {
+    insert_sql: "INSERT INTO note_topic (note_id, topic_id) VALUES (?1, ?2)",
+    load_sql: "SELECT topic_id FROM note_topic WHERE note_id = ?1 ORDER BY rowid",
+    delete_sql: "DELETE FROM note_topic WHERE note_id = ?1",
+};
+
+const PROBLEMS: Links = Links {
+    insert_sql: "INSERT INTO note_problem (note_id, problem_id) VALUES (?1, ?2)",
+    load_sql: "SELECT problem_id FROM note_problem WHERE note_id = ?1 ORDER BY rowid",
+    delete_sql: "DELETE FROM note_problem WHERE note_id = ?1",
+};
+
+/// Columns read by `read_row`, in this order.
+const COLUMNS: &str = "id, title, body, created_at, updated_at";
+
+/// A note from a row of `SELECT COLUMNS`, without its links yet.
+fn read_row(row: &Row) -> rusqlite::Result<Note> {
+    Ok(Note {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        body: row.get(2)?,
+        created_at: row.get(3)?,
+        updated_at: row.get(4)?,
+        ..Note::default()
+    })
+}
+
+/// Fill in the links of a note read with `read_row`.
+fn load_links(conn: &Connection, n: &mut Note) -> Result<()> {
+    n.topic_ids = TOPICS.load(conn, n.id)?;
+    n.problem_ids = PROBLEMS.load(conn, n.id)?;
+    Ok(())
+}
+
+/// Insert `n` and its links, all or nothing. Its id and timestamps are
+/// ignored (both timestamps become "now"); returns the new id.
+pub fn create(conn: &mut Connection, n: &Note) -> Result<i64> {
+    let tx = conn.transaction()?;
+    tx.execute(
+        "INSERT INTO note (title, body, created_at, updated_at)
+         VALUES (?1, ?2, unixepoch(), unixepoch())",
+        params![n.title, n.body],
+    )?;
+    let id = tx.last_insert_rowid();
+    TOPICS.insert(&tx, id, &n.topic_ids)?;
+    PROBLEMS.insert(&tx, id, &n.problem_ids)?;
+    tx.commit()?;
+    Ok(id)
+}
+
+/// Note `id` with its links (in the order they were added).
+pub fn get(conn: &Connection, id: i64) -> Result<Note> {
+    let mut n = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM note WHERE id = ?1"),
+            [id],
+            read_row,
+        )
+        .optional()?
+        .ok_or(Error::NotFound)?;
+    load_links(conn, &mut n)?;
+    Ok(n)
+}
+
+/// Every note with its links, most recently edited first.
+pub fn load(conn: &Connection) -> Result<Vec<Note>> {
+    let mut st = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM note ORDER BY updated_at DESC, id DESC"
+    ))?;
+    let mut notes = st
+        .query_map([], read_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for n in &mut notes {
+        load_links(conn, n)?;
+    }
+    Ok(notes)
+}
+
+/// Overwrite note `n.id` with the title, body and links of `n`, all or
+/// nothing. `updated_at` becomes "now"; `created_at` is kept.
+pub fn update(conn: &mut Connection, n: &Note) -> Result<()> {
+    let tx = conn.transaction()?;
+    let changed = tx.execute(
+        "UPDATE note SET title = ?1, body = ?2, updated_at = unixepoch() WHERE id = ?3",
+        params![n.title, n.body, n.id],
+    )?;
+    if changed == 0 {
+        return Err(Error::NotFound);
+    }
+    TOPICS.replace(&tx, n.id, &n.topic_ids)?;
+    PROBLEMS.replace(&tx, n.id, &n.problem_ids)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Delete note `id`; its links go with it (ON DELETE CASCADE). The linked
+/// problems and topics are not touched.
+pub fn delete(conn: &Connection, id: i64) -> Result<()> {
+    let changed = conn.execute("DELETE FROM note WHERE id = ?1", [id])?;
+    if changed == 0 {
+        return Err(Error::NotFound);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_in_memory;
+    use crate::db::testing::query_int;
+    use crate::model::IdSet;
+
+    /// A database with one problem, plus seeded topic ids.
+    struct Setup {
+        conn: Connection,
+        problem: i64,
+        topic_a: i64,
+        topic_b: i64,
+    }
+
+    fn setup() -> Setup {
+        let conn = open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO problem (name, url, platform_id)
+             VALUES ('Two Sum', '', (SELECT min(id) FROM platform))",
+            [],
+        )
+        .unwrap();
+        let problem = conn.last_insert_rowid();
+        let topic_a = query_int(&conn, "SELECT min(id) FROM topic");
+        let topic_b = query_int(&conn, "SELECT max(id) FROM topic");
+        Setup {
+            conn,
+            problem,
+            topic_a,
+            topic_b,
+        }
+    }
+
+    impl Setup {
+        /// A note linked to topics b, a (in that order) and to the problem.
+        fn linked_note(&self, title: &str) -> Note {
+            Note {
+                title: title.into(),
+                body: "Range sum: $\\sum_{i=l}^{r} a_i$".into(),
+                topic_ids: [self.topic_b, self.topic_a].into_iter().collect(),
+                problem_ids: [self.problem].into_iter().collect(),
+                ..Note::default()
+            }
+        }
+
+        /// Store `linked_note(title)` and return its id. (Built first: the
+        /// note borrows `self`, and `create` needs `self.conn` mutably.)
+        fn create_linked(&mut self, title: &str) -> i64 {
+            let n = self.linked_note(title);
+            create(&mut self.conn, &n).unwrap()
+        }
+
+        fn count(&self, table: &str) -> i64 {
+            query_int(&self.conn, &format!("SELECT count(*) FROM {table}"))
+        }
+
+        fn now(&self) -> i64 {
+            query_int(&self.conn, "SELECT unixepoch()")
+        }
+    }
+
+    fn ids(s: &IdSet) -> Vec<i64> {
+        s.iter().collect()
+    }
+
+    #[test]
+    fn create_and_get() {
+        let mut s = setup();
+        let n = s.linked_note("Segment tree");
+        let id = create(&mut s.conn, &n).unwrap();
+
+        let got = get(&s.conn, id).unwrap();
+        assert_eq!(got.id, id);
+        assert_eq!(got.title, "Segment tree");
+        assert_eq!(got.body, n.body, "Markdown and LaTeX stored as typed");
+        assert_eq!(ids(&got.topic_ids), [s.topic_b, s.topic_a], "order kept");
+        assert_eq!(ids(&got.problem_ids), [s.problem]);
+        assert_eq!(got.created_at, got.updated_at);
+        assert!((s.now() - got.created_at).abs() <= 1, "timestamps are now");
+    }
+
+    #[test]
+    fn a_note_needs_no_links() {
+        let mut s = setup();
+        let n = Note {
+            title: "Loose idea".into(),
+            ..Note::default()
+        };
+        let id = create(&mut s.conn, &n).unwrap();
+        let got = get(&s.conn, id).unwrap();
+        assert!(got.body.is_empty() && got.topic_ids.is_empty() && got.problem_ids.is_empty());
+    }
+
+    #[test]
+    fn create_rejects_invalid_all_or_nothing() {
+        let mut s = setup();
+        let mut no_title = s.linked_note("");
+        no_title.title = String::new();
+        let mut bad_topic = s.linked_note("Bad topic");
+        bad_topic.topic_ids.insert(999999);
+        let mut bad_problem = s.linked_note("Bad problem");
+        bad_problem.problem_ids.insert(999999);
+
+        for bad in [no_title, bad_topic, bad_problem] {
+            let err = create(&mut s.conn, &bad).unwrap_err();
+            assert!(err.is_constraint(), "{:?}: {err}", bad.title);
+        }
+        assert_eq!(s.count("note"), 0);
+        assert_eq!(s.count("note_topic") + s.count("note_problem"), 0);
+        assert!(s.conn.is_autocommit(), "no transaction left open");
+    }
+
+    #[test]
+    fn update_replaces_content_and_links() {
+        let mut s = setup();
+        let id = s.create_linked("Old");
+        // Pretend it was created long ago, to see updated_at move.
+        s.conn
+            .execute("UPDATE note SET created_at = 1000, updated_at = 1000", [])
+            .unwrap();
+
+        let mut n = get(&s.conn, id).unwrap();
+        n.title = "New".into();
+        n.body = "# Lazy propagation".into();
+        n.topic_ids.remove(s.topic_b);
+        n.problem_ids = IdSet::new();
+        update(&mut s.conn, &n).unwrap();
+
+        let got = get(&s.conn, id).unwrap();
+        assert_eq!(
+            (got.title.as_str(), got.body.as_str()),
+            ("New", "# Lazy propagation")
+        );
+        assert_eq!(ids(&got.topic_ids), [s.topic_a]);
+        assert!(got.problem_ids.is_empty());
+        assert_eq!(got.created_at, 1000, "created_at is kept");
+        assert!(got.updated_at > 1000, "updated_at is now");
+    }
+
+    #[test]
+    fn update_missing_and_update_is_atomic() {
+        let mut s = setup();
+        let ghost = Note {
+            id: 999999,
+            title: "Ghost".into(),
+            topic_ids: [s.topic_a].into_iter().collect(),
+            ..Note::default()
+        };
+        assert!(matches!(update(&mut s.conn, &ghost), Err(Error::NotFound)));
+        assert_eq!(s.count("note_topic"), 0, "no orphan links");
+
+        let id = s.create_linked("Original");
+        let mut n = get(&s.conn, id).unwrap();
+        n.title = "Changed".into();
+        n.problem_ids.insert(999999); // unknown problem
+        assert!(update(&mut s.conn, &n).unwrap_err().is_constraint());
+
+        let got = get(&s.conn, id).unwrap();
+        assert_eq!(got.title, "Original");
+        assert_eq!(ids(&got.problem_ids), [s.problem]);
+        assert!(s.conn.is_autocommit());
+    }
+
+    #[test]
+    fn delete_removes_links_but_not_problems_or_topics() {
+        let mut s = setup();
+        let id = s.create_linked("To delete");
+        let topics = s.count("topic");
+
+        delete(&s.conn, id).unwrap();
+        assert!(matches!(get(&s.conn, id), Err(Error::NotFound)));
+        assert_eq!(s.count("note_topic") + s.count("note_problem"), 0);
+        assert_eq!((s.count("problem"), s.count("topic")), (1, topics));
+        assert!(matches!(delete(&s.conn, id), Err(Error::NotFound)));
+    }
+
+    #[test]
+    fn notes_outlive_deleted_problems_and_topics() {
+        let mut s = setup();
+        let id = s.create_linked("Survivor");
+
+        crate::db::problem::delete(&s.conn, s.problem).unwrap();
+        s.conn
+            .execute("DELETE FROM topic WHERE id = ?1", [s.topic_b])
+            .unwrap();
+
+        let got = get(&s.conn, id).unwrap();
+        assert_eq!(got.title, "Survivor", "the note is still there");
+        assert!(got.problem_ids.is_empty(), "only the link went away");
+        assert_eq!(ids(&got.topic_ids), [s.topic_a]);
+    }
+
+    #[test]
+    fn load_most_recent_first() {
+        let mut s = setup();
+        let note = |title: &str| Note {
+            title: title.into(),
+            ..Note::default()
+        };
+        let old = create(&mut s.conn, &note("Old")).unwrap();
+        let new = create(&mut s.conn, &note("New")).unwrap();
+        let mid = s.create_linked("Mid");
+        for (id, t) in [(old, 100), (new, 300), (mid, 200)] {
+            s.conn
+                .execute("UPDATE note SET updated_at = ?1 WHERE id = ?2", [t, id])
+                .unwrap();
+        }
+
+        let list = load(&s.conn).unwrap();
+        let titles: Vec<_> = list.iter().map(|n| n.title.as_str()).collect();
+        assert_eq!(titles, ["New", "Mid", "Old"]);
+        assert_eq!(list[1].topic_ids.len(), 2, "links are loaded");
+        assert!(load(&open_in_memory().unwrap()).unwrap().is_empty());
+    }
+}

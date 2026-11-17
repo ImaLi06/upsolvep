@@ -11,6 +11,9 @@
 '            (Codeforces, AtCoder, CSES, ...)
 ' contest  : original competition the problem comes from, optional
 '            (ICPC World Finals 2019, ICPC Latin America Regional 2023, ...)
+' note     : Markdown text (with LaTeX) written by the user, optionally
+'            linked to topics and problems. Independent: deleting a linked
+'            problem or topic deletes only the link.
 
 hide circle
 skinparam linetype ortho
@@ -79,6 +82,25 @@ entity saved_filter_topic {
   * filter_id : INTEGER <<PK, FK>>
   * topic_id : INTEGER <<PK, FK>>
 }
+entity note {
+  * id : INTEGER <<PK>>
+  --
+  * title : TEXT
+  ' non-empty
+  * body : TEXT
+  ' Markdown with LaTeX formulas (default '')
+  * created_at : INTEGER
+  * updated_at : INTEGER
+  ' Unix time in seconds, set by the database
+}
+entity note_topic {
+  * note_id : INTEGER <<PK, FK>>
+  * topic_id : INTEGER <<PK, FK>>
+}
+entity note_problem {
+  * note_id : INTEGER <<PK, FK>>
+  * problem_id : INTEGER <<PK, FK>>
+}
 
 platform ||--o{ problem       : hosts
 contest  |o--o{ problem       : origin of
@@ -92,6 +114,12 @@ category     ||--o{ saved_filter_category : ""
 
 saved_filter ||--o{ saved_filter_topic : ""
 topic        ||--o{ saved_filter_topic : ""
+
+note    ||--o{ note_topic   : ""
+topic   ||--o{ note_topic   : ""
+
+note    ||--o{ note_problem : ""
+problem ||--o{ note_problem : ""
 
 @enduml
 
