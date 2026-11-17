@@ -10,7 +10,7 @@ use ratatui::{DefaultTerminal, Frame};
 
 use super::keybar::keybar;
 use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg, fit, rgb, rounded_box, width};
-use super::{popup, problem_form};
+use super::{filter_view, popup, problem_form};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{FilterStatus, Problem, Topic, find};
@@ -35,6 +35,7 @@ pub enum Modal {
     ConfirmDelete,
     AddProblem,
     EditProblem,
+    Filter,
 }
 
 /// State of the screen that is not app state.
@@ -157,7 +158,7 @@ impl ProblemsView {
                 return Some(Modal::EditProblem);
             }
             // TEMPORARY: the filter popup comes in step 5d.
-            KeyCode::Char('f') => app.message = "Not implemented yet".into(),
+            KeyCode::Char('f') => return Some(Modal::Filter),
             _ => {}
         }
         None
@@ -193,6 +194,7 @@ impl ProblemsView {
                     problem_form::run(terminal, self, app, existing)?;
                 }
             }
+            Modal::Filter => filter_view::run(terminal, self, app)?,
         }
         Ok(())
     }

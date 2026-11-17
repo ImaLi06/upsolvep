@@ -1,7 +1,3 @@
-// TEMPORARY (until step 5): the UI is what calls the app actions, so until
-// it exists most of app/, db/ and model/ looks unused to the compiler.
-#![allow(dead_code, unused_imports)]
-
 mod app;
 mod db;
 mod error;

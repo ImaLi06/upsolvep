@@ -12,7 +12,6 @@ pub const ACCENT: Color = Color::Indexed(75);
 pub const GREEN: Color = Color::Indexed(114);
 pub const RED: Color = Color::Indexed(203);
 pub const DIM: Color = Color::Indexed(244);
-pub const YELLOW: Color = Color::Indexed(221);
 /// Background of the selected row.
 pub const SELECTED_BG: Color = Color::Indexed(236);
 

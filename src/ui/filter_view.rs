@@ -1,0 +1,542 @@
+//! The filter popup: status, a checkbox tree of categories / topics, and
+//! the saved filters (activate, save as, delete).
+//!
+//! It edits a copy of the active filter and stores it when it closes.
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Padding;
+use ratatui::{DefaultTerminal, Frame};
+
+use super::popup::{self, hints, popup_frame};
+use super::problems_view::{ProblemsView, status_name};
+use super::read_key;
+use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg, fit};
+use crate::app::App;
+use crate::error::Result;
+use crate::model::{CategoryTick, Filter, find};
+
+/// One line of the left column: a category or one of its topics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Category(i64),
+    Topic(i64),
+}
+
+/// What a key asks for.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Stay,
+    Close,
+    /// Ask for a name and save the edited filter under it.
+    SaveAs,
+    /// Ask before deleting the selected saved filter.
+    ConfirmDelete,
+}
+
+/// Run the popup over the main screen until Esc, then store the edits.
+pub fn run(terminal: &mut DefaultTerminal, view: &mut ProblemsView, app: &mut App) -> Result<()> {
+    let mut fv = FilterView::new(app);
+    loop {
+        terminal.draw(|f| {
+            view.draw(f, app);
+            fv.draw(f, app);
+        })?;
+        let Some(key) = read_key()? else { continue };
+        app.message.clear();
+        match fv.handle_key(app, key) {
+            Step::Stay => {}
+            Step::Close => break,
+            Step::SaveAs => {
+                let background = |f: &mut Frame| {
+                    view.draw(f, app);
+                    fv.draw(f, app);
+                };
+                if let Some(name) = popup::prompt(terminal, background, "Save filter as", "Name")?
+                    && app.save_filter_as(&fv.work, &name)
+                {
+                    app.message = format!("Saved \"{name}\"");
+                }
+            }
+            Step::ConfirmDelete => {
+                let question = format!("Delete the filter \"{}\"?", fv.saved_name(app, fv.saved));
+                let background = |f: &mut Frame| {
+                    view.draw(f, app);
+                    fv.draw(f, app);
+                };
+                if popup::confirm(terminal, background, "Delete filter", &question)? {
+                    fv.delete_selected(app);
+                }
+            }
+        }
+    }
+    app.apply_filter(&fv.work); // only writes if something changed
+    Ok(())
+}
+
+struct FilterView {
+    /// Edited copy of the active filter.
+    work: Filter,
+    /// Categories, each followed by its topics.
+    rows: Vec<Row>,
+    /// Cursor and first visible row in the left column.
+    row: usize,
+    row_top: usize,
+    /// Rows the columns showed in the last frame, for PageUp / PageDown.
+    list_rows: usize,
+    /// Cursor in the right column: 0 = Default, then the saved filters.
+    saved: usize,
+    /// Focus: false = topics, true = saved filters.
+    right: bool,
+}
+
+impl FilterView {
+    fn new(app: &App) -> Self {
+        let mut rows = Vec::new();
+        for cat in &app.categories {
+            rows.push(Row::Category(cat.id));
+            rows.extend(
+                app.topics
+                    .iter()
+                    .filter(|t| t.category_id == cat.id)
+                    .map(|t| Row::Topic(t.id)),
+            );
+        }
+        let mut fv = FilterView {
+            work: Filter::default(),
+            rows,
+            row: 0,
+            row_top: 0,
+            list_rows: 1,
+            saved: 0,
+            right: false,
+        };
+        fv.reset_work(app);
+        fv
+    }
+
+    /// Start editing a fresh copy of the active filter. Normalized, so the
+    /// tree shows it right even if the stored copy is not in canonical form.
+    fn reset_work(&mut self, app: &App) {
+        self.work = app.filter.clone();
+        self.work.normalize(&app.topics);
+    }
+
+    /// Entries of the right column: Default + every saved filter.
+    fn saved_count(app: &App) -> usize {
+        1 + app.saved_filters.len()
+    }
+
+    /// Filter id of entry `i` of the right column.
+    fn saved_id(app: &App, i: usize) -> i64 {
+        match i {
+            0 => app.default_filter_id,
+            _ => app.saved_filters[i - 1].id,
+        }
+    }
+
+    fn saved_name<'a>(&self, app: &'a App, i: usize) -> &'a str {
+        match i {
+            0 => "Default",
+            _ => app.saved_filters[i - 1].name.as_deref().unwrap_or("?"),
+        }
+    }
+
+    /* ---- Keys ------------------------------------------------------ */
+
+    fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Step {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return Step::Stay;
+        }
+        let page = self.list_rows.saturating_sub(1).max(1) as isize;
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q' | 'f') => return Step::Close,
+            KeyCode::Tab | KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l') => {
+                self.right = !self.right;
+            }
+            KeyCode::Char('j') | KeyCode::Down => self.move_cursor(app, 1),
+            KeyCode::Char('k') | KeyCode::Up => self.move_cursor(app, -1),
+            KeyCode::PageDown => self.move_cursor(app, page),
+            KeyCode::PageUp => self.move_cursor(app, -page),
+            KeyCode::Char('g') | KeyCode::Home => self.move_cursor(app, isize::MIN),
+            KeyCode::Char('G') | KeyCode::End => self.move_cursor(app, isize::MAX),
+            KeyCode::Char('s') => self.work.status = self.work.status.next(),
+            KeyCode::Char('n') => return Step::SaveAs,
+            KeyCode::Char(' ') if !self.right => self.toggle_row(app),
+            KeyCode::Enter if self.right => self.activate_selected(app),
+            KeyCode::Char('x') if self.right => {
+                if self.saved == 0 {
+                    app.message = "The default filter cannot be deleted".into();
+                } else {
+                    return Step::ConfirmDelete;
+                }
+            }
+            _ => {}
+        }
+        Step::Stay
+    }
+
+    /// Move the cursor of the focused column by `delta`, clamped.
+    fn move_cursor(&mut self, app: &App, delta: isize) {
+        let (cursor, len) = if self.right {
+            (&mut self.saved, Self::saved_count(app))
+        } else {
+            (&mut self.row, self.rows.len())
+        };
+        if let Some(last) = len.checked_sub(1) {
+            *cursor = cursor.saturating_add_signed(delta).min(last);
+        }
+    }
+
+    fn toggle_row(&mut self, app: &App) {
+        match self.rows.get(self.row) {
+            Some(&Row::Category(id)) => self.work.toggle_category(&app.topics, id),
+            Some(&Row::Topic(id)) => {
+                if let Some(t) = find(&app.topics, id) {
+                    self.work.toggle_topic(&app.topics, t);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn activate_selected(&mut self, app: &mut App) {
+        // Edits so far belong to the filter that was active: store them first.
+        app.apply_filter(&self.work);
+        app.activate_filter(Self::saved_id(app, self.saved));
+        self.reset_work(app);
+    }
+
+    fn delete_selected(&mut self, app: &mut App) {
+        let id = Self::saved_id(app, self.saved);
+        let was_active = id == app.filter.id;
+        app.delete_saved_filter(id);
+        if was_active {
+            self.reset_work(app); // the default is active now: edit that one
+        }
+        self.saved = self.saved.min(Self::saved_count(app) - 1);
+    }
+
+    /* ---- Drawing --------------------------------------------------- */
+
+    fn draw(&mut self, frame: &mut Frame, app: &App) {
+        let screen = frame.area();
+        if screen.width < 80 || screen.height < 14 {
+            return; // the main screen already says "too small"
+        }
+        let w = (screen.width - 6).min(84);
+        let h = screen.height - 4;
+        let title = format!("Filter: {}", app.filter.name.as_deref().unwrap_or("?"));
+        let inner = popup_frame(frame, h, w, ACCENT, &title, Padding::ZERO);
+        // Coordinates as in the C version: (x, y) is the popup's corner.
+        let (x, y) = (inner.x - 1, inner.y - 1);
+        let list_y = y + 5;
+        let list_rows = h - 8;
+        let left_w = w * 3 / 5;
+        self.list_rows = usize::from(list_rows);
+
+        put(
+            frame,
+            x + 3,
+            y + 2,
+            20,
+            Line::from(vec![
+                Span::styled("Status  ", fg(DIM)),
+                Span::styled(
+                    format!("‹ {} ›", status_name(self.work.status)),
+                    bold(ACCENT),
+                ),
+            ]),
+        );
+
+        // Column titles and the divider between the columns.
+        put(
+            frame,
+            x + 3,
+            list_y - 1,
+            20,
+            Line::styled("Topics", bold(DIM)),
+        );
+        put(
+            frame,
+            x + left_w + 3,
+            list_y - 1,
+            20,
+            Line::styled("Saved filters", bold(DIM)),
+        );
+        for r in list_y - 1..list_y + list_rows {
+            put(frame, x + left_w, r, 1, Line::styled("│", fg(DIM)));
+        }
+
+        self.draw_topics(frame, app, x + 2, list_y, left_w - 3);
+        self.draw_saved(frame, app, x + left_w + 2, list_y, w - left_w - 4);
+
+        let hint_y = y + h - 2;
+        let keys = if self.right {
+            hints(&[
+                ("enter", "activate", ACCENT),
+                ("n", "save as", ACCENT),
+                ("x", "delete", ACCENT),
+                ("tab", "topics", ACCENT),
+                ("esc", "close", ACCENT),
+            ])
+        } else {
+            hints(&[
+                ("space", "tick", ACCENT),
+                ("s", "status", ACCENT),
+                ("tab", "saved", ACCENT),
+                ("n", "save as", ACCENT),
+                ("esc", "close", ACCENT),
+            ])
+        };
+        put(frame, x + 3, hint_y, w - 6, keys);
+        if !app.message.is_empty() {
+            let msg = fit(&app.message, usize::from(w - 6));
+            put(
+                frame,
+                x + 3,
+                hint_y - 1,
+                w - 6,
+                Line::styled(msg, bold(RED)),
+            );
+        }
+    }
+
+    /// The checkbox tree, `w` columns wide from (x, y).
+    fn draw_topics(&mut self, frame: &mut Frame, app: &App, x: u16, y: u16, w: u16) {
+        // Keep the cursor inside the visible rows.
+        let rows = self.list_rows;
+        if self.row < self.row_top {
+            self.row_top = self.row;
+        }
+        if self.row >= self.row_top + rows {
+            self.row_top = self.row + 1 - rows;
+        }
+
+        let cols = usize::from(w);
+        for (r, i) in (self.row_top..self.rows.len()).take(rows).enumerate() {
+            let line = match self.rows[i] {
+                Row::Category(id) => {
+                    let tick = self.work.category_tick(&app.topics, id);
+                    let (mark, color) = match tick {
+                        CategoryTick::Full => ("[x]", GREEN),
+                        CategoryTick::Partial => ("[-]", GREEN),
+                        CategoryTick::Empty => ("[ ]", DIM),
+                    };
+                    let cat = find(&app.categories, id);
+                    let icon = cat.and_then(|c| c.icon.as_deref()).unwrap_or("");
+                    let name = cat.map_or("?", |c| c.name.as_str());
+                    Line::from(vec![
+                        Span::raw(" "),
+                        Span::styled(mark, bold(color)),
+                        Span::raw(" "),
+                        Span::styled(fit(icon, 3), fg(ACCENT)),
+                        Span::styled(
+                            fit(name, cols.saturating_sub(9)),
+                            Style::new().add_modifier(Modifier::BOLD),
+                        ),
+                    ])
+                }
+                Row::Topic(id) => {
+                    let t = find(&app.topics, id);
+                    let on = t.is_some_and(|t| self.work.topic_ticked(t));
+                    let (mark, color) = if on { ("[x]", GREEN) } else { ("[ ]", DIM) };
+                    let name = t.map_or("?", |t| t.name.as_str());
+                    Line::from(vec![
+                        Span::raw("     "),
+                        Span::styled(mark, fg(color)),
+                        Span::raw(" "),
+                        Span::raw(fit(name, cols.saturating_sub(10))),
+                    ])
+                }
+            };
+            let selected = !self.right && i == self.row;
+            put(frame, x, y + r as u16, w, with_selection(line, selected));
+        }
+    }
+
+    /// Default + the saved filters, `w` columns wide from (x, y). The
+    /// active one is marked with "●".
+    fn draw_saved(&self, frame: &mut Frame, app: &App, x: u16, y: u16, w: u16) {
+        let cols = usize::from(w);
+        for i in 0..Self::saved_count(app).min(self.list_rows) {
+            let active = Self::saved_id(app, i) == app.filter.id;
+            let name_style = if active {
+                Style::new().add_modifier(Modifier::BOLD)
+            } else {
+                Style::new()
+            };
+            let line = Line::from(vec![
+                Span::raw(" "),
+                Span::styled(if active { "●" } else { " " }, bold(GREEN)),
+                Span::raw(" "),
+                Span::styled(
+                    fit(self.saved_name(app, i), cols.saturating_sub(4)),
+                    name_style,
+                ),
+            ]);
+            let selected = self.right && i == self.saved;
+            put(frame, x, y + i as u16, w, with_selection(line, selected));
+        }
+    }
+}
+
+/// The line on the selected-row background if `selected`.
+fn with_selection(line: Line<'static>, selected: bool) -> Line<'static> {
+    if selected {
+        line.style(Style::new().bg(SELECTED_BG))
+    } else {
+        line
+    }
+}
+
+/// Draw `line` at (x, y), clipped to `width` columns and to the screen.
+fn put(frame: &mut Frame, x: u16, y: u16, width: u16, line: Line) {
+    let area = Rect::new(x, y, width, 1).intersection(frame.area());
+    frame.render_widget(line, area);
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+    use crate::db;
+    use crate::model::FilterStatus;
+
+    fn app() -> App {
+        App::new(db::open_in_memory().unwrap()).unwrap()
+    }
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::from(code)
+    }
+
+    #[test]
+    fn rows_are_categories_followed_by_their_topics() {
+        let app = app();
+        let fv = FilterView::new(&app);
+        assert_eq!(fv.rows.len(), app.categories.len() + app.topics.len());
+        let Row::Category(first) = fv.rows[0] else {
+            panic!("starts with a category")
+        };
+        let Row::Topic(t) = fv.rows[1] else {
+            panic!("then its topics")
+        };
+        assert_eq!(find(&app.topics, t).unwrap().category_id, first);
+    }
+
+    #[test]
+    fn edits_stay_on_the_copy_until_close() {
+        let mut app = app();
+        let mut fv = FilterView::new(&app);
+        fv.handle_key(&mut app, key(KeyCode::Char(' '))); // tick the first category
+        fv.handle_key(&mut app, key(KeyCode::Char('s'))); // status: unsolved
+        let Row::Category(cat) = fv.rows[0] else {
+            unreachable!()
+        };
+        assert_eq!(fv.work.category_tick(&app.topics, cat), CategoryTick::Full);
+        assert_eq!(fv.work.status, FilterStatus::Unsolved);
+        assert!(
+            !app.filter.has_selection(),
+            "the active filter is untouched"
+        );
+
+        assert_eq!(fv.handle_key(&mut app, key(KeyCode::Esc)), Step::Close);
+        app.apply_filter(&fv.work); // what `run` does on close
+        assert!(app.filter.category_ids.contains(cat));
+        assert_eq!(app.filter.status, FilterStatus::Unsolved);
+    }
+
+    #[test]
+    fn cursor_moves_in_the_focused_column() {
+        let mut app = app();
+        let mut fv = FilterView::new(&app);
+        fv.handle_key(&mut app, key(KeyCode::Char('G')));
+        assert_eq!(fv.row, fv.rows.len() - 1);
+        fv.handle_key(&mut app, key(KeyCode::Char('g')));
+        assert_eq!(fv.row, 0);
+
+        fv.handle_key(&mut app, key(KeyCode::Tab)); // to the saved filters
+        assert!(fv.right);
+        fv.handle_key(&mut app, key(KeyCode::Char('j'))); // only Default: stays
+        assert_eq!((fv.row, fv.saved), (0, 0));
+        // Space does nothing on the right.
+        fv.handle_key(&mut app, key(KeyCode::Char(' ')));
+        assert!(!fv.work.has_selection());
+    }
+
+    #[test]
+    fn activate_stores_edits_then_switches() {
+        let mut app = app();
+        let solved = Filter {
+            status: FilterStatus::Solved,
+            ..Filter::default()
+        };
+        assert!(app.save_filter_as(&solved, "Done"));
+        let mut fv = FilterView::new(&app);
+        fv.handle_key(&mut app, key(KeyCode::Char(' '))); // edit the default
+
+        fv.handle_key(&mut app, key(KeyCode::Char('l')));
+        fv.handle_key(&mut app, key(KeyCode::Down)); // "Done"
+        fv.handle_key(&mut app, key(KeyCode::Enter));
+
+        assert_eq!(app.filter.name.as_deref(), Some("Done"));
+        assert_eq!(fv.work.status, FilterStatus::Solved, "now editing Done");
+        // Back to the default: it kept the edits made before switching.
+        app.activate_filter(app.default_filter_id);
+        assert!(app.filter.has_selection());
+    }
+
+    #[test]
+    fn x_deletes_saved_filters_but_never_the_default() {
+        let mut app = app();
+        assert!(app.save_filter_as(&Filter::default(), "Tmp"));
+        let mut fv = FilterView::new(&app);
+        fv.handle_key(&mut app, key(KeyCode::Tab));
+
+        assert_eq!(fv.handle_key(&mut app, key(KeyCode::Char('x'))), Step::Stay);
+        assert_eq!(app.message, "The default filter cannot be deleted");
+
+        fv.handle_key(&mut app, key(KeyCode::Char('j')));
+        fv.handle_key(&mut app, key(KeyCode::Enter)); // activate "Tmp"
+        assert_eq!(
+            fv.handle_key(&mut app, key(KeyCode::Char('x'))),
+            Step::ConfirmDelete
+        );
+        fv.delete_selected(&mut app); // what `run` does after "y"
+        assert!(app.saved_filters.is_empty());
+        assert_eq!(app.filter.id, app.default_filter_id, "back to the default");
+        assert_eq!(fv.saved, 0);
+    }
+
+    #[test]
+    fn draws_status_tree_and_saved_filters() {
+        let app = app();
+        let mut fv = FilterView::new(&app);
+        fv.work.toggle_topic(&app.topics, &app.topics[0]); // category becomes [-]
+
+        let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+        terminal.draw(|f| fv.draw(f, &app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let screen: Vec<String> = (0..24)
+            .map(|y| (0..90).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        println!("{}", screen.join("\n"));
+        let text = screen.join("\n");
+
+        assert!(text.contains("╭─ Filter: Default "));
+        assert!(text.contains("Status  ‹ all ›"));
+        assert!(text.contains("Topics") && text.contains("│  Saved filters"));
+        assert!(text.contains(" [-] "), "a partly ticked category");
+        assert!(text.contains("     [x] "), "the ticked topic");
+        assert!(text.contains(" ● Default"));
+        assert!(text.contains("space tick   s status   tab saved"));
+    }
+}
