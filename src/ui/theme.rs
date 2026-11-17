@@ -96,6 +96,29 @@ pub fn width(s: &str) -> usize {
     s.chars().map(char_width).sum()
 }
 
+/// `s` cut into pieces of at most `cols` columns, to show a text whole
+/// over several lines. Cuts anywhere, not only at spaces: meant for URLs,
+/// which have none. Never splits a character; empty text gives no pieces.
+pub fn wrap_columns(s: &str, cols: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    for c in s.chars() {
+        let w = char_width(c);
+        // A piece always gets at least one character, even if cols is tiny.
+        if used + w > cols && !line.is_empty() {
+            lines.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        line.push(c);
+        used += w;
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
+}
+
 /// `s` in exactly `cols` columns: cut with "…" if longer, padded with
 /// spaces if shorter. Use it for every column of a table.
 pub fn fit(s: &str, cols: usize) -> String {
@@ -132,6 +155,17 @@ mod tests {
         assert_eq!(fit("abcdef", 4), "abc…");
         assert_eq!(fit("abc", 0), "");
         assert_eq!(fit("abc", 1), "…");
+    }
+
+    #[test]
+    fn wrap_columns_keeps_everything() {
+        assert_eq!(wrap_columns("abcdefg", 3), ["abc", "def", "g"]);
+        assert_eq!(wrap_columns("abc", 3), ["abc"]);
+        assert!(wrap_columns("", 3).is_empty());
+        // A wide character that does not fit goes to the next piece.
+        assert_eq!(wrap_columns("ab日c", 3), ["ab", "日c"]);
+        // Too narrow for anything: still one character per piece, no loop.
+        assert_eq!(wrap_columns("日本", 1), ["日", "本"]);
     }
 
     #[test]

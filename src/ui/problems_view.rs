@@ -9,7 +9,9 @@ use ratatui::widgets::{Cell, Padding, Paragraph, Row, Table, TableState};
 use ratatui::{DefaultTerminal, Frame};
 
 use super::keybar::keybar;
-use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg, fit, rgb, rounded_box, width};
+use super::theme::{
+    ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg, fit, rgb, rounded_box, width, wrap_columns,
+};
 use super::{filter_view, popup, problem_form};
 use crate::app::App;
 use crate::error::Result;
@@ -271,9 +273,18 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
     let (platform, platform_style) = platform_style(app, p.platform_id);
     let contest = p.contest_id.and_then(|id| find(&app.contests, id));
 
-    let mut lines = vec![
-        Line::styled(fit(&p.name, w), Style::new().add_modifier(Modifier::BOLD)),
-        Line::styled(fit(&p.url, w), fg(DIM).add_modifier(Modifier::UNDERLINED)),
+    let mut lines = vec![Line::styled(
+        fit(&p.name, w),
+        Style::new().add_modifier(Modifier::BOLD),
+    )];
+    // The URL is shown whole: a long one takes several lines.
+    let url_style = fg(DIM).add_modifier(Modifier::UNDERLINED);
+    let url_lines = wrap_columns(&p.url, w);
+    if url_lines.is_empty() {
+        lines.push(Line::raw("")); // no URL: keep the rows below in place
+    }
+    lines.extend(url_lines.into_iter().map(|l| Line::styled(l, url_style)));
+    lines.extend([
         Line::raw(""),
         Line::from(vec![
             label("Platform"),
@@ -296,7 +307,7 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
         ]),
         Line::raw(""),
         Line::styled("Topics", fg(DIM)),
-    ];
+    ]);
     if p.topic_ids.is_empty() {
         lines.push(Line::styled("  —", fg(DIM)));
     }
@@ -410,6 +421,31 @@ mod tests {
         assert!(screen.contains("+1")); // Two Sum has two topics
         assert!(screen.contains("✓ solved")); // details of the selected one
         assert!(screen.contains("q quit"));
+    }
+
+    #[test]
+    fn long_url_is_shown_whole_over_several_lines() {
+        let mut app = app();
+        let url = format!("https://example.com/{}/end", "x".repeat(70));
+        let mut p = app.selected().unwrap().clone();
+        p.url = url.clone();
+        assert!(app.save_problem(&p));
+
+        let screen = render(&mut ProblemsView::default(), &app, 100, 16);
+        println!("{screen}");
+        // Details text is 34 columns wide here: the URL takes 3 lines, and
+        // joining what is inside the box gives it back unchanged.
+        let shown: String = screen
+            .lines()
+            .filter_map(|l| l.split('│').nth(3)) // the Details column
+            .map(|l| l.trim())
+            .filter(|l| l.starts_with("https://") || l.starts_with("xxx") || l.ends_with("/end"))
+            .collect();
+        assert_eq!(shown, url);
+        assert!(
+            screen.contains("Platform"),
+            "the rows below are still shown"
+        );
     }
 
     #[test]
