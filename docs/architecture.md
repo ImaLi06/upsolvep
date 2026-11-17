@@ -1,0 +1,352 @@
+# Problems Tracker — Architecture
+
+## Layers
+
+```
+ui ──> app ──> db ──> SQLite
+ │      │       │
+ └──────┴───────┴──> model
+```
+
+| Layer   | Directory    | Job                                                              |
+|---------|--------------|------------------------------------------------------------------|
+| `ui`    | `src/ui/`    | Draws the state of `App` and turns keys into calls to app actions |
+| `app`   | `src/app/`   | Global state and the actions the UI can trigger                   |
+| `db`    | `src/db/`    | Opens the database; one repository per entity, one operation per function |
+| `model` | `src/model/` | Plain data types and the filter's checkbox-tree rules              |
+
+Rules:
+
+- Each layer only calls the ones below it. `model` depends on nothing in the
+  crate: no SQLite, no terminal code.
+- The UI never sees the database. `App`'s connection is a private field, so
+  `src/ui/` cannot reach it; the compiler rejects any attempt.
+- `src/error.rs` (the error type) and `src/paths.rs` (where the database
+  lives) are shared by everyone and belong to no layer.
+
+Example, `space` on the main screen:
+`ProblemsView::handle_key` → `App::toggle_solved` → `db::problem::set_solved`
+(UPDATE) → `App::reload` (load the list again with the active filter) → the
+next frame draws it.
+
+## Startup
+
+`main.rs`:
+
+```
+paths::db_file()     where the database lives (creates the directory)
+db::open(&path)      foreign keys on, schema, seed
+App::new(conn)       catalog, contests, default filter, saved filters, problems
+ui::run(&mut app)    takes the terminal, runs until q, gives it back
+```
+
+Any error is returned with `?` up to `main`, which prints
+`problems-tracker: <error>` and exits with status 1. Everything is closed when
+it goes out of scope (`Drop`); there is no explicit cleanup.
+
+## Source layout
+
+```
+problems-tracker-r/
+├── Cargo.toml
+├── docs/                    architecture, testing, scope, schema.puml
+└── src/
+    ├── main.rs              startup (see above)
+    ├── error.rs             Error, Result<T>
+    ├── paths.rs             database path (dev / release directories)
+    ├── model/
+    │   ├── mod.rs           re-exports; HasId trait + find(items, id)
+    │   ├── id_set.rs        IdSet: ids without duplicates, in insertion order
+    │   ├── catalog.rs       Platform, Category, Topic
+    │   ├── contest.rs       Contest
+    │   ├── problem.rs       Problem
+    │   └── filter.rs        Filter, FilterStatus, CategoryTick + checkbox tree
+    ├── db/
+    │   ├── mod.rs           open(), open_in_memory() (tests), testing helpers
+    │   ├── schema.sql       tables and indexes, embedded with include_str!
+    │   ├── seed.rs          predefined platforms, categories, topics, default filter
+    │   ├── links.rs         junction tables (problem_topic, saved_filter_*)
+    │   ├── catalog.rs       platforms(), categories(), topics()
+    │   ├── contest.rs       create(), load()
+    │   ├── problem.rs       create(), get(), load(filter), update(), set_solved(), delete()
+    │   └── filter.rs        get(), get_default(), load_saved(), update(), save_as(), delete()
+    ├── app/
+    │   ├── mod.rs           App struct, new(), cursor, reload()
+    │   ├── problems.rs      toggle_solved, delete_selected, save_problem, create_contest
+    │   └── filters.rs       cycle_status, apply_filter, activate_filter, save_filter_as,
+    │                        delete_saved_filter
+    └── ui/
+        ├── mod.rs           run(): terminal setup, main loop, read_key()
+        ├── theme.rs         colours, rounded_box, fit / width / wrap_columns
+        ├── keybar.rs        bottom bar of shortcuts
+        ├── text_input.rs    one-line text field
+        ├── popup.rs         popup_box, confirm(), prompt(), hints()
+        ├── picker.rs        single() / multi() choice lists
+        ├── problems_view.rs main screen: header, list, details, keys
+        ├── problem_form.rs  add / edit problem, new contest form
+        └── filter_view.rs   filter popup: checkbox tree + saved filters
+```
+
+Tests live next to the code they test (`#[cfg(test)] mod tests` at the end of
+each file); see [testing.md](testing.md).
+
+API documentation comes from the `//!` and `///` comments:
+`cargo doc --open --document-private-items`.
+
+## Data
+
+| Entity                 | Created by | Notes                                          |
+|------------------------|------------|------------------------------------------------|
+| platform               | seed       | Read-only from the app                         |
+| category               | seed       | Read-only from the app                         |
+| topic                  | seed       | Read-only from the app; belongs to one category |
+| contest                | user       | Created from the problem form when needed      |
+| problem                | user       | Full CRUD                                      |
+| saved_filter (default) | seed       | Exactly one row, always exists, never deleted  |
+| saved_filter (named)   | user       | Create (from the current filter), activate, delete |
+
+The schema is in `src/db/schema.sql` and drawn in [schema.puml](schema.puml).
+Tables are `STRICT` (wrong types are rejected), booleans and enums are
+`INTEGER` with a `CHECK`, and invalid data is left to the schema (`NOT NULL`,
+`CHECK`, `UNIQUE`, foreign keys) instead of being checked in Rust.
+
+### Database file
+
+| Build                       | File                                          |
+|-----------------------------|-----------------------------------------------|
+| debug (`cargo run`, tests)  | `<data dir>/problems-tracker-dev/problems.db` |
+| release (installed binary)  | `<data dir>/problems-tracker/problems.db`     |
+
+`<data dir>` is `$XDG_DATA_HOME` or `~/.local/share` on Linux (from the
+`dirs` crate; other systems use their own). The choice is made at compile
+time (`cfg!(debug_assertions)` in `paths.rs`), so development never touches
+the real data. The directory is created with mode `0700` on Unix.
+
+Every connection turns on `PRAGMA foreign_keys` (it is off by default in
+SQLite) and waits up to 2 s for a lock held by another process.
+
+### Seed
+
+Seed data lives in arrays in `src/db/seed.rs` and is applied on **every
+startup**, in the same transaction as the schema:
+
+- Upserts keyed by `name`
+  (`INSERT ... ON CONFLICT(name) DO UPDATE ... WHERE <value changed>`), so a
+  normal startup writes nothing.
+- Adding an entry = appending a line to an array; it reaches existing
+  databases on the next startup.
+- Changing a non-key field (e.g. a colour) updates the existing row.
+- Renaming creates a new row; removing a line deletes nothing. Both would
+  need a one-off migration.
+- Topics name their category; a typo fails `cargo test`
+  (`every_topic_names_a_known_category`).
+
+### Schema changes
+
+`CREATE TABLE IF NOT EXISTS` does not alter tables that already exist. Changing
+a table later needs a migration step (e.g. numbered by `PRAGMA user_version`),
+which does not exist yet.
+
+## Model
+
+- **`HasId` + `find(&items, id)`**: every entity has a database id; `find`
+  looks one up in a slice (`find(&app.topics, id)` → `Option<&Topic>`).
+- **Optional values are `Option`**: a platform's colour, a category's icon, a
+  contest's URL, a problem's contest. `NULL` in the database is `None`.
+- **`id == 0`** means "not stored yet" for problems, contests and filters.
+- **`IdSet`** is a `Vec<i64>` without duplicates that **keeps insertion
+  order**. Order matters: a problem's topics are stored and shown in the order
+  they were ticked, and the list shows the first one. Equality ignores order.
+
+### Filters
+
+Exactly one filter is **active** at a time (`app.filter`, a full copy; the
+database only stores filters, not which one is active).
+
+- On startup the **default** filter is active.
+- **Activating** a saved filter makes it the active one.
+- **Editing** (status, categories, topics) writes to whichever filter is
+  active: the default, or the activated saved filter.
+- **Deleting** the active saved filter makes the default active again.
+- **Saving as** creates a new saved filter, a copy of the current one.
+
+A problem **matches** when its status matches and, if any category or topic
+is selected, it has at least one selected topic or a topic inside a selected
+category (selecting a category = selecting all its topics). Nothing selected
+means no restriction by topic. See `load_query` in `src/db/problem.rs`.
+
+In the filter popup, categories and topics behave like a **checkbox tree**
+(`Filter::toggle_*` in `src/model/filter.rs`):
+
+- Ticking a category ticks all its topics; unticking it unticks them.
+- Ticking the last unticked topic of a category ticks the category.
+- Unticking one topic of a ticked category unticks the category; its other
+  topics stay ticked.
+- A partly ticked category is shown as `[-]`.
+
+**Canonical form**: a fully ticked category is stored as the category id
+alone, a partly ticked one as its ticked topic ids alone. `Filter::normalize`
+brings any filter read from the database to that form; it never changes which
+problems it selects.
+
+## Database layer
+
+Conventions shared by `src/db/{catalog,contest,problem,filter}.rs`:
+
+- Called as `db::<module>::<verb>`: `db::problem::load(&conn, &filter)`.
+  `load*` returns a `Vec`, `get*` one item by id, plus `create`, `update`,
+  `delete`.
+- Every function returns `Result<T>` (`src/error.rs`):
+  - `Error::NotFound`: no row with that id (detected with `optional()` on
+    reads and with the number of changed rows on writes).
+  - Data rejected by the schema comes back as `Error::Db`;
+    `Error::is_constraint()` tells it apart from other database errors.
+  - `Error::DefaultFilter`: an attempt to delete the default filter.
+- `create` / `save_as` return the new id; they do not modify their argument.
+- Writes that touch more than one table (a row and its junction rows) run in
+  one transaction and take `&mut Connection` (required by
+  `conn.transaction()`). If anything fails, `?` returns before `commit()` and
+  dropping the transaction rolls it back: all or nothing. Single-statement
+  writes and reads take `&Connection`.
+- Junction tables go through `links.rs`: each repository declares a
+  `const Links { insert_sql, load_sql, delete_sql }` and calls
+  `insert` / `load` / `replace` (replace = delete the old rows, insert the new
+  ones). Loads `ORDER BY rowid`, which follows insertion order. Statements are
+  `prepare_cached`, so loading the topics of every problem in a list compiles
+  the query once.
+- Sorting comes from SQL (`ORDER BY name COLLATE NOCASE`, contests newest
+  first).
+- The filtered problem list is built by `load_query`, which writes the SQL and
+  the list of values for its `?` placeholders together, so they cannot get out
+  of sync. It uses `EXISTS` (not `JOIN`) so a problem matching several topics
+  appears once.
+- `FilterStatus` implements rusqlite's `ToSql` / `FromSql` in
+  `src/db/filter.rs` (stored as 0 / 1 / 2). A value outside that range is a
+  read error, never an invalid enum. Keeping these `impl`s in `db/` keeps
+  `model/` free of rusqlite.
+
+## Application layer
+
+`App` (`src/app/mod.rs`) holds:
+
+| Field                                   | Contents                                  |
+|-----------------------------------------|-------------------------------------------|
+| `conn` (private)                        | the database connection                    |
+| `platforms`, `categories`, `topics`     | the catalog, loaded once                   |
+| `contests`                              | reloaded after one is created              |
+| `filter`, `default_filter_id`           | the active filter, and the default's id    |
+| `saved_filters`                         | saved (non-default) filters, by name       |
+| `problems`, `cursor`                    | problems matching the active filter; selected row |
+| `message`                               | error / info line for the user; empty = none |
+| `quit`                                  | set by `q`                                 |
+
+Actions are split by topic into `problems.rs` and `filters.rs` (separate
+`impl App` blocks; as child modules of `app` they can use the private
+connection). Every action follows the same pattern:
+
+1. Call the repository.
+2. On error, put `"<what failed>: <error>"` in `message` (or a friendlier
+   text for constraint errors, e.g. "The name is empty or already used") and
+   leave the state as it was.
+3. On success, reload what changed. `reload(keep_id)` keeps the cursor on that
+   problem if it is still listed; otherwise it keeps the cursor's row, clamped
+   to the new length (so after a delete the next problem is selected).
+
+Actions that build a new value (`apply_filter`) build it aside and replace the
+state only after the write succeeded. `apply_filter` writes nothing if the
+selection did not change.
+
+`App` knows nothing about the screen: the list's scroll position belongs to
+the UI.
+
+## UI
+
+### Rendering
+
+- **Immediate mode:** every frame redraws the whole screen from `App`
+  (`terminal.draw(|frame| ...)`); ratatui compares it with the previous frame
+  and sends the terminal only what changed.
+- **Terminal setup** (`ratatui::try_init` in `ui/mod.rs`): raw mode (keys one
+  by one, no echo, Ctrl-S reaches the app), alternate screen, hidden cursor,
+  and a panic hook that restores the terminal. `ratatui::restore` gives the
+  terminal back on exit, also after an error.
+- **Input:** `read_key()` blocks for the next event and returns only key
+  presses; anything else (a resize) returns `None` and the loop just draws
+  again.
+- **Main loop:** draw → read a key → clear `message` (a message lasts one
+  key) → `ProblemsView::handle_key` → repeat until `app.quit`.
+- **Text:** widths are measured in terminal columns, not bytes or chars
+  (`theme::width`, `unicode-width`); characters the Unicode tables do not know,
+  such as icon fonts, count as one column. `fit` cuts a text to an exact width
+  with "…"; `wrap_columns` splits it over several lines (long URLs in the
+  details panel).
+- **Colours:** theme colours are xterm-256 palette indices. Platform colours
+  (0xRRGGBB) are sent exactly when the terminal advertises truecolor
+  (`COLORTERM=truecolor` or `24bit`), otherwise mapped to the nearest of the
+  256 colours.
+- **Minimum size:** 80×14. Smaller terminals get a message instead of the
+  main screen, and the problem form and filter popup are not drawn (the small
+  popups still are, shrunk to the screen).
+
+### Modals
+
+Popups (confirm, prompt, pickers, problem form, new contest form, filter
+popup) are **modal**: each runs its own small loop until it is answered.
+
+- **Every frame a popup redraws what is underneath first**, through a
+  `background` closure, then draws itself on top. Nested popups chain them:
+  the topics picker redraws the main screen and the problem form below it, so
+  a resize keeps every layer right.
+- **Keys don't open popups directly.** `handle_key` methods return what
+  should happen, and the loop that owns the terminal does it:
+  - `ProblemsView::handle_key` → `Option<Modal>`
+    (`ConfirmDelete`, `AddProblem`, `EditProblem`, `Filter`), opened by
+    `ProblemsView::open`.
+  - The problem form, contest form, filter popup and pickers have their own
+    `Step` / `Outcome` enums (`Stay`, `Close`, `Pick(...)`, `SaveAs`, ...).
+
+  This keeps all key handling testable without a terminal.
+- **Borrowing:** a background closure borrows the app (and the views it
+  redraws) while the popup runs. A popup that changes the app while open (the
+  new contest form creates the contest) receives its background as
+  `impl FnMut(&mut Frame, &App)` and passes the app in at each draw, instead of
+  the closure holding a borrow for the whole loop.
+- **Edited copies:** the problem form edits a clone of the problem, the
+  filter popup a clone of the active filter, and `picker::multi` returns a new
+  set (`None` on Esc). Nothing changes in the app until the user saves / closes.
+
+### Screens and widgets
+
+| Module             | What it draws                                               |
+|--------------------|-------------------------------------------------------------|
+| `problems_view.rs` | Header (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem, key bar with the message on the right in red |
+| `problem_form.rs`  | Name, URL, Platform, Contest, Topics, Status; the new contest form on top |
+| `filter_view.rs`   | Status, checkbox tree of categories / topics, saved filters (● marks the active one) |
+| `picker.rs`        | Choose one / tick several; group headers cannot be chosen and are skipped by the cursor |
+| `popup.rs`         | Centred rounded box over a cleared area; yes / no; one line of text |
+| `text_input.rs`    | One-line field: edits by character, scrolls horizontally, reverse-video cursor |
+| `keybar.rs`        | "key label" hints; the ones that don't fit are left out |
+
+## Keys
+
+| Where        | Keys |
+|--------------|------|
+| Main screen  | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `d` delete, `q` quit |
+| Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc` cancel |
+| Contest form | `Tab`/`↓`/`Enter` next field, `Shift-Tab`/`↑` previous, `Enter` on the last field or `Ctrl-S` save, `Esc` cancel |
+| Filter popup | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Tab` `h/l` `←/→` switch column, `space` tick, `s` status, `n` save as, `Enter` activate, `x` delete, `Esc`/`q`/`f` close and store |
+| Pickers      | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Enter` choose / accept, `space` tick (multi), `Esc`/`q` cancel |
+| Confirm      | `y` yes, any other key cancels |
+| Text fields  | `←/→`, `Home/End` or `Ctrl-A/Ctrl-E`, `Backspace` (`Ctrl-H`), `Delete`, `Ctrl-U` clear |
+
+Outside text fields, keys with `Ctrl` or `Alt` are ignored (so `Ctrl-Q` does
+not quit).
+
+## Dependencies
+
+| Crate           | Used for                                                      |
+|-----------------|---------------------------------------------------------------|
+| `rusqlite`      | SQLite; the `bundled` feature compiles SQLite into the binary, so the system's version does not matter |
+| `ratatui`       | Widgets, layout and rendering; its `crossterm` backend handles the terminal and keys (`ratatui::crossterm`) |
+| `dirs`          | The user's data directory on each system                       |
+| `unicode-width` | Column width of characters                                     |
