@@ -29,6 +29,6 @@ fn main() -> ExitCode {
 fn run() -> Result<()> {
     let db_path = paths::db_file()?;
     let conn = db::open(&db_path)?;
-    let _app = App::new(conn)?; // drawn by the UI in step 5
-    Ok(())
+    let mut app = App::new(conn)?;
+    ui::run(&mut app)
 }

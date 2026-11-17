@@ -1,0 +1,421 @@
+//! The main screen: header, problem list, details of the selected problem
+//! and the key bar.
+
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Cell, Padding, Paragraph, Row, Table, TableState};
+
+use super::keybar::keybar;
+use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg, fit, rgb, width};
+use crate::app::App;
+use crate::model::{FilterStatus, Problem, Topic, find};
+
+const MIN_COLS: u16 = 80;
+const MIN_ROWS: u16 = 14;
+
+const PLATFORM_COLS: usize = 11;
+
+pub fn status_name(s: FilterStatus) -> &'static str {
+    match s {
+        FilterStatus::All => "all",
+        FilterStatus::Unsolved => "unsolved",
+        FilterStatus::Solved => "solved",
+    }
+}
+
+/// State of the screen that is not app state.
+#[derive(Default)]
+pub struct ProblemsView {
+    /// Selected row and scroll offset of the list. ratatui moves the
+    /// offset so the selected row stays visible (C's `top`).
+    table: TableState,
+    /// Rows the list showed in the last frame, for PageUp / PageDown.
+    list_rows: usize,
+}
+
+impl ProblemsView {
+    pub fn draw(&mut self, frame: &mut Frame, app: &App) {
+        let area = frame.area();
+        if area.width < MIN_COLS || area.height < MIN_ROWS {
+            let msg = format!("Terminal too small (min {MIN_COLS}x{MIN_ROWS})");
+            frame.render_widget(Line::styled(msg, fg(RED)), area);
+            return;
+        }
+
+        let [header, body, bar] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Fill(1),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        let [list, details] =
+            Layout::horizontal([Constraint::Percentage(60), Constraint::Fill(1)]).areas(body);
+
+        draw_header(frame, header, app);
+        self.draw_list(frame, list, app);
+        draw_details(frame, details, app);
+        draw_keybar(frame, bar, app);
+    }
+
+    fn draw_list(&mut self, frame: &mut Frame, area: Rect, app: &App) {
+        let block = rounded_box("Problems");
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+        self.list_rows = usize::from(inner.height);
+
+        if app.problems.is_empty() {
+            let text = vec![
+                Line::raw(""),
+                Line::styled("  No problems match the filter.", fg(DIM)),
+                Line::from(vec![
+                    Span::styled("  Press ", fg(DIM)),
+                    Span::styled("a", bold(ACCENT)),
+                    Span::styled(" to add one.", fg(DIM)),
+                ]),
+            ];
+            frame.render_widget(Paragraph::new(text), inner);
+            return;
+        }
+
+        // Columns: " ✓" | name | platform | topics, one space between them.
+        let w = usize::from(inner.width);
+        let topic_cols = (w / 3).min(24);
+        let name_cols = w.saturating_sub(2 + PLATFORM_COLS + topic_cols + 3);
+        let widths = [
+            Constraint::Length(2),
+            Constraint::Length(name_cols as u16),
+            Constraint::Length(PLATFORM_COLS as u16),
+            Constraint::Length(topic_cols as u16),
+        ];
+
+        let rows = app.problems.iter().enumerate().map(|(i, p)| {
+            let selected = i == app.cursor;
+            let mark = if p.solved {
+                Cell::from(" ✓").style(bold(GREEN))
+            } else {
+                Cell::from(" ○").style(fg(DIM))
+            };
+            let mut name_style = Style::new();
+            if selected {
+                name_style = name_style.add_modifier(Modifier::BOLD);
+            }
+            let name = Cell::from(fit(&p.name, name_cols)).style(name_style);
+            Row::new([
+                mark,
+                name,
+                platform_cell(app, p),
+                topics_cell(app, p, topic_cols),
+            ])
+        });
+
+        let table = Table::new(rows, widths)
+            .column_spacing(1)
+            .row_highlight_style(Style::new().bg(SELECTED_BG));
+        self.table.select(Some(app.cursor));
+        frame.render_stateful_widget(table, inner, &mut self.table);
+    }
+
+    /// Apply a key. Returns nothing: every effect goes through `app`.
+    pub fn handle_key(&mut self, app: &mut App, key: KeyEvent) {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return; // no Ctrl / Alt shortcuts on this screen
+        }
+        let page = self.list_rows.saturating_sub(1).max(1) as isize;
+        let len = app.problems.len() as isize;
+
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => app.move_cursor(1),
+            KeyCode::Char('k') | KeyCode::Up => app.move_cursor(-1),
+            KeyCode::PageDown => app.move_cursor(page),
+            KeyCode::PageUp => app.move_cursor(-page),
+            KeyCode::Char('g') | KeyCode::Home => app.move_cursor(-len),
+            KeyCode::Char('G') | KeyCode::End => app.move_cursor(len),
+            KeyCode::Char(' ') => app.toggle_solved(),
+            KeyCode::Char('s') => app.cycle_status(),
+            KeyCode::Char('q') => app.quit = true,
+            // TEMPORARY: popups, form and filter come in steps 5b-5d.
+            KeyCode::Char('a' | 'e' | 'd' | 'f') | KeyCode::Enter => {
+                app.message = "Not implemented yet".into();
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A rounded box with a title on its top border: "╭─ Problems ───╮".
+fn rounded_box(title: &str) -> Block<'_> {
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(fg(DIM))
+        .title(Line::from(vec![
+            Span::styled("─", fg(DIM)),
+            Span::styled(format!(" {title} "), bold(ACCENT)),
+        ]))
+}
+
+/// Icon of the category a topic belongs to ("" if unknown or none).
+fn topic_icon<'a>(app: &'a App, t: &Topic) -> &'a str {
+    find(&app.categories, t.category_id)
+        .and_then(|c| c.icon.as_deref())
+        .unwrap_or("")
+}
+
+/// The platform's name in its own colour.
+fn platform_style(app: &App, platform_id: i64) -> (String, Style) {
+    match find(&app.platforms, platform_id) {
+        Some(pl) => (
+            pl.name.clone(),
+            pl.color.map(|c| fg(rgb(c))).unwrap_or_default(),
+        ),
+        None => ("?".into(), Style::new()),
+    }
+}
+
+fn platform_cell<'a>(app: &App, p: &Problem) -> Cell<'a> {
+    let (name, style) = platform_style(app, p.platform_id);
+    Cell::from(fit(&name, PLATFORM_COLS)).style(style)
+}
+
+/// First topic with its category icon, then "+N" for the rest.
+fn topics_cell<'a>(app: &App, p: &Problem, cols: usize) -> Cell<'a> {
+    let Some(t) = p
+        .topic_ids
+        .iter()
+        .next()
+        .and_then(|id| find(&app.topics, id))
+    else {
+        return Cell::from("—").style(fg(DIM));
+    };
+    let n = p.topic_ids.len();
+    let extra = if n > 1 {
+        format!(" +{}", n - 1)
+    } else {
+        String::new()
+    };
+    let name_cols = cols.saturating_sub(3 + width(&extra));
+    Cell::from(Line::from(vec![
+        Span::styled(fit(topic_icon(app, t), 3), fg(ACCENT)),
+        Span::styled(fit(&t.name, name_cols), fg(DIM)),
+        Span::styled(extra, fg(DIM)),
+    ]))
+}
+
+fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
+    let solved = app.problems.iter().filter(|p| p.solved).count();
+    let summary = format!(
+        "{} · {} · {} shown · {} solved  ",
+        app.filter.name.as_deref().unwrap_or("filter"),
+        status_name(app.filter.status),
+        app.problems.len(),
+        solved,
+    );
+    frame.render_widget(Line::styled("  ◆ problems-tracker", bold(ACCENT)), area);
+    frame.render_widget(Line::styled(summary, fg(DIM)).right_aligned(), area);
+}
+
+fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
+    let block = rounded_box("Details").padding(Padding::new(2, 2, 1, 0));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let Some(p) = app.selected() else { return };
+    let w = usize::from(inner.width);
+
+    let label = |text: &str| Span::styled(format!("{text:<10}"), fg(DIM));
+    let (platform, platform_style) = platform_style(app, p.platform_id);
+    let contest = p.contest_id.and_then(|id| find(&app.contests, id));
+
+    let mut lines = vec![
+        Line::styled(fit(&p.name, w), Style::new().add_modifier(Modifier::BOLD)),
+        Line::styled(fit(&p.url, w), fg(DIM).add_modifier(Modifier::UNDERLINED)),
+        Line::raw(""),
+        Line::from(vec![
+            label("Platform"),
+            Span::styled(platform, platform_style),
+        ]),
+        Line::from(vec![
+            label("Contest"),
+            match contest {
+                Some(c) => Span::raw(format!("{} {}", c.name, c.year)),
+                None => Span::styled("—", fg(DIM)),
+            },
+        ]),
+        Line::from(vec![
+            label("Status"),
+            if p.solved {
+                Span::styled("✓ solved", fg(GREEN))
+            } else {
+                Span::styled("○ unsolved", fg(RED))
+            },
+        ]),
+        Line::raw(""),
+        Line::styled("Topics", fg(DIM)),
+    ];
+    if p.topic_ids.is_empty() {
+        lines.push(Line::styled("  —", fg(DIM)));
+    }
+    for t in p.topic_ids.iter().filter_map(|id| find(&app.topics, id)) {
+        let category = find(&app.categories, t.category_id).map_or("", |c| c.name.as_str());
+        lines.push(Line::from(vec![
+            Span::raw("  "),
+            Span::styled(fit(topic_icon(app, t), 3), fg(ACCENT)),
+            Span::raw(t.name.clone()),
+            Span::styled(format!("  {category}"), fg(DIM)),
+        ]));
+    }
+    // Lines longer than the box are clipped; rows past the bottom too.
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_keybar(frame: &mut Frame, area: Rect, app: &App) {
+    // Short labels: everything must fit in 80 columns (j/k is obvious).
+    let hints = [
+        ("a", "add"),
+        ("e", "edit"),
+        ("space", "solved"),
+        ("s", status_name(app.filter.status)),
+        ("f", "filter"),
+        ("d", "delete"),
+        ("q", "quit"),
+    ];
+    let cols = usize::from(area.width);
+    let (line, end) = keybar(&hints, cols);
+    frame.render_widget(line, area);
+
+    if !app.message.is_empty() {
+        // Errors, right-aligned in red, never over the hints.
+        let x = cols.saturating_sub(width(&app.message) + 2).max(end);
+        let msg = fit(&app.message, cols.saturating_sub(x + 1));
+        let msg_area = Rect {
+            x: area.x + x as u16,
+            width: area.width.saturating_sub(x as u16),
+            ..area
+        };
+        frame.render_widget(Line::styled(msg, bold(RED)), msg_area);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::KeyEvent;
+
+    use super::*;
+    use crate::db;
+    use crate::model::Problem;
+
+    /// An app with three problems, listed as "Graph walk", "Two Sum"
+    /// (solved, two topics) and "Zeta"; the cursor on the first.
+    fn app() -> App {
+        let mut app = App::new(db::open_in_memory().unwrap()).unwrap();
+        let platform = app.platforms[0].id;
+        let topics = [app.topics[0].id, app.topics[1].id];
+        for (name, solved, topic_ids) in [
+            ("Two Sum", true, topics.to_vec()),
+            ("Graph walk", false, vec![]),
+            ("Zeta", false, vec![topics[1]]),
+        ] {
+            let p = Problem {
+                name: name.into(),
+                url: format!("https://example.com/{name}"),
+                platform_id: platform,
+                solved,
+                topic_ids: topic_ids.into_iter().collect(),
+                ..Problem::default()
+            };
+            assert!(app.save_problem(&p));
+        }
+        app.cursor = 0;
+        app
+    }
+
+    /// Draw one frame on a fake 100x16 terminal and return its text.
+    fn render(view: &mut ProblemsView, app: &App, cols: u16, rows: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+        terminal.draw(|frame| view.draw(frame, app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (0..rows)
+            .map(|y| {
+                (0..cols)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn press(view: &mut ProblemsView, app: &mut App, code: KeyCode) {
+        app.message.clear();
+        view.handle_key(app, KeyEvent::from(code));
+    }
+
+    #[test]
+    fn draws_list_details_and_keybar() {
+        let mut app = app();
+        app.cursor = 1; // sorted by name: Graph walk, Two Sum, Zeta
+        let screen = render(&mut ProblemsView::default(), &app, 100, 16);
+        println!("{screen}"); // visible with `cargo test -- --nocapture`
+
+        assert!(screen.contains("◆ problems-tracker"));
+        assert!(screen.contains("Default · all · 3 shown · 1 solved"));
+        assert!(screen.contains("╭─ Problems "));
+        assert!(screen.contains(" ✓ Two Sum"));
+        assert!(screen.contains("+1")); // Two Sum has two topics
+        assert!(screen.contains("✓ solved")); // details of the selected one
+        assert!(screen.contains("q quit"));
+    }
+
+    #[test]
+    fn too_small_terminal() {
+        let screen = render(&mut ProblemsView::default(), &app(), 60, 10);
+        assert!(screen.starts_with("Terminal too small (min 80x14)"));
+    }
+
+    #[test]
+    fn keys_move_toggle_and_quit() {
+        let mut app = app();
+        let mut view = ProblemsView::default();
+        render(&mut view, &app, 100, 16); // sets list_rows for PageDown
+
+        press(&mut view, &mut app, KeyCode::Char('G'));
+        assert_eq!(app.selected().unwrap().name, "Zeta");
+        press(&mut view, &mut app, KeyCode::Char('k'));
+        assert_eq!(app.selected().unwrap().name, "Two Sum");
+        assert!(app.selected().unwrap().solved);
+
+        press(&mut view, &mut app, KeyCode::Char(' '));
+        assert!(!app.selected().unwrap().solved);
+
+        press(&mut view, &mut app, KeyCode::Char('s'));
+        assert_eq!(app.filter.status, FilterStatus::Unsolved);
+
+        // Ctrl-Q is not q.
+        let ctrl_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
+        view.handle_key(&mut app, ctrl_q);
+        assert!(!app.quit);
+        press(&mut view, &mut app, KeyCode::Char('q'));
+        assert!(app.quit);
+    }
+
+    #[test]
+    fn message_shown_in_red_at_the_right() {
+        let mut app = app();
+        app.message = "Cannot save: oops".into();
+        let screen = render(&mut ProblemsView::default(), &app, 100, 16);
+        let last = screen.lines().last().unwrap();
+        assert!(last.starts_with("  a add"));
+        assert!(last.trim_end().ends_with("Cannot save: oops"));
+
+        // A message too long for the room left by the hints is cut.
+        app.message = "x".repeat(60);
+        let screen = render(&mut ProblemsView::default(), &app, 100, 16);
+        let last = screen.lines().last().unwrap();
+        assert!(last.contains("q quit") && last.contains("x…"));
+    }
+}

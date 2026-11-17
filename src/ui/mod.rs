@@ -2,3 +2,49 @@
 //! to app actions.
 //!
 //! Never talks to the database directly. Depends on `app` and `model`.
+
+mod keybar;
+mod problems_view;
+mod theme;
+
+use ratatui::DefaultTerminal;
+use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
+
+use crate::app::App;
+use crate::error::Result;
+use problems_view::ProblemsView;
+
+/// Take over the terminal, run until the user quits, and give the terminal
+/// back as it was, even on error or panic.
+pub fn run(app: &mut App) -> Result<()> {
+    // Raw mode (keys one by one, no echo, Ctrl-S reaches us), alternate
+    // screen, hidden cursor, and a panic hook that restores the terminal.
+    let mut terminal = ratatui::try_init()?;
+    let result = main_loop(&mut terminal, app);
+    ratatui::restore();
+    result
+}
+
+fn main_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
+    let mut view = ProblemsView::default();
+    while !app.quit {
+        // Every frame redraws everything from the state; ratatui sends the
+        // terminal only what changed.
+        terminal.draw(|frame| view.draw(frame, app))?;
+        let Some(key) = read_key()? else {
+            continue; // resize or other event: just redraw
+        };
+        app.message.clear(); // a message lasts until the next key
+        view.handle_key(app, key);
+    }
+    Ok(())
+}
+
+/// Block until the next event. Returns the key for a key press, `None` for
+/// anything else (resize, key release, mouse, ...).
+fn read_key() -> Result<Option<KeyEvent>> {
+    match event::read()? {
+        Event::Key(key) if key.kind == KeyEventKind::Press => Ok(Some(key)),
+        _ => Ok(None),
+    }
+}
