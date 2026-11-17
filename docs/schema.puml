@@ -1,0 +1,97 @@
+@startuml schema
+' upsolvep - database schema
+' Source of truth: src/db/schema.sql (this diagram must match it).
+'
+' topic    : specific technique a problem is tagged with
+'            (segment tree, sparse table, inclusion-exclusion, kruskal, ...)
+' category : general group of topics used for broad filtering
+'            (data structures, combinatorics, graphs, ...)
+'            A topic belongs to exactly one category.
+' platform : online judge where the problem is solved
+'            (Codeforces, AtCoder, CSES, ...)
+' contest  : original competition the problem comes from, optional
+'            (ICPC World Finals 2019, ICPC Latin America Regional 2023, ...)
+
+hide circle
+skinparam linetype ortho
+
+entity platform {
+  * id : INTEGER <<PK>>
+  --
+  * name : TEXT <<UNIQUE>>
+    color : INTEGER
+  ' nullable, 24-bit RGB as 0xRRGGBB
+}
+entity contest {
+  * id : INTEGER <<PK>>
+  --
+  * name : TEXT
+  * year : INTEGER
+  ' (name, year) is UNIQUE: same contest name repeats every year
+    url : TEXT
+  ' nullable: some contests have no official page
+}
+entity category {
+  * id : INTEGER <<PK>>
+  --
+  * name : TEXT <<UNIQUE>>
+    icon : TEXT
+  ' nullable, short non-empty string (e.g. a Nerd Font glyph)
+}
+' topic has no icon column: it inherits its category's icon via JOIN
+entity topic {
+  * id : INTEGER <<PK>>
+  --
+  * name : TEXT <<UNIQUE>>
+  * category_id : INTEGER <<FK>>
+}
+entity problem {
+  * id : INTEGER <<PK>>
+  --
+  * name : TEXT
+  * url : TEXT
+  * platform_id : INTEGER <<FK>>
+    contest_id : INTEGER <<FK>>
+  ' nullable: not every problem comes from a contest
+  * solved : INTEGER  
+  ' 0 = unsolved, 1 = solved (default 0)
+}
+entity problem_topic {
+  * problem_id : INTEGER <<PK, FK>>
+  * topic_id : INTEGER <<PK, FK>>
+}
+entity saved_filter {
+  * id : INTEGER <<PK>>
+  --
+  * name : TEXT <<UNIQUE>>
+  * is_default : INTEGER
+  ' 1 = default filter: loaded on startup, updated whenever the filter changes
+  ' 0 = user-saved filter (bookmark), applied on demand
+  ' exactly one row has is_default = 1 (partial unique index), created by seed
+  * status : INTEGER
+  ' 0 = all, 1 = unsolved, 2 = solved
+}
+entity saved_filter_category {
+  * filter_id : INTEGER <<PK, FK>>
+  * category_id : INTEGER <<PK, FK>>
+}
+entity saved_filter_topic {
+  * filter_id : INTEGER <<PK, FK>>
+  * topic_id : INTEGER <<PK, FK>>
+}
+
+platform ||--o{ problem       : hosts
+contest  |o--o{ problem       : origin of
+category ||--o{ topic         : groups
+
+problem  ||--o{ problem_topic : ""
+topic    ||--o{ problem_topic : ""
+
+saved_filter ||--o{ saved_filter_category : ""
+category     ||--o{ saved_filter_category : ""
+
+saved_filter ||--o{ saved_filter_topic : ""
+topic        ||--o{ saved_filter_topic : ""
+
+@enduml
+
