@@ -1,3 +1,26 @@
-fn main() {
-    println!("Hello, world!");
+mod app;
+mod db;
+mod error;
+mod model;
+mod paths;
+mod ui;
+
+use std::process::ExitCode;
+
+use error::Result;
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("problems-tracker: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Open the database, run the UI, close everything. Filled in step by step.
+fn run() -> Result<()> {
+    let _db_path = paths::db_file()?; // opened in step 3
+    Ok(())
 }
