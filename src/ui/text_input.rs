@@ -66,7 +66,6 @@ impl TextInput {
             (KeyCode::Char('u'), true) => *self = TextInput::default(),
             (KeyCode::Char(c), false) if !alt && !c.is_control() => {
                 if len < MAX_CHARS {
-                    // Vec::insert shifts the tail right: C's memmove.
                     self.chars.insert(self.cursor, c);
                     self.cursor += 1;
                 }

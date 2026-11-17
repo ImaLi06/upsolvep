@@ -1,4 +1,4 @@
--- Database schema (see docs/schema.puml in the C project).
+-- Database schema (see docs/schema.puml).
 --
 -- - Tables are STRICT: SQLite rejects values of the wrong type.
 -- - Booleans and enums are INTEGER with a CHECK constraint.

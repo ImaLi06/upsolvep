@@ -1,4 +1,4 @@
-//! Saved filters (see `Filter` and the C project's docs/architecture.md):
+//! Saved filters (see `Filter` and docs/architecture.md):
 //!
 //! - Exactly one default filter exists (created by the seed). It is the one
 //!   active on startup and it cannot be deleted.

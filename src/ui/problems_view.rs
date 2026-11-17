@@ -44,7 +44,7 @@ pub enum Modal {
 #[derive(Default)]
 pub struct ProblemsView {
     /// Selected row and scroll offset of the list. ratatui moves the
-    /// offset so the selected row stays visible (C's `top`).
+    /// offset so the selected row stays visible.
     table: TableState,
     /// Rows the list showed in the last frame, for PageUp / PageDown.
     list_rows: usize,

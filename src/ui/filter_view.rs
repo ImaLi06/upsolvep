@@ -233,7 +233,7 @@ impl FilterView {
         let h = screen.height - 4;
         let title = format!("Filter: {}", app.filter.name.as_deref().unwrap_or("?"));
         let inner = popup_frame(frame, h, w, ACCENT, &title, Padding::ZERO);
-        // Coordinates as in the C version: (x, y) is the popup's corner.
+        // (x, y) is the popup's corner; everything below is placed from it.
         let (x, y) = (inner.x - 1, inner.y - 1);
         let list_y = y + 5;
         let list_rows = h - 8;

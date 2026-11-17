@@ -7,7 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType};
 use unicode_width::UnicodeWidthChar;
 
-/* Theme colours: the same xterm-256 palette indices as the C version. */
+/* Theme colours: xterm-256 palette indices. */
 pub const ACCENT: Color = Color::Indexed(75);
 pub const GREEN: Color = Color::Indexed(114);
 pub const RED: Color = Color::Indexed(203);
@@ -177,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn xterm256_matches_the_c_version() {
+    fn xterm256_nearest_colors() {
         assert_eq!(xterm256(0x1F, 0x8A, 0xCB), 32); // Codeforces blue
         assert_eq!(xterm256(0xA0, 0xA0, 0xA0), 247); // AtCoder grey -> grey ramp
         assert_eq!(xterm256(0xFF, 0x87, 0x00), 208); // CSES orange

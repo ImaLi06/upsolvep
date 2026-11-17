@@ -50,7 +50,7 @@ pub fn create(conn: &mut Connection, p: &Problem) -> Result<i64> {
 
 /// Problem `id` with its topics (in the order they were added).
 // Only the tests call it today (to check what was stored); the app works on
-// the loaded list. Kept as part of the repository's API, as in C.
+// the loaded list. Kept as part of the repository's API.
 #[allow(dead_code)]
 pub fn get(conn: &Connection, id: i64) -> Result<Problem> {
     let mut p = conn

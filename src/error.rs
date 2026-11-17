@@ -22,7 +22,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
     /// True if the schema rejected the data (CHECK, NOT NULL, UNIQUE or a
-    /// foreign key): what C returned as SQLITE_CONSTRAINT.
+    /// foreign key).
     pub fn is_constraint(&self) -> bool {
         matches!(
             self,
