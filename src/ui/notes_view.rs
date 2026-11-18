@@ -13,8 +13,8 @@ use ratatui::widgets::{Cell, HighlightSpacing, Padding, Paragraph, Row, Table, T
 use ratatui::{DefaultTerminal, Frame};
 
 use super::text::fit;
-use super::theme::{ACCENT, CURSOR, DIM, RED, SELECTED_BG, fg, rounded_box};
-use super::{Screen, header, keybar, popup, time};
+use super::theme::{ACCENT, CURSOR, DIM, RED, SELECTED_BG, bold, fg, rounded_box};
+use super::{Screen, header, keybar, note_editor, popup, time};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Note, find};
@@ -30,6 +30,8 @@ const DATE_COLS: usize = 10;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Modal {
     ConfirmDelete,
+    NewNote,
+    EditNote,
 }
 
 /// State of the screen that is not app state.
@@ -93,7 +95,15 @@ impl NotesView {
         self.list_rows = usize::from(inner.height);
 
         if app.notes.is_empty() {
-            let text = vec![Line::raw(""), Line::styled("  No notes yet.", fg(DIM))];
+            let text = vec![
+                Line::raw(""),
+                Line::styled("  No notes yet.", fg(DIM)),
+                Line::from(vec![
+                    Span::styled("  Press ", fg(DIM)),
+                    Span::styled("a", bold(ACCENT)),
+                    Span::styled(" to write one.", fg(DIM)),
+                ]),
+            ];
             frame.render_widget(Paragraph::new(text), inner);
             return;
         }
@@ -131,7 +141,11 @@ impl NotesView {
         } else if self.narrow && app.selected_note().is_some() {
             hints.push(("enter", "open"));
         }
+        if !self.is_reading(app) {
+            hints.push(("a", "new"));
+        }
         if app.selected_note().is_some() {
+            hints.push(("e", "edit"));
             hints.push(("d", "delete"));
         }
         if !self.is_reading(app) {
@@ -160,6 +174,10 @@ impl NotesView {
             KeyCode::PageUp => app.move_note_cursor(-page),
             KeyCode::Char('g') | KeyCode::Home => app.move_note_cursor(-len),
             KeyCode::Char('G') | KeyCode::End => app.move_note_cursor(len),
+            KeyCode::Char('a') => return Some(Modal::NewNote),
+            KeyCode::Char('e') if app.selected_note().is_some() => {
+                return Some(Modal::EditNote);
+            }
             KeyCode::Char('d') if app.selected_note().is_some() => {
                 return Some(Modal::ConfirmDelete);
             }
@@ -168,9 +186,11 @@ impl NotesView {
                 self.reading = false;
             }
             KeyCode::Char('q') => app.quit = true,
-            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right if self.narrow => {
+            // Narrow: open the note first; Enter on it (or when wide) edits.
+            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right if self.narrow && !reading => {
                 self.reading = true;
             }
+            KeyCode::Enter if app.selected_note().is_some() => return Some(Modal::EditNote),
             _ => {}
         }
         None
@@ -193,6 +213,16 @@ impl NotesView {
                     popup::confirm(terminal, |f| self.draw(f, app), "Delete note", &question)?;
                 if yes {
                     app.delete_selected_note();
+                }
+            }
+            Modal::NewNote => {
+                note_editor::run(terminal, app, None)?;
+            }
+            Modal::EditNote => {
+                // A copy: the editor changes it, the list stays as it is.
+                let existing = app.selected_note().cloned();
+                if existing.is_some() {
+                    note_editor::run(terminal, app, existing)?;
                 }
             }
         }
@@ -283,17 +313,17 @@ mod tests {
         let problem_id = app.selected().unwrap().id;
         let topic = app.topics[0].clone();
 
-        app.add_note(&Note {
+        assert!(app.save_note(&Note {
             title: "Empty".into(),
             ..Note::default()
-        });
-        app.add_note(&Note {
+        }));
+        assert!(app.save_note(&Note {
             title: "Segment tree".into(),
             body: "# Lazy propagation\nPush the pending update down.".into(),
             topic_ids: [topic.id].into_iter().collect(),
             problem_ids: [problem_id].into_iter().collect(),
             ..Note::default()
-        });
+        }));
         app.note_cursor = 0;
         app
     }
@@ -348,9 +378,9 @@ mod tests {
     fn empty_state() {
         let app = App::new(db::open_in_memory().unwrap()).unwrap();
         let screen = render(&mut NotesView::default(), &app, 100, 16);
-        assert!(screen.contains("No notes yet."));
+        assert!(screen.contains("No notes yet.") && screen.contains("Press a to write one."));
         assert!(screen.contains("0 notes"));
-        assert!(!screen.contains("d delete"));
+        assert!(screen.contains("a new") && !screen.contains("d delete"));
     }
 
     #[test]
@@ -381,12 +411,27 @@ mod tests {
     }
 
     #[test]
-    fn enter_does_nothing_when_wide() {
+    fn a_writes_e_and_enter_edit() {
         let mut app = app();
         let mut view = NotesView::default();
-        render(&mut view, &app, 100, 16);
-        view.handle_key(&mut app, key(KeyCode::Enter));
+        render(&mut view, &app, 100, 16); // wide
+        let k = |c| key(KeyCode::Char(c));
+        assert_eq!(view.handle_key(&mut app, k('a')), Some(Modal::NewNote));
+        assert_eq!(view.handle_key(&mut app, k('e')), Some(Modal::EditNote));
+        let enter = key(KeyCode::Enter);
+        assert_eq!(view.handle_key(&mut app, enter), Some(Modal::EditNote));
         assert!(!view.reading);
+
+        // Narrow: Enter opens the note, then edits it.
+        render(&mut view, &app, 60, 16);
+        assert_eq!(view.handle_key(&mut app, enter), None);
+        assert!(view.reading);
+        assert_eq!(view.handle_key(&mut app, enter), Some(Modal::EditNote));
+
+        let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
+        assert_eq!(view.handle_key(&mut empty, k('a')), Some(Modal::NewNote));
+        assert_eq!(view.handle_key(&mut empty, k('e')), None);
+        assert_eq!(view.handle_key(&mut empty, enter), None);
     }
 
     #[test]

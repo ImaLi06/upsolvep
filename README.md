@@ -36,9 +36,10 @@ practice next.
 - **Filters** by status and by topic: tick whole categories or single topics
   in a checkbox tree. The default filter keeps its state between runs, and
   you can **save** filters under a name and switch between them.
-- **Notes** (in progress): a second screen lists your notes, each with its
-  title, dates, linked topics and problems, and text. Writing notes from the
-  app comes next.
+- **Notes**: write notes in Markdown on their own screen (a title and a
+  text) and link them to topics and problems. Notes stay when the problems
+  or topics they link to are deleted. Rendered Markdown and formulas are on
+  the way.
 - **Everything in one local file** (SQLite), no account, no server.
 
 ## Requirements
@@ -77,11 +78,13 @@ remove it, `cargo uninstall upsolvep` (your data is kept).
 |--------------|------|
 | Anywhere     | `1` problems, `2` notes, `Tab` switch screen, `Ctrl-C` quit |
 | Main screen  | `j/k` or `↑↓` move, `g/G` first / last, `a` add, `e` or `Enter` edit, `space` solved / unsolved, `s` show all / unsolved / solved, `f` filter, `d` delete, `q` quit |
-| Notes        | `j/k` or `↑↓` move, `d` delete, `q` quit; in a narrow terminal `Enter` opens a note and `Esc` goes back |
+| Notes        | `j/k` or `↑↓` move, `a` new, `e` or `Enter` edit, `d` delete, `q` quit; in a narrow terminal `Enter` first opens the note and `Esc` goes back |
+| Note editor  | `Tab` / `Shift-Tab` move between title, topics, problems and text, `Enter` on Topics or Problems opens a list to tick them, `Ctrl-S` save, `Esc` close (asks first if there are unsaved changes) |
 | Problem form | `Tab` / `Shift-Tab` move between fields, `Enter` open a list (platform, contest, topics), `←/→` change platform, `space` solved, `Ctrl-S` save, `Esc` cancel |
 | Filter popup | `space` tick a category or topic, `s` status, `Tab` saved filters, `Enter` activate, `n` save as, `x` delete, `Esc` close |
 
-In every popup, `Ctrl-C` works like `Esc`.
+In every list that pops up (platforms, contests, topics, problems), `/`
+searches by name. In every popup, `Ctrl-C` works like `Esc`.
 
 The full list is in [docs/architecture.md](docs/architecture.md#keys).
 

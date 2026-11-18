@@ -24,7 +24,7 @@ impl App {
             return self.report("Cannot delete the problem", &e);
         }
         self.reload(None); // same row: now the next problem
-        self.reload_notes(); // its links to notes are gone
+        self.reload_notes(self.selected_note_id()); // its links to notes are gone
     }
 
     /// Store `p`: create it if `p.id` is 0, otherwise update it. Then the
@@ -50,7 +50,7 @@ impl App {
         };
 
         self.reload(Some(id));
-        self.reload_notes(); // a new or renamed problem
+        self.reload_notes(self.selected_note_id()); // a new or renamed problem
         if !self.problems.iter().any(|p| p.id == id) {
             // e.g. marked solved while showing unsolved only
             self.message = "Saved, but the active filter hides it".into();

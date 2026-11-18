@@ -104,6 +104,59 @@ fn draw_confirm(frame: &mut Frame, title: &str, question: &str) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+/* ---- Unsaved changes ---------------------------------------------- */
+
+/// The answer to "Save changes?".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsaved {
+    Save,
+    Discard,
+    /// Keep editing: any other key, so a stray key loses nothing.
+    Keep,
+}
+
+/// Ask what to do with unsaved changes before closing an editor: y saves,
+/// n discards, anything else (Esc) goes back to editing.
+pub fn unsaved(
+    terminal: &mut DefaultTerminal,
+    mut background: impl FnMut(&mut Frame),
+) -> Result<Unsaved> {
+    loop {
+        terminal.draw(|frame| {
+            background(frame);
+            draw_unsaved(frame);
+        })?;
+        if let Some(key) = read_key()? {
+            return Ok(unsaved_answer(key));
+        }
+    }
+}
+
+fn unsaved_answer(key: KeyEvent) -> Unsaved {
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        return Unsaved::Keep;
+    }
+    match key.code {
+        KeyCode::Char('y' | 'Y') => Unsaved::Save,
+        KeyCode::Char('n' | 'N') => Unsaved::Discard,
+        _ => Unsaved::Keep,
+    }
+}
+
+fn draw_unsaved(frame: &mut Frame) {
+    let inner = popup_box(frame, 6, 52, ACCENT, "Unsaved changes");
+    let lines = vec![
+        Line::raw("Save the changes?"),
+        Line::raw(""),
+        hints(&[
+            ("y", "save", ACCENT),
+            ("n", "discard", RED),
+            ("esc", "keep editing", ACCENT),
+        ]),
+    ];
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
 /* ---- One line of text --------------------------------------------- */
 
 /// Ask for one line of text: `label` followed by an editable field. Enter
@@ -210,6 +263,21 @@ mod tests {
             KeyCode::Char('y'),
             KeyModifiers::CONTROL
         )));
+    }
+
+    #[test]
+    fn unsaved_answers() {
+        let k = |c| KeyEvent::from(KeyCode::Char(c));
+        assert_eq!(unsaved_answer(k('y')), Unsaved::Save);
+        assert_eq!(unsaved_answer(k('n')), Unsaved::Discard);
+        assert_eq!(unsaved_answer(KeyEvent::from(KeyCode::Esc)), Unsaved::Keep);
+        assert_eq!(unsaved_answer(k('x')), Unsaved::Keep);
+        let ctrl_n = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+        assert_eq!(unsaved_answer(ctrl_n), Unsaved::Keep);
+
+        let screen = render(draw_unsaved);
+        assert!(screen.contains("Unsaved changes") && screen.contains("Save the changes?"));
+        assert!(screen.contains("y save   n discard   esc keep editing"));
     }
 
     #[test]

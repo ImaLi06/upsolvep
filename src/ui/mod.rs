@@ -6,6 +6,7 @@
 mod filter_view;
 mod header;
 mod keybar;
+mod note_editor;
 mod notes_view;
 mod picker;
 mod popup;
@@ -210,7 +211,10 @@ mod tests {
             Some(Modal::Problems(problems_view::Modal::AddProblem))
         );
         ui.screen = Screen::Notes;
-        assert_eq!(ui.handle_key(&mut app, a), None, "no notes editor yet");
+        assert_eq!(
+            ui.handle_key(&mut app, a),
+            Some(Modal::Notes(notes_view::Modal::NewNote))
+        );
     }
 
     #[test]

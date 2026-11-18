@@ -295,27 +295,7 @@ impl ProblemForm {
             }
 
             Pick::Topics => {
-                // Each category as a header, followed by its topics.
-                let mut items = Vec::new();
-                for cat in &app.categories {
-                    items.push(PickerItem {
-                        label: cat.name.clone(),
-                        icon: cat.icon.clone(),
-                        id: cat.id,
-                        header: true,
-                        ..Default::default()
-                    });
-                    items.extend(
-                        app.topics
-                            .iter()
-                            .filter(|t| t.category_id == cat.id)
-                            .map(|t| PickerItem {
-                                label: t.name.clone(),
-                                id: t.id,
-                                ..Default::default()
-                            }),
-                    );
-                }
+                let items = picker::topic_items(&app.categories, &app.topics);
                 // Copied first: the background closure below borrows the
                 // whole form (to redraw it), so `self.p.topic_ids` cannot be
                 // lent to the picker at the same time.

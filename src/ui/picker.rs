@@ -1,4 +1,6 @@
-//! Pickers (modal popups): choose one item, or tick several.
+//! Pickers (modal popups): choose one item, or tick several. `/` searches:
+//! only the items whose label contains the typed text are shown (with their
+//! group headers).
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -9,10 +11,11 @@ use ratatui::{DefaultTerminal, Frame};
 
 use super::popup::popup_frame;
 use super::text::fit;
-use super::theme::{ACCENT, DIM, GREEN, SELECTED_BG, cursor_mark, fg, rgb};
-use super::{is_cancel, read_key};
+use super::text_input::TextInput;
+use super::theme::{ACCENT, DIM, GREEN, SELECTED_BG, bold, cursor_mark, fg, rgb};
+use super::{is_ctrl_c, read_key};
 use crate::error::Result;
-use crate::model::IdSet;
+use crate::model::{Category, IdSet, Topic};
 
 const WIDTH: u16 = 56;
 
@@ -30,8 +33,33 @@ pub struct PickerItem {
     pub color: Option<u32>,
 }
 
+/// Every topic under a header for its category, for a topics picker.
+pub fn topic_items(categories: &[Category], topics: &[Topic]) -> Vec<PickerItem> {
+    let mut items = Vec::new();
+    for cat in categories {
+        items.push(PickerItem {
+            label: cat.name.clone(),
+            icon: cat.icon.clone(),
+            id: cat.id,
+            header: true,
+            ..Default::default()
+        });
+        items.extend(
+            topics
+                .iter()
+                .filter(|t| t.category_id == cat.id)
+                .map(|t| PickerItem {
+                    label: t.name.clone(),
+                    id: t.id,
+                    ..Default::default()
+                }),
+        );
+    }
+    items
+}
+
 /// Choose one item: j/k or arrows move, Enter chooses, Esc cancels. The
-/// cursor starts on item `initial`. Returns the chosen index.
+/// cursor starts on item `initial`. Returns the chosen index in `items`.
 pub fn single(
     terminal: &mut DefaultTerminal,
     background: impl FnMut(&mut Frame),
@@ -41,7 +69,7 @@ pub fn single(
 ) -> Result<Option<usize>> {
     let mut picker = Picker::new(title, items, initial, None);
     let accepted = picker.run(terminal, background)?;
-    Ok(accepted.then_some(picker.cursor))
+    Ok(if accepted { picker.chosen() } else { None })
 }
 
 /// Tick several items: space ticks / unticks, Enter accepts, Esc cancels.
@@ -71,13 +99,20 @@ enum Outcome {
 struct Picker<'a> {
     title: &'a str,
     items: &'a [PickerItem],
+    /// Indices in `items` of the rows shown: all of them, or the ones that
+    /// match the search and their group headers.
+    visible: Vec<usize>,
+    /// Row of `visible` under the cursor.
     cursor: usize,
-    /// First visible item.
+    /// First visible row.
     top: usize,
     /// Rows shown in the last frame (depends on the screen height).
     rows: usize,
     /// Multi mode: the working copy of the ticked ids. `None`: single mode.
     ticks: Option<IdSet>,
+    query: TextInput,
+    /// Keys go to the search field (after `/`).
+    searching: bool,
 }
 
 impl<'a> Picker<'a> {
@@ -85,10 +120,13 @@ impl<'a> Picker<'a> {
         let mut picker = Picker {
             title,
             items,
+            visible: (0..items.len()).collect(),
             cursor: initial.min(items.len().saturating_sub(1)),
             top: 0,
             rows: items.len(),
             ticks,
+            query: TextInput::default(),
+            searching: false,
         };
         picker.move_cursor(0); // land on a selectable item
         picker
@@ -117,21 +155,53 @@ impl<'a> Picker<'a> {
         }
     }
 
+    /// Index in `items` of the item under the cursor, if one can be chosen
+    /// (`None` when the search matches nothing).
+    fn chosen(&self) -> Option<usize> {
+        self.visible
+            .get(self.cursor)
+            .copied()
+            .filter(|&i| !self.items[i].header)
+    }
+
     fn handle_key(&mut self, key: KeyEvent) -> Outcome {
-        if is_cancel(key) {
+        if is_ctrl_c(key) {
             return Outcome::Cancel;
         }
+        let page = self.rows.saturating_sub(1).max(1) as isize;
+        if self.searching {
+            match key.code {
+                KeyCode::Esc => self.set_query(TextInput::default()),
+                KeyCode::Enter => self.searching = false,
+                KeyCode::Down => self.move_cursor(1),
+                KeyCode::Up => self.move_cursor(-1),
+                KeyCode::PageDown => self.move_cursor(page),
+                KeyCode::PageUp => self.move_cursor(-page),
+                _ => {
+                    let before = self.query.text();
+                    if self.query.handle_key(key) && self.query.text() != before {
+                        self.refilter();
+                    }
+                }
+            }
+            return Outcome::Stay;
+        }
+
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
             return Outcome::Stay;
         }
-        let page = self.rows.saturating_sub(1).max(1) as isize;
-        let all = self.items.len() as isize;
+        let all = self.visible.len() as isize;
         match key.code {
-            KeyCode::Char('q') => return Outcome::Cancel,
-            KeyCode::Enter => return Outcome::Accept,
+            // Esc first clears the search, then cancels.
+            KeyCode::Esc if !self.query.text().is_empty() => self.set_query(TextInput::default()),
+            KeyCode::Esc | KeyCode::Char('q') => return Outcome::Cancel,
+            KeyCode::Char('/') => self.searching = true,
+            KeyCode::Enter if self.ticks.is_some() || self.chosen().is_some() => {
+                return Outcome::Accept;
+            }
             KeyCode::Char('j') | KeyCode::Down => self.move_cursor(1),
             KeyCode::Char('k') | KeyCode::Up => self.move_cursor(-1),
             KeyCode::PageDown => self.move_cursor(page),
@@ -139,11 +209,11 @@ impl<'a> Picker<'a> {
             KeyCode::Char('g') | KeyCode::Home => self.move_cursor(-all),
             KeyCode::Char('G') | KeyCode::End => self.move_cursor(all),
             KeyCode::Char(' ') => {
-                let id = self.items[self.cursor].id;
-                if let Some(ticks) = &mut self.ticks
-                    && !ticks.remove(id)
-                {
-                    ticks.insert(id);
+                if let (Some(i), Some(ticks)) = (self.chosen(), &mut self.ticks) {
+                    let id = self.items[i].id;
+                    if !ticks.remove(id) {
+                        ticks.insert(id);
+                    }
                 }
             }
             _ => {}
@@ -151,28 +221,66 @@ impl<'a> Picker<'a> {
         Outcome::Stay
     }
 
+    fn set_query(&mut self, query: TextInput) {
+        self.query = query;
+        self.searching = false;
+        self.refilter();
+    }
+
+    /// Recompute `visible` from the search text. The cursor stays on the
+    /// same item if it is still shown, else goes to the first match.
+    fn refilter(&mut self) {
+        let current = self.chosen();
+        let q = self.query.text().to_lowercase();
+        self.visible = if q.is_empty() {
+            (0..self.items.len()).collect()
+        } else {
+            let mut visible = Vec::new();
+            let mut header = None; // the group's header, until it is shown
+            for (i, item) in self.items.iter().enumerate() {
+                if item.header {
+                    header = Some(i);
+                } else if item.label.to_lowercase().contains(&q) {
+                    visible.extend(header.take());
+                    visible.push(i);
+                }
+            }
+            visible
+        };
+        self.top = 0;
+        self.cursor = current
+            .and_then(|i| self.visible.iter().position(|&v| v == i))
+            .unwrap_or(0);
+        self.move_cursor(0);
+    }
+
     /// Move the cursor by `delta`, skipping headers (they cannot be chosen):
-    /// to the nearest selectable item in the direction of the move, else
+    /// to the nearest selectable row in the direction of the move, else
     /// the other way.
     fn move_cursor(&mut self, delta: isize) {
-        let Some(last) = self.items.len().checked_sub(1) else {
+        let Some(last) = self.visible.len().checked_sub(1) else {
+            self.cursor = 0;
             return;
         };
         let target = self.cursor.saturating_add_signed(delta).min(last);
         let forward = delta >= 0;
-        if let Some(i) = self
+        if let Some(row) = self
             .selectable_from(target, forward)
             .or_else(|| self.selectable_from(target, !forward))
         {
-            self.cursor = i;
+            self.cursor = row;
         }
     }
 
-    /// First item that is not a header, from `from` going forward or back.
+    fn is_header(&self, row: usize) -> bool {
+        self.items[self.visible[row]].header
+    }
+
+    /// First row that is not a header, from `from` going forward or back.
     fn selectable_from(&self, from: usize, forward: bool) -> Option<usize> {
-        let not_header = |&i: &usize| !self.items[i].header;
+        let not_header = |&row: &usize| !self.is_header(row);
         if forward {
-            (from..self.items.len()).find(not_header)
+            (from..self.visible.len()).find(not_header)
         } else {
             (0..=from).rev().find(not_header)
         }
@@ -185,7 +293,7 @@ impl<'a> Picker<'a> {
             self.top = self.cursor;
         }
         // Show the group header above the first item when scrolling up.
-        if self.top > 0 && self.cursor == self.top && self.items[self.top - 1].header {
+        if self.top > 0 && self.cursor == self.top && self.is_header(self.top - 1) {
             self.top -= 1;
         }
         if self.cursor >= self.top + rows {
@@ -194,33 +302,40 @@ impl<'a> Picker<'a> {
     }
 
     fn draw(&mut self, frame: &mut Frame) {
-        let max_rows = usize::from(frame.area().height.saturating_sub(8)).max(1);
+        // The height follows the full list, so it does not jump while the
+        // search narrows it.
+        let max_rows = usize::from(frame.area().height.saturating_sub(9)).max(1);
         let rows = self.items.len().min(max_rows);
         self.scroll(rows);
 
+        // Search line, the rows, a blank line and the hints.
         let inner = popup_frame(
             frame,
-            rows as u16 + 4,
+            rows as u16 + 5,
             WIDTH,
             ACCENT,
             self.title,
             Padding::horizontal(1),
         );
         let cols = usize::from(inner.width);
+        let row_area = |r: usize| Rect {
+            y: inner.y + r as u16,
+            height: 1,
+            ..inner
+        };
 
-        for (r, i) in (self.top..self.items.len()).take(rows).enumerate() {
-            let row = Rect {
-                y: inner.y + r as u16,
-                height: 1,
-                ..inner
-            };
-            frame.render_widget(self.item_line(i, cols), row);
+        self.draw_search(frame, row_area(0));
+        if self.visible.is_empty() {
+            frame.render_widget(Line::styled("  No matches", fg(DIM)), row_area(1));
+        }
+        for (r, row) in (self.top..self.visible.len()).take(rows).enumerate() {
+            frame.render_widget(self.item_line(row, cols), row_area(r + 1));
         }
 
-        let hint = if self.ticks.is_some() {
-            "space tick   enter accept   esc cancel"
-        } else {
-            "enter choose   esc cancel"
+        let hint = match (self.searching, self.ticks.is_some()) {
+            (true, _) => "enter done   esc clear",
+            (false, true) => "/ search   space tick   enter accept   esc cancel",
+            (false, false) => "/ search   enter choose   esc cancel",
         };
         let hint_row = Rect {
             x: inner.x + 1,
@@ -231,10 +346,25 @@ impl<'a> Picker<'a> {
         frame.render_widget(Line::styled(hint, fg(DIM)), hint_row);
     }
 
-    /// Item `i` as one line `cols` wide: " [x] icon label".
-    fn item_line(&self, i: usize, cols: usize) -> Line<'static> {
-        let item = &self.items[i];
-        let mut spans = vec![Span::styled(cursor_mark(i == self.cursor), fg(ACCENT))];
+    /// " / text" while searching or filtered; empty otherwise.
+    fn draw_search(&mut self, frame: &mut Frame, area: Rect) {
+        if !self.searching && self.query.text().is_empty() {
+            return;
+        }
+        frame.render_widget(Span::styled(" / ", bold(ACCENT)), area);
+        let field = Rect {
+            x: area.x + 3,
+            width: area.width.saturating_sub(3),
+            ..area
+        };
+        self.query
+            .render(frame, field, Style::new(), self.searching);
+    }
+
+    /// Row `row` as one line `cols` wide: " [x] icon label".
+    fn item_line(&self, row: usize, cols: usize) -> Line<'static> {
+        let item = &self.items[self.visible[row]];
+        let mut spans = vec![Span::styled(cursor_mark(row == self.cursor), fg(ACCENT))];
         let mut used = 1;
         if let (Some(ticks), false) = (&self.ticks, item.header) {
             let (mark, color) = if ticks.contains(item.id) {
@@ -261,7 +391,7 @@ impl<'a> Picker<'a> {
             style,
         ));
 
-        let line_style = if i == self.cursor {
+        let line_style = if row == self.cursor {
             Style::new().bg(SELECTED_BG)
         } else {
             Style::new()
@@ -397,6 +527,103 @@ mod tests {
         assert!(text.contains("│  *  Graphs"));
         assert!(text.contains("│ ▸  [ ] DFS"), "the cursor row");
         assert!(text.contains("│    [x] BFS"));
-        assert!(text.contains("space tick   enter accept   esc cancel"));
+        assert!(text.contains("/ search   space tick   enter accept   esc cancel"));
+    }
+
+    fn type_text(p: &mut Picker, text: &str) {
+        for c in text.chars() {
+            p.handle_key(key(KeyCode::Char(c)));
+        }
+    }
+
+    fn shown(p: &Picker) -> Vec<String> {
+        p.visible
+            .iter()
+            .map(|&i| p.items[i].label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn search_keeps_matches_and_their_headers() {
+        let items = grouped();
+        let mut p = Picker::new("t", &items, 0, None);
+        p.handle_key(key(KeyCode::Char('/')));
+        assert!(p.searching);
+        type_text(&mut p, "fs"); // DFS and BFS, case ignored
+        assert_eq!(shown(&p), ["Graphs", "DFS", "BFS"]);
+        assert_eq!(p.chosen(), Some(1), "cursor on the first match");
+
+        // j is typed, not a move, while searching; arrows still move.
+        type_text(&mut p, "j");
+        assert_eq!(shown(&p), Vec::<String>::new());
+        assert_eq!(p.chosen(), None);
+        assert_eq!(p.handle_key(key(KeyCode::Enter)), Outcome::Stay); // leaves search
+        assert_eq!(
+            p.handle_key(key(KeyCode::Enter)),
+            Outcome::Stay,
+            "nothing to choose"
+        );
+
+        p.handle_key(key(KeyCode::Char('/')));
+        p.handle_key(key(KeyCode::Backspace));
+        p.handle_key(key(KeyCode::Down));
+        assert_eq!(p.chosen(), Some(2), "BFS");
+        p.handle_key(key(KeyCode::Enter)); // done searching
+        assert!(!p.searching);
+        assert_eq!(p.handle_key(key(KeyCode::Enter)), Outcome::Accept);
+    }
+
+    #[test]
+    fn esc_clears_the_search_before_cancelling() {
+        let items = grouped();
+        let mut p = Picker::new("t", &items, 0, None);
+        p.handle_key(key(KeyCode::Char('/')));
+        type_text(&mut p, "gcd");
+        assert_eq!(shown(&p), ["Math", "GCD"]);
+
+        p.handle_key(key(KeyCode::Enter));
+        assert_eq!(p.handle_key(key(KeyCode::Esc)), Outcome::Stay);
+        assert_eq!(shown(&p).len(), 5, "all items again");
+        assert_eq!(p.chosen(), Some(4), "still on GCD");
+        assert_eq!(p.handle_key(key(KeyCode::Esc)), Outcome::Cancel);
+
+        // Ctrl-C cancels at once, even while searching.
+        p.handle_key(key(KeyCode::Char('/')));
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(p.handle_key(ctrl_c), Outcome::Cancel);
+    }
+
+    #[test]
+    fn ticks_survive_the_search() {
+        let items = grouped();
+        let mut p = Picker::new("t", &items, 0, Some(IdSet::default()));
+        p.handle_key(key(KeyCode::Char('/')));
+        type_text(&mut p, "gcd");
+        p.handle_key(key(KeyCode::Enter));
+        p.handle_key(key(KeyCode::Char(' '))); // tick GCD
+        p.handle_key(key(KeyCode::Esc)); // clear the search
+        p.handle_key(key(KeyCode::Char('g')));
+        p.handle_key(key(KeyCode::Char(' '))); // tick DFS
+        let ticks: Vec<i64> = p.ticks.as_ref().unwrap().iter().collect();
+        assert_eq!(ticks, [20, 10]);
+    }
+
+    #[test]
+    fn draws_the_search_line() {
+        let items = grouped();
+        let mut p = Picker::new("Problems", &items, 0, None);
+        p.handle_key(key(KeyCode::Char('/')));
+        type_text(&mut p, "zzz");
+
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        terminal.draw(|f| p.draw(f)).unwrap();
+        let buf = terminal.backend().buffer();
+        let text: String = (0..20)
+            .map(|y| (0..80).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n")
+            .collect();
+        println!("{text}");
+        assert!(text.contains("│  / zzz"));
+        assert!(text.contains("No matches"));
+        assert!(text.contains("enter done   esc clear"));
     }
 }

@@ -75,7 +75,7 @@ upsolvep/
     ├── app/
     │   ├── mod.rs           App struct, new(), cursor, reload()
     │   ├── problems.rs      toggle_solved, delete_selected, save_problem, create_contest
-    │   ├── notes.rs         selected_note, move_note_cursor, delete_selected_note
+    │   ├── notes.rs         selected_note, move_note_cursor, save_note, delete_selected_note
     │   └── filters.rs       cycle_status, apply_filter, activate_filter, save_filter_as,
     │                        delete_saved_filter
     └── ui/
@@ -87,9 +87,10 @@ upsolvep/
         ├── keybar.rs        bottom bar of shortcuts and the message
         ├── text_input.rs    one-line text field
         ├── popup.rs         popup_box, confirm(), prompt(), hints()
-        ├── picker.rs        single() / multi() choice lists
+        ├── picker.rs        single() / multi() choice lists with search; topic_items()
         ├── problems_view.rs problems screen: list, details, keys
         ├── notes_view.rs    notes screen: list, selected note, keys
+        ├── note_editor.rs   full-screen note editor: title, links, ratatui-textarea body
         ├── problem_form.rs  add / edit problem, new contest form
         └── filter_view.rs   filter popup: checkbox tree + saved filters
 ```
@@ -278,9 +279,10 @@ connection). Every action follows the same pattern:
 3. On success, reload what changed. `reload(keep_id)` keeps the cursor on that
    problem if it is still listed; otherwise it keeps the cursor's row, clamped
    to the new length (so after a delete the next problem is selected).
-   `reload_notes()` does the same for the notes (keeping the selected note)
-   and also reloads `problem_names`; it runs after a note is deleted and
-   after a problem is saved or deleted (a rename, or links gone with it).
+   `reload_notes(keep_id)` does the same for the notes and also reloads
+   `problem_names`; it runs after a note is saved (cursor on it) or deleted,
+   and after a problem is saved or deleted (a rename, or links gone with it;
+   the cursor stays on the selected note).
 
 Actions that build a new value (`apply_filter`) build it aside and replace the
 state only after the write succeeded. `apply_filter` writes nothing if the
@@ -330,7 +332,7 @@ the UI.
   monochrome terminals); the list reserves its column on every row, so the
   other columns never shift.
 - **Minimum size:** 80×14 for the problems screen, 40×8 for the notes
-  screen. Smaller terminals get a message instead of the screen, and the
+  screen, 40×10 for the note editor. Smaller terminals get a message instead of the screen, and the
   problem form and filter popup are not drawn (the small popups still are,
   shrunk to the screen).
 - **Narrow terminals:** from 80 columns the notes list and the selected note
@@ -340,7 +342,9 @@ the UI.
 ### Modals
 
 Popups (confirm, prompt, pickers, problem form, new contest form, filter
-popup) are **modal**: each runs its own small loop until it is answered.
+popup) and the note editor are **modal**: each runs its own small loop until
+it is answered. The note editor takes the whole screen instead of drawing
+over a background (a note can be long).
 
 - **Every frame a popup redraws what is underneath first**, through a
   `background` closure, then draws itself on top. Nested popups chain them:
@@ -350,10 +354,12 @@ popup) are **modal**: each runs its own small loop until it is answered.
   should happen, and the loop that owns the terminal does it:
   - `ProblemsView::handle_key` → `Option<Modal>`
     (`ConfirmDelete`, `AddProblem`, `EditProblem`, `Filter`), opened by
-    `ProblemsView::open`; `NotesView` likewise (`ConfirmDelete`). `Ui` wraps
-    them in its own `Modal` and sends each back to its view.
-  - The problem form, contest form, filter popup and pickers have their own
-    `Step` / `Outcome` enums (`Stay`, `Close`, `Pick(...)`, `SaveAs`, ...).
+    `ProblemsView::open`; `NotesView` likewise (`ConfirmDelete`, `NewNote`,
+    `EditNote`). `Ui` wraps them in its own `Modal` and sends each back to
+    its view.
+  - The problem form, contest form, filter popup, pickers and note editor
+    have their own `Step` / `Outcome` enums (`Stay`, `Close`, `Pick(...)`,
+    `SaveAs`, `AskUnsaved`, ...).
 
   This keeps all key handling testable without a terminal.
 - **Borrowing:** a background closure borrows the app (and the views it
@@ -362,8 +368,13 @@ popup) are **modal**: each runs its own small loop until it is answered.
   `impl FnMut(&mut Frame, &App)` and passes the app in at each draw, instead of
   the closure holding a borrow for the whole loop.
 - **Edited copies:** the problem form edits a clone of the problem, the
-  filter popup a clone of the active filter, and `picker::multi` returns a new
-  set (`None` on Esc). Nothing changes in the app until the user saves / closes.
+  note editor a clone of the note, the filter popup a clone of the active
+  filter, and `picker::multi` returns a new set (`None` on Esc). Nothing
+  changes in the app until the user saves / closes.
+- **Unsaved changes:** the note editor compares its fields with the note it
+  opened. Esc or Ctrl-C with changes asks (`popup::unsaved`): `y` save, `n`
+  discard, any other key keeps editing. This also gives a way to save where
+  Ctrl-S never reaches the app (some multiplexers take it).
 
 ### Screens and widgets
 
@@ -372,10 +383,11 @@ popup) are **modal**: each runs its own small loop until it is answered.
 | `header.rs`        | App name, one tab per screen (active one reversed), a summary at the right if it fits |
 | `problems_view.rs` | Header summary (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem, key bar |
 | `notes_view.rs`    | Header summary (note count), note list (title, local date of the last edit), the selected note (title, dates, topics, problems, body as plain text), key bar; one pane at a time below 80 columns |
+| `note_editor.rs`   | Title (one-line field), Topics and Problems (the linked names, cut to the width; Enter opens a multi picker: topics by category, every problem by name, also those the filter hides), then the body (`ratatui-textarea`: word wrap, undo / redo, Tab indents). `›` and the label colour mark the focused field; "unsaved" in the header summary; key bar for the focused field |
 | `problem_form.rs`  | Name, URL, Platform, Contest, Topics, Status; the new contest form on top |
 | `filter_view.rs`   | Status, checkbox tree of categories / topics, saved filters (● marks the active one) |
-| `picker.rs`        | Choose one / tick several; group headers cannot be chosen and are skipped by the cursor |
-| `popup.rs`         | Centred rounded box over a cleared area; yes / no; one line of text |
+| `picker.rs`        | Choose one / tick several; group headers cannot be chosen and are skipped by the cursor. `/` searches: only labels containing the text (ignoring case) are shown, with their group headers; ticks are kept while searching. The height follows the full list, so it does not jump while typing |
+| `popup.rs`         | Centred rounded box over a cleared area; yes / no; save / discard / keep editing; one line of text |
 | `text_input.rs`    | One-line field: edits by character, scrolls horizontally, reverse-video cursor |
 | `keybar.rs`        | "key label" hints, the ones that don't fit left out; the message on the right in red |
 
@@ -385,11 +397,14 @@ popup) are **modal**: each runs its own small loop until it is answered.
 |--------------|------|
 | Any screen   | `1` problems, `2` notes, `Tab`/`Shift-Tab` switch screen, `Ctrl-C` quit |
 | Problems     | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `d` delete, `q` quit |
-| Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `d` delete, `q` quit; narrow: `Enter`/`l`/`→` open the note, `Esc`/`q`/`h`/`←` back to the list |
+| Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` new, `e`/`Enter` edit, `d` delete, `q` quit; narrow: `Enter`/`l`/`→` open the note (then `Enter` edits), `Esc`/`q`/`h`/`←` back to the list |
+| Note editor  | Fields in order: Title, Topics, Problems, body. Title: `Enter`/`Tab`/`↓` next. Topics / Problems: `Enter` open the picker, `Tab`/`↓` next, `Shift-Tab`/`↑` previous. Body: `Shift-Tab`, or `↑` on the first line, back to Problems; `Tab` indents; the rest is `ratatui-textarea`'s editing (arrows, `Home/End`, `Ctrl-U`/`Ctrl-R` undo / redo, ...). Everywhere: `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved) |
+| Unsaved      | `y` save, `n` discard, any other key keeps editing |
 | Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
 | Contest form | `Tab`/`↓`/`Enter` next field, `Shift-Tab`/`↑` previous, `Enter` on the last field or `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
 | Filter popup | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Tab` `h/l` `←/→` switch column, `space` tick, `s` status, `n` save as, `Enter` activate, `x` delete, `Esc`/`Ctrl-C`/`q`/`f` close and store |
-| Pickers      | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Enter` choose / accept, `space` tick (multi), `Esc`/`Ctrl-C`/`q` cancel |
+| Pickers      | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Enter` choose / accept, `space` tick (multi), `/` search, `Esc` clear the search or cancel, `Ctrl-C`/`q` cancel |
+| Picker search | typing edits the search text, `↑↓` `PgUp/PgDn` move, `Enter` done (keeps the filter), `Esc` clear, `Ctrl-C` cancel the picker |
 | Confirm      | `y` yes, any other key cancels |
 | Text prompt  | `Enter` accept, `Esc`/`Ctrl-C` cancel |
 | Text fields  | `←/→`, `Home/End` or `Ctrl-A/Ctrl-E`, `Backspace` (`Ctrl-H`), `Delete`, `Ctrl-U` clear |
@@ -406,3 +421,4 @@ does not quit).
 | `dirs`          | The user's data directory on each system                       |
 | `unicode-width` | Column width of characters                                     |
 | `jiff`          | Timestamps as local dates and times (time zone from the system) |
+| `ratatui-textarea` | Multi-line text editing for the note body (same ratatui and crossterm versions) |

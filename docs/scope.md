@@ -43,12 +43,16 @@ random practice sets.
 - **Platform colours and category icons** in the problem list.
 - **Separate development data:** debug builds use their own database, so
   development never touches the real one.
+- **Notes (first part):** notes with a title and a Markdown text, on their
+  own screen, written in a full-screen editor and linked by hand to topics
+  and problems. They are independent: deleting a linked problem or topic only
+  removes the link.
 
 ## Future work
 
-- **Topic notes:** notes attached to a topic (e.g. "segment tree": how it
-  works, templates, tricks), written in Markdown with LaTeX for formulas
-  (`$...$`, `$$...$$`).
+- **Notes, the rest:** see a problem's notes in a panel under its details
+  and read one in a floating window, render the Markdown, with LaTeX for
+  formulas (`$...$`, `$$...$$`).
 - **Rendering formulas in the terminal:** a Unicode approximation that works
   everywhere (`α² + ∑ᵢ xᵢ`), and the formula as an image on terminals with a
   graphics protocol (Kitty, Sixel, iTerm2).

@@ -1,0 +1,672 @@
+//! The note editor: a full screen with the title, the links (topics and
+//! problems) and the body (Markdown) below them.
+//!
+//! Ctrl-S saves. Esc closes; with unsaved changes it first asks whether to
+//! save them, so the editor also works where Ctrl-S never arrives (some
+//! terminal multiplexers take it).
+//!
+//!   ╭─ New note ─────────────────────────────╮
+//!   │ › Title     Segment tree               │
+//!   │   Topics    Segment tree               │
+//!   │   Problems  Static Range Minimum Q…    │
+//!   │ ────────────────────────────────────── │
+//!   │ # Lazy propagation                     │
+//!   ╰────────────────────────────────────────╯
+//!     enter next   ^s save   esc close
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Padding;
+use ratatui::{DefaultTerminal, Frame};
+use ratatui_textarea::{TextArea, WrapMode};
+
+use super::picker::{self, PickerItem};
+use super::popup::{self, Unsaved};
+use super::text::fit;
+use super::text_input::TextInput;
+use super::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
+use super::{Screen, header, is_cancel, keybar, read_key};
+use crate::app::App;
+use crate::error::Result;
+use crate::model::{IdSet, Note, find};
+
+const MIN_COLS: u16 = 40;
+const MIN_ROWS: u16 = 10;
+/// Width of the field labels ("Problems  ").
+const LABEL_COLS: usize = 10;
+
+/// Edit a note on its own screen until it is saved or closed. `existing`:
+/// `None` for a new note, otherwise a copy to edit (the app is not touched
+/// until it is saved). Returns true if the note was saved.
+pub fn run(terminal: &mut DefaultTerminal, app: &mut App, existing: Option<Note>) -> Result<bool> {
+    let mut editor = NoteEditor::new(existing);
+    loop {
+        terminal.draw(|f| editor.draw(f, app))?;
+        let Some(key) = read_key()? else { continue };
+        app.message.clear();
+        match editor.handle_key(app, key) {
+            Step::Stay => {}
+            Step::Close { saved } => return Ok(saved),
+            Step::Pick(links) => editor.pick(terminal, app, links)?,
+            Step::AskUnsaved => match popup::unsaved(terminal, |f| editor.draw(f, app))? {
+                Unsaved::Save => {
+                    if editor.save(app) {
+                        return Ok(true);
+                    }
+                    // Not saved (empty title...): the message says why.
+                }
+                Unsaved::Discard => return Ok(false),
+                Unsaved::Keep => {}
+            },
+        }
+    }
+}
+
+/// The fields, in the order Tab / Shift-Tab go through them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    Title,
+    Topics,
+    Problems,
+    Body,
+}
+
+impl Focus {
+    const ORDER: [Focus; 4] = [Focus::Title, Focus::Topics, Focus::Problems, Focus::Body];
+
+    /// The next (`step` 1) or previous (-1) field, stopping at the ends.
+    fn step(self, step: isize) -> Focus {
+        let i = Focus::ORDER.iter().position(|&f| f == self).unwrap_or(0);
+        Focus::ORDER[i.saturating_add_signed(step).min(Focus::ORDER.len() - 1)]
+    }
+}
+
+/// The links a picker can edit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Links {
+    Topics,
+    Problems,
+}
+
+/// What the loop must do after a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Stay,
+    Close {
+        saved: bool,
+    },
+    /// Open the picker for these links (it needs the terminal).
+    Pick(Links),
+    /// Closing with unsaved changes: ask first.
+    AskUnsaved,
+}
+
+struct NoteEditor {
+    /// The note as it was opened: what is saved over (id) and what the
+    /// fields are compared with to find changes.
+    original: Note,
+    title: TextInput,
+    topic_ids: IdSet,
+    problem_ids: IdSet,
+    body: TextArea<'static>,
+    focus: Focus,
+}
+
+impl NoteEditor {
+    fn new(existing: Option<Note>) -> Self {
+        let original = existing.unwrap_or_default();
+        // split('\n'), not lines(): keeps a final empty line.
+        let mut body = TextArea::new(original.body.split('\n').map(String::from).collect());
+        body.set_wrap_mode(WrapMode::WordOrGlyph);
+        body.set_cursor_line_style(Style::new()); // no underline on the cursor's line
+        body.set_placeholder_text("Write in Markdown…");
+        body.set_placeholder_style(fg(DIM));
+        // A new note starts on the title; an existing one on the body.
+        let focus = if original.id == 0 {
+            Focus::Title
+        } else {
+            Focus::Body
+        };
+        NoteEditor {
+            title: TextInput::new(&original.title),
+            topic_ids: original.topic_ids.clone(),
+            problem_ids: original.problem_ids.clone(),
+            body,
+            focus,
+            original,
+        }
+    }
+
+    fn body_text(&self) -> String {
+        self.body.lines().join("\n")
+    }
+
+    fn changed(&self) -> bool {
+        self.title.text() != self.original.title
+            || self.topic_ids != self.original.topic_ids
+            || self.problem_ids != self.original.problem_ids
+            || self.body_text() != self.original.body
+    }
+
+    /// The note to store: the original with the edited fields.
+    fn note(&self) -> Note {
+        Note {
+            title: self.title.text().trim().to_string(),
+            body: self.body_text(),
+            topic_ids: self.topic_ids.clone(),
+            problem_ids: self.problem_ids.clone(),
+            ..self.original.clone()
+        }
+    }
+
+    fn save(&mut self, app: &mut App) -> bool {
+        let n = self.note();
+        if n.title.is_empty() {
+            app.message = "The title cannot be empty".into();
+            self.focus = Focus::Title;
+            return false;
+        }
+        app.save_note(&n)
+    }
+
+    fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Step {
+        if is_cancel(key) {
+            return if self.changed() {
+                Step::AskUnsaved
+            } else {
+                Step::Close { saved: false }
+            };
+        }
+        if key.code == KeyCode::Char('s') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return if self.save(app) {
+                Step::Close { saved: true }
+            } else {
+                Step::Stay
+            };
+        }
+        match self.focus {
+            Focus::Title => match key.code {
+                KeyCode::Enter | KeyCode::Tab | KeyCode::Down => self.focus = Focus::Topics,
+                _ => {
+                    self.title.handle_key(key);
+                }
+            },
+            Focus::Topics | Focus::Problems => match key.code {
+                KeyCode::Enter if self.focus == Focus::Topics => return Step::Pick(Links::Topics),
+                KeyCode::Enter => return Step::Pick(Links::Problems),
+                KeyCode::Tab | KeyCode::Down => self.focus = self.focus.step(1),
+                KeyCode::BackTab | KeyCode::Up => self.focus = self.focus.step(-1),
+                _ => {}
+            },
+            Focus::Body => match key.code {
+                // Tab stays in the body: it indents (Markdown lists, code).
+                KeyCode::BackTab => self.focus = Focus::Problems,
+                KeyCode::Up if self.body.cursor().0 == 0 => self.focus = Focus::Problems,
+                _ => {
+                    self.body.input(key);
+                }
+            },
+        }
+        Step::Stay
+    }
+
+    /// Edit the topics or problems in a picker over the editor.
+    fn pick(&mut self, terminal: &mut DefaultTerminal, app: &App, links: Links) -> Result<()> {
+        let (title, items, checked) = match links {
+            Links::Topics => (
+                "Topics",
+                picker::topic_items(&app.categories, &app.topics),
+                self.topic_ids.clone(),
+            ),
+            Links::Problems => ("Problems", problem_items(app), self.problem_ids.clone()),
+        };
+        // `checked` is a copy: the background below borrows the whole editor.
+        let background = |f: &mut Frame| self.draw(f, app);
+        if let Some(ids) = picker::multi(terminal, background, title, &items, &checked)? {
+            match links {
+                Links::Topics => self.topic_ids = ids,
+                Links::Problems => self.problem_ids = ids,
+            }
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self, frame: &mut Frame, app: &App) {
+        let area = frame.area();
+        if area.width < MIN_COLS || area.height < MIN_ROWS {
+            let msg = format!("Terminal too small (min {MIN_COLS}x{MIN_ROWS})");
+            frame.render_widget(Line::styled(msg, fg(RED)), area);
+            return;
+        }
+        let [top, middle, bar] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Fill(1),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+
+        let new = self.original.id == 0;
+        let summary = if self.changed() { "unsaved" } else { "" };
+        header::draw(frame, top, Screen::Notes, summary);
+
+        let block = rounded_box(if new { "New note" } else { "Edit note" }, DIM)
+            .padding(Padding::horizontal(1));
+        let inner = block.inner(middle);
+        frame.render_widget(block, middle);
+        let [title_row, topics_row, problems_row, rule, body] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Fill(1),
+        ])
+        .areas(inner);
+
+        let field = self.label(frame, title_row, Focus::Title, "Title");
+        let style = Style::new().add_modifier(Modifier::BOLD);
+        let focused = self.focus == Focus::Title;
+        self.title.render(frame, field, style, focused);
+
+        let field = self.label(frame, topics_row, Focus::Topics, "Topics");
+        let topics = topic_names(app, &self.topic_ids);
+        frame.render_widget(names_line(topics, usize::from(field.width)), field);
+
+        let field = self.label(frame, problems_row, Focus::Problems, "Problems");
+        let problems = problem_names(app, &self.problem_ids);
+        frame.render_widget(names_line(problems, usize::from(field.width)), field);
+
+        frame.render_widget(
+            Line::styled("─".repeat(usize::from(rule.width)), fg(DIM)),
+            rule,
+        );
+        // The cursor (reverse video) only shows in the focused field.
+        let cursor = if self.focus == Focus::Body {
+            Style::new().add_modifier(Modifier::REVERSED)
+        } else {
+            Style::new()
+        };
+        self.body.set_cursor_style(cursor);
+        frame.render_widget(&self.body, body);
+
+        let hints: &[(&str, &str)] = match self.focus {
+            Focus::Title => &[("enter", "next"), ("^s", "save"), ("esc", "close")],
+            Focus::Topics | Focus::Problems => &[
+                ("enter", "choose"),
+                ("tab", "next"),
+                ("^s", "save"),
+                ("esc", "close"),
+            ],
+            Focus::Body => &[("shift-tab", "back"), ("^s", "save"), ("esc", "close")],
+        };
+        keybar::draw(frame, bar, hints, &app.message);
+    }
+
+    /// "› Label     " at the start of `area`: the mark and the label's colour
+    /// show where the focus is. Returns the area left for the value.
+    fn label(&self, frame: &mut Frame, area: Rect, field: Focus, label: &str) -> Rect {
+        let focused = self.focus == field;
+        let (mark, label_style) = if focused {
+            ("› ", bold(ACCENT))
+        } else {
+            ("  ", fg(DIM))
+        };
+        let line = Line::from(vec![
+            Span::styled(mark, bold(ACCENT)),
+            Span::styled(format!("{label:<LABEL_COLS$}"), label_style),
+        ]);
+        let used = line.width() as u16;
+        frame.render_widget(line, area);
+        Rect {
+            x: area.x + used,
+            width: area.width.saturating_sub(used),
+            ..area
+        }
+    }
+}
+
+/// Every problem, by name, for the problems picker (also those the active
+/// filter hides).
+fn problem_items(app: &App) -> Vec<PickerItem> {
+    let mut items: Vec<PickerItem> = app
+        .problem_names
+        .iter()
+        .map(|(&id, name)| PickerItem {
+            label: name.clone(),
+            id,
+            ..Default::default()
+        })
+        .collect();
+    items.sort_by_cached_key(|i| (i.label.to_lowercase(), i.id));
+    items
+}
+
+fn topic_names(app: &App, ids: &IdSet) -> Vec<String> {
+    ids.iter()
+        .filter_map(|id| find(&app.topics, id))
+        .map(|t| t.name.clone())
+        .collect()
+}
+
+fn problem_names(app: &App, ids: &IdSet) -> Vec<String> {
+    ids.iter()
+        .filter_map(|id| app.problem_names.get(&id).cloned())
+        .collect()
+}
+
+/// "A, B, C" cut to `cols` columns, or a dimmed "—" for none.
+fn names_line(names: Vec<String>, cols: usize) -> Line<'static> {
+    if names.is_empty() {
+        Line::styled("—", fg(DIM))
+    } else {
+        Line::raw(fit(&names.join(", "), cols).trim_end().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+    use crate::db;
+
+    fn app() -> App {
+        App::new(db::open_in_memory().unwrap()).unwrap()
+    }
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::from(code)
+    }
+
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+
+    fn type_text(ed: &mut NoteEditor, app: &mut App, text: &str) {
+        for c in text.chars() {
+            let code = if c == '\n' {
+                KeyCode::Enter
+            } else {
+                KeyCode::Char(c)
+            };
+            assert_eq!(ed.handle_key(app, key(code)), Step::Stay);
+        }
+    }
+
+    fn render(ed: &mut NoteEditor, app: &App, cols: u16, rows: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+        terminal.draw(|f| ed.draw(f, app)).unwrap();
+        let buf = terminal.backend().buffer();
+        (0..rows)
+            .map(|y| (0..cols).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn write_a_new_note_and_save() {
+        let mut app = app();
+        let mut ed = NoteEditor::new(None);
+        assert_eq!(ed.focus, Focus::Title);
+
+        type_text(&mut ed, &mut app, "Segment tree");
+        ed.handle_key(&mut app, key(KeyCode::Enter)); // to Topics
+        assert_eq!(ed.focus, Focus::Topics);
+        ed.handle_key(&mut app, key(KeyCode::Tab)); // Problems
+        ed.handle_key(&mut app, key(KeyCode::Tab)); // the body
+        assert_eq!(ed.focus, Focus::Body);
+        type_text(&mut ed, &mut app, "# Lazy\npush down");
+
+        assert_eq!(
+            ed.handle_key(&mut app, ctrl('s')),
+            Step::Close { saved: true }
+        );
+        let n = app.selected_note().unwrap();
+        assert_eq!(n.title, "Segment tree");
+        assert_eq!(n.body, "# Lazy\npush down");
+    }
+
+    #[test]
+    fn empty_title_is_not_saved() {
+        let mut app = app();
+        let mut ed = NoteEditor::new(None);
+        type_text(&mut ed, &mut app, "   "); // only spaces
+        ed.focus = Focus::Body;
+        type_text(&mut ed, &mut app, "text");
+
+        assert_eq!(ed.handle_key(&mut app, ctrl('s')), Step::Stay);
+        assert_eq!(app.message, "The title cannot be empty");
+        assert_eq!(ed.focus, Focus::Title, "back to the field to fix");
+        assert!(app.notes.is_empty());
+    }
+
+    #[test]
+    fn closing_asks_only_with_changes() {
+        let mut app = app();
+        let mut ed = NoteEditor::new(None);
+        let esc = key(KeyCode::Esc);
+        assert_eq!(ed.handle_key(&mut app, esc), Step::Close { saved: false });
+
+        type_text(&mut ed, &mut app, "x");
+        assert_eq!(ed.handle_key(&mut app, esc), Step::AskUnsaved);
+        assert_eq!(ed.handle_key(&mut app, ctrl('c')), Step::AskUnsaved);
+
+        // Typed and erased: nothing changed.
+        ed.handle_key(&mut app, key(KeyCode::Backspace));
+        assert_eq!(ed.handle_key(&mut app, esc), Step::Close { saved: false });
+    }
+
+    #[test]
+    fn edit_an_existing_note() {
+        let mut app = app();
+        let n = Note {
+            title: "Graphs".into(),
+            body: "BFS\nDFS".into(),
+            ..Note::default()
+        };
+        assert!(app.save_note(&n));
+        let stored = app.selected_note().unwrap().clone();
+
+        let mut ed = NoteEditor::new(Some(stored.clone()));
+        assert_eq!(ed.focus, Focus::Body, "an existing note opens on its body");
+        assert!(!ed.changed());
+
+        ed.handle_key(&mut app, key(KeyCode::End));
+        type_text(&mut ed, &mut app, "!");
+        assert!(ed.changed());
+        assert_eq!(
+            ed.handle_key(&mut app, ctrl('s')),
+            Step::Close { saved: true }
+        );
+
+        let got = app.selected_note().unwrap();
+        assert_eq!(got.id, stored.id);
+        assert_eq!(got.body, "BFS!\nDFS", "the cursor starts on the first line");
+        assert_eq!(app.notes.len(), 1);
+    }
+
+    #[test]
+    fn moving_between_title_and_body() {
+        let mut app = app();
+        let mut ed = NoteEditor::new(Some(Note {
+            id: 1,
+            title: "T".into(),
+            body: "a\nb".into(),
+            ..Note::default()
+        }));
+        // Tab in the body indents instead of leaving it.
+        ed.handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(ed.focus, Focus::Body);
+        assert_eq!(ed.body_text(), "    a\nb");
+
+        ed.handle_key(&mut app, key(KeyCode::Down)); // second line
+        ed.handle_key(&mut app, key(KeyCode::Up)); // first line
+        assert_eq!(ed.focus, Focus::Body);
+        ed.handle_key(&mut app, key(KeyCode::Up)); // above the first: Problems
+        assert_eq!(ed.focus, Focus::Problems);
+        ed.handle_key(&mut app, key(KeyCode::Up));
+        assert_eq!(ed.focus, Focus::Topics);
+        ed.handle_key(&mut app, key(KeyCode::BackTab));
+        assert_eq!(ed.focus, Focus::Title);
+        ed.handle_key(&mut app, key(KeyCode::Up)); // already the first field
+        assert_eq!(ed.focus, Focus::Title);
+        ed.handle_key(&mut app, key(KeyCode::Tab));
+        ed.handle_key(&mut app, key(KeyCode::Down));
+        ed.handle_key(&mut app, key(KeyCode::Tab));
+        assert_eq!(ed.focus, Focus::Body);
+        ed.handle_key(&mut app, key(KeyCode::BackTab));
+        assert_eq!(ed.focus, Focus::Problems);
+    }
+
+    #[test]
+    fn keeps_the_body_exactly() {
+        // A final newline and blank lines survive a round trip.
+        let ed = NoteEditor::new(Some(Note {
+            id: 1,
+            title: "T".into(),
+            body: "a\n\nb\n".into(),
+            ..Note::default()
+        }));
+        assert_eq!(ed.body_text(), "a\n\nb\n");
+        assert!(!ed.changed());
+    }
+
+    #[test]
+    fn draws_title_body_and_hints() {
+        let mut app = app();
+        let mut ed = NoteEditor::new(None);
+        let screen = render(&mut ed, &app, 60, 12);
+        println!("{screen}");
+        assert!(screen.contains("╭─ New note "));
+        assert!(screen.contains("│ › Title "));
+        assert!(screen.contains("│   Topics    —") && screen.contains("│   Problems  —"));
+        assert!(screen.contains("Write in Markdown…"), "placeholder");
+        assert!(screen.contains("enter next   ^s save   esc close"));
+
+        type_text(&mut ed, &mut app, "Graphs");
+        ed.focus = Focus::Body;
+        type_text(&mut ed, &mut app, "BFS");
+        let screen = render(&mut ed, &app, 60, 12);
+        println!("{screen}");
+        assert!(
+            screen.contains("│   Title     Graphs"),
+            "no mark when not focused"
+        );
+        assert!(screen.contains("│ BFS"));
+        assert!(screen.contains("unsaved"));
+        assert!(screen.contains("shift-tab back"));
+    }
+
+    #[test]
+    fn long_lines_wrap() {
+        let app = app();
+        let mut ed = NoteEditor::new(Some(Note {
+            id: 1,
+            title: "T".into(),
+            body: "word ".repeat(20),
+            ..Note::default()
+        }));
+        let screen = render(&mut ed, &app, 40, 12);
+        println!("{screen}");
+        let rows = screen.lines().filter(|l| l.contains("word")).count();
+        assert!(rows >= 3, "100 columns of text in 36: several rows");
+    }
+
+    #[test]
+    fn too_small_terminal() {
+        let screen = render(&mut NoteEditor::new(None), &app(), 39, 12);
+        assert!(screen.starts_with("Terminal too small (min 40x10)"));
+    }
+
+    /// A problem named `name` on the first platform, saved; returns its id.
+    fn add_problem(app: &mut App, name: &str) -> i64 {
+        let p = crate::model::Problem {
+            name: name.into(),
+            platform_id: app.platforms[0].id,
+            ..Default::default()
+        };
+        assert!(app.save_problem(&p));
+        app.selected().unwrap().id
+    }
+
+    #[test]
+    fn links_are_saved_and_count_as_changes() {
+        let mut app = app();
+        let problem_id = add_problem(&mut app, "Two Sum");
+        let topic_id = app.topics[0].id;
+
+        let mut ed = NoteEditor::new(None);
+        type_text(&mut ed, &mut app, "Hashing");
+        // What the pickers would return:
+        ed.topic_ids = [topic_id].into_iter().collect();
+        ed.problem_ids = [problem_id].into_iter().collect();
+        assert_eq!(
+            ed.handle_key(&mut app, ctrl('s')),
+            Step::Close { saved: true }
+        );
+
+        let n = app.selected_note().unwrap().clone();
+        assert_eq!(n.topic_ids.iter().collect::<Vec<_>>(), [topic_id]);
+        assert_eq!(n.problem_ids.iter().collect::<Vec<_>>(), [problem_id]);
+
+        // Reopened: no changes until a link changes.
+        let mut ed = NoteEditor::new(Some(n));
+        assert!(!ed.changed());
+        ed.problem_ids = IdSet::default();
+        assert!(ed.changed());
+        assert_eq!(ed.handle_key(&mut app, key(KeyCode::Esc)), Step::AskUnsaved);
+    }
+
+    #[test]
+    fn enter_on_a_link_field_opens_its_picker() {
+        let mut app = app();
+        let mut ed = NoteEditor::new(None);
+        ed.handle_key(&mut app, key(KeyCode::Tab));
+        let enter = key(KeyCode::Enter);
+        assert_eq!(ed.handle_key(&mut app, enter), Step::Pick(Links::Topics));
+        ed.handle_key(&mut app, key(KeyCode::Down));
+        assert_eq!(ed.handle_key(&mut app, enter), Step::Pick(Links::Problems));
+        // Other keys do nothing on a link field.
+        assert_eq!(ed.handle_key(&mut app, key(KeyCode::Char('x'))), Step::Stay);
+        assert!(!ed.changed());
+    }
+
+    #[test]
+    fn problem_items_are_every_problem_by_name() {
+        let mut app = app();
+        for name in ["beta", "Alpha", "gamma"] {
+            add_problem(&mut app, name);
+        }
+        app.cycle_status(); // unsolved only
+        app.cycle_status(); // solved only: none listed on the main screen
+        assert!(app.problems.is_empty());
+        let labels: Vec<String> = problem_items(&app).into_iter().map(|i| i.label).collect();
+        assert_eq!(
+            labels,
+            ["Alpha", "beta", "gamma"],
+            "all, sorted ignoring case"
+        );
+    }
+
+    #[test]
+    fn draws_linked_names() {
+        let mut app = app();
+        let problem_id = add_problem(&mut app, "Static Range Minimum Queries");
+        let mut ed = NoteEditor::new(None);
+        ed.topic_ids = [app.topics[0].id, app.topics[1].id].into_iter().collect();
+        ed.problem_ids = [problem_id].into_iter().collect();
+        ed.focus = Focus::Problems;
+
+        let screen = render(&mut ed, &app, 60, 12);
+        println!("{screen}");
+        let topics = format!(
+            "│   Topics    {}, {}",
+            app.topics[0].name, app.topics[1].name
+        );
+        assert!(screen.contains(&topics));
+        assert!(screen.contains("│ › Problems  Static Range Minimum Queries"));
+        assert!(screen.contains("enter choose   tab next"));
+    }
+}

@@ -27,15 +27,47 @@ impl App {
         if let Err(e) = db::note::delete(&self.conn, id) {
             return self.report("Cannot delete the note", &e);
         }
-        self.reload_notes(); // same row: now the next note
+        self.reload_notes(None); // same row: now the next note
+    }
+
+    /// Store `n`: create it if `n.id` is 0, otherwise update it (its
+    /// timestamps are set by the database). Then the notes are reloaded with
+    /// the cursor on it: a saved note is the most recent, so it goes first.
+    /// Returns true on success; on error sets the message and returns false
+    /// (nothing changes).
+    pub fn save_note(&mut self, n: &Note) -> bool {
+        let result = if n.id == 0 {
+            db::note::create(&mut self.conn, n)
+        } else {
+            db::note::update(&mut self.conn, n).map(|()| n.id)
+        };
+        match result {
+            Ok(id) => {
+                self.reload_notes(Some(id));
+                true
+            }
+            Err(e) if e.is_constraint() => {
+                // The schema rejected it: empty title, unknown link.
+                self.message = "Cannot save: the title is empty or a link is invalid".into();
+                false
+            }
+            Err(e) => {
+                self.report("Cannot save the note", &e);
+                false
+            }
+        }
+    }
+
+    /// Id of the selected note, to keep the cursor on it after a reload.
+    pub(super) fn selected_note_id(&self) -> Option<i64> {
+        self.selected_note().map(|n| n.id)
     }
 
     /// Reload the notes and the problem names (after a change to notes or
-    /// problems). The cursor stays on the selected note if it still exists;
-    /// otherwise it keeps its row, clamped to the new length. On error the
-    /// old lists are kept and the message is set.
-    pub(super) fn reload_notes(&mut self) {
-        let keep_id = self.selected_note().map(|n| n.id);
+    /// problems). The cursor goes to note `keep_id` if it exists; otherwise
+    /// it keeps its row, clamped to the new length. On error the old lists
+    /// are kept and the message is set.
+    pub(super) fn reload_notes(&mut self, keep_id: Option<i64>) {
         let fresh = db::note::load(&self.conn)
             .and_then(|notes| Ok((notes, db::problem::names(&self.conn)?)));
         match fresh {
@@ -47,15 +79,6 @@ impl App {
             Some(row) => row,
             None => self.note_cursor.min(self.notes.len().saturating_sub(1)),
         };
-    }
-
-    /// Store a new note and reload, as the editor will (step N3). For the
-    /// tests of other modules, which cannot reach the database.
-    #[cfg(test)]
-    pub fn add_note(&mut self, n: &Note) -> i64 {
-        let id = db::note::create(&mut self.conn, n).unwrap();
-        self.reload_notes();
-        id
     }
 }
 
@@ -84,7 +107,7 @@ mod tests {
         assert_eq!(app.note_cursor, 0);
 
         for title in ["A", "B", "C"] {
-            app.add_note(&note(title));
+            assert!(app.save_note(&note(title)));
         }
         // Same second: newest id first.
         let titles: Vec<_> = app.notes.iter().map(|n| n.title.as_str()).collect();
@@ -102,7 +125,7 @@ mod tests {
     fn delete_moves_to_next() {
         let mut app = app();
         for title in ["A", "B", "C"] {
-            app.add_note(&note(title)); // listed C, B, A
+            assert!(app.save_note(&note(title))); // listed C, B, A
         }
         app.note_cursor = 1;
         app.delete_selected_note();
@@ -116,13 +139,48 @@ mod tests {
     }
 
     #[test]
+    fn save_new_then_edit() {
+        let mut app = app();
+        assert!(app.save_note(&note("A")));
+        assert!(app.save_note(&note("B")));
+        assert_eq!(app.selected_note().unwrap().title, "B"); // cursor follows it
+
+        // Edit A: the cursor follows it. (It also becomes the most recent,
+        // but a test runs within one second: timestamps tie.)
+        let mut a = app.notes[1].clone();
+        a.title = "A2".into();
+        a.body = "text".into();
+        assert!(app.save_note(&a));
+        let got = app.selected_note().unwrap();
+        assert_eq!(
+            (got.id, got.title.as_str(), got.body.as_str()),
+            (a.id, "A2", "text")
+        );
+        assert_eq!(app.notes.len(), 2);
+        assert!(app.message.is_empty());
+    }
+
+    #[test]
+    fn invalid_note_sets_message() {
+        let mut app = app();
+        assert!(!app.save_note(&note("")));
+        assert!(app.message.contains("title is empty"));
+        assert!(app.notes.is_empty());
+
+        let mut gone = note("Gone");
+        gone.id = 999;
+        assert!(!app.save_note(&gone));
+        assert!(app.message.contains("Cannot save the note"));
+    }
+
+    #[test]
     fn problem_changes_reach_the_notes() {
         let mut app = app();
         assert!(app.save_problem(&problem(&app, "Two Sum")));
         let p = app.selected().unwrap().clone();
         let mut n = note("Hashing");
         n.problem_ids = [p.id].into_iter().collect();
-        app.add_note(&n);
+        assert!(app.save_note(&n));
         assert_eq!(app.problem_names[&p.id], "Two Sum");
 
         // Renamed: the note shows the new name.

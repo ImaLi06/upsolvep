@@ -47,8 +47,8 @@ module, it can test private functions too (`db::problem::load_query`,
 | `paths`          | Directories created (also missing parents), private mode `0700`, dev directory in debug builds |
 | `model`          | `IdSet` (no duplicates, order kept, equality ignores order), `find`, `FilterStatus` cycle and conversion, every checkbox-tree rule and `normalize` |
 | `db`             | Foreign keys on and enforced, `STRICT` types, schema applied twice; seed (counts, no writes on a second run, updates in place, default filter left alone); every repository function, including invalid data, missing ids and all-or-nothing transactions; the filtered problem list; problem names whatever the filter |
-| `app`            | Startup state, cursor rules (kept on a saved problem, next row after a delete, clamped), messages for invalid data, filter lifecycle (save as, activate, edit, delete the active one), notes (cursor, delete, a renamed or deleted problem reaches its notes) |
-| `ui`             | `fit` / `width` / `wrap_columns`, colour mapping, local dates in a fixed time zone, header tabs (active one reversed), key bar, text field editing and scrolling, picker cursor and ticks, popups, forms and filter popup key handling (Esc and Ctrl-C cancel), switching screens (`1` / `2` / `Tab`, Ctrl-C quits from any), and what each screen draws (including the `▸` on the selected row, the notes screen wide and narrow, and empty states) |
+| `app`            | Startup state, cursor rules (kept on a saved problem, next row after a delete, clamped), messages for invalid data, filter lifecycle (save as, activate, edit, delete the active one), notes (save new and edited, invalid ones, cursor, delete, a renamed or deleted problem reaches its notes) |
+| `ui`             | `fit` / `width` / `wrap_columns`, colour mapping, local dates in a fixed time zone, header tabs (active one reversed), key bar, text field editing and scrolling, picker cursor, ticks and search (headers kept, ticks kept, Esc clears before cancelling), popups, forms and filter popup key handling (Esc and Ctrl-C cancel), switching screens (`1` / `2` / `Tab`, Ctrl-C quits from any), the note editor (typing, saving, empty title, unsaved changes, moving between fields, links saved and counted as changes, every problem in its picker, body kept exactly, wrapping), and what each screen draws (including the `▸` on the selected row, the notes screen wide and narrow, and empty states) |
 
 ## Database tests
 
@@ -98,8 +98,7 @@ would and the test checks the resulting state: `app.problems`, `app.cursor`,
 `app.filter`, `app.notes`, `app.message`.
 
 The UI cannot reach the database, and neither can UI tests: they check
-everything through `App`. Until the app can create notes (the note editor),
-`App::add_note` stores one for tests only (`#[cfg(test)]`).
+everything through `App`; notes for a test are stored with `app.save_note`.
 
 ## Screen tests
 
