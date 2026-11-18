@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
+use rusqlite::{Connection, Row, params, params_from_iter};
 
 use super::links::Links;
 use crate::error::{Error, Result};
@@ -48,23 +48,6 @@ pub fn create(conn: &mut Connection, p: &Problem) -> Result<i64> {
     TOPICS.insert(&tx, id, &p.topic_ids)?;
     tx.commit()?;
     Ok(id)
-}
-
-/// Problem `id` with its topics (in the order they were added).
-// Only the tests call it today (to check what was stored); the app works on
-// the loaded list. Kept as part of the repository's API.
-#[allow(dead_code)]
-pub fn get(conn: &Connection, id: i64) -> Result<Problem> {
-    let mut p = conn
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM problem p WHERE p.id = ?1"),
-            [id],
-            read_row,
-        )
-        .optional()? // no row -> Ok(None) instead of an error
-        .ok_or(Error::NotFound)?;
-    p.topic_ids = TOPICS.load(conn, id)?;
-    Ok(p)
 }
 
 /// The name of every problem by id, whatever the active filter (notes show
@@ -183,6 +166,14 @@ mod tests {
     use crate::db::open_in_memory;
     use crate::db::testing::query_int;
     use crate::model::IdSet;
+
+    /// Problem `id` as the app sees it: from the full list (no filter).
+    fn get(conn: &Connection, id: i64) -> Result<Problem> {
+        load(conn, &Filter::default())?
+            .into_iter()
+            .find(|p| p.id == id)
+            .ok_or(Error::NotFound)
+    }
 
     /// A database plus seeded ids to build valid problems with.
     struct Setup {

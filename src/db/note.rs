@@ -8,7 +8,7 @@
 //!
 //! Timestamps come from SQLite's clock (`unixepoch()`, Unix seconds).
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, Row, params};
 
 use super::links::Links;
 use crate::error::{Error, Result};
@@ -67,23 +67,6 @@ pub fn create(conn: &mut Connection, n: &Note) -> Result<i64> {
     Ok(id)
 }
 
-/// Note `id` with its links (in the order they were added).
-// Only the tests call it today (to check what was stored); the app works on
-// the loaded list. Kept as part of the repository's API.
-#[allow(dead_code)]
-pub fn get(conn: &Connection, id: i64) -> Result<Note> {
-    let mut n = conn
-        .query_row(
-            &format!("SELECT {COLUMNS} FROM note WHERE id = ?1"),
-            [id],
-            read_row,
-        )
-        .optional()?
-        .ok_or(Error::NotFound)?;
-    load_links(conn, &mut n)?;
-    Ok(n)
-}
-
 /// Every note with its links, most recently edited first.
 pub fn load(conn: &Connection) -> Result<Vec<Note>> {
     let mut st = conn.prepare(&format!(
@@ -132,6 +115,14 @@ mod tests {
     use crate::db::open_in_memory;
     use crate::db::testing::query_int;
     use crate::model::IdSet;
+
+    /// Note `id` as the app sees it: from the full list.
+    fn get(conn: &Connection, id: i64) -> Result<Note> {
+        load(conn)?
+            .into_iter()
+            .find(|n| n.id == id)
+            .ok_or(Error::NotFound)
+    }
 
     /// A database with one problem, plus seeded topic ids.
     struct Setup {

@@ -69,8 +69,8 @@ upsolvep/
     │   ├── links.rs         junction tables (problem_topic, saved_filter_*, note_*)
     │   ├── catalog.rs       platforms(), categories(), topics()
     │   ├── contest.rs       create(), load()
-    │   ├── problem.rs       create(), get(), load(filter), names(), update(), set_solved(), delete()
-    │   ├── note.rs          create(), get(), load(), update(), delete()
+    │   ├── problem.rs       create(), load(filter), names(), update(), set_solved(), delete()
+    │   ├── note.rs          create(), load(), update(), delete()
     │   └── filter.rs        get(), get_default(), load_saved(), update(), save_as(), delete()
     ├── app/
     │   ├── mod.rs           App struct, new(), cursor, reload()
