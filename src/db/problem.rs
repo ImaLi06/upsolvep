@@ -3,6 +3,8 @@
 //! Invalid data (empty name, unknown platform / contest / topic) is rejected
 //! by the schema with a constraint error.
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 
 use super::links::Links;
@@ -63,6 +65,16 @@ pub fn get(conn: &Connection, id: i64) -> Result<Problem> {
         .ok_or(Error::NotFound)?;
     p.topic_ids = TOPICS.load(conn, id)?;
     Ok(p)
+}
+
+/// The name of every problem by id, whatever the active filter (notes show
+/// the names of the problems they link to).
+pub fn names(conn: &Connection) -> Result<HashMap<i64, String>> {
+    let mut st = conn.prepare("SELECT id, name FROM problem")?;
+    let names = st
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(names)
 }
 
 /// Every problem that matches `f` (see `Filter` for the rules), each with
@@ -219,6 +231,21 @@ mod tests {
 
     fn ids(s: &IdSet) -> Vec<i64> {
         s.iter().collect()
+    }
+
+    #[test]
+    fn names_of_every_problem() {
+        let mut s = setup();
+        assert!(names(&s.conn).unwrap().is_empty());
+        let a = s.create_with_topics("A");
+        let mut solved = s.problem("B");
+        solved.solved = true;
+        let b = create(&mut s.conn, &solved).unwrap();
+
+        let names = names(&s.conn).unwrap();
+        assert_eq!(names.len(), 2);
+        assert_eq!(names[&a], "A");
+        assert_eq!(names[&b], "B");
     }
 
     #[test]

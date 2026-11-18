@@ -48,8 +48,11 @@ fn load_links(conn: &Connection, n: &mut Note) -> Result<()> {
     Ok(())
 }
 
+// TEMPORARY (until step N3): the note editor calls create / update.
+
 /// Insert `n` and its links, all or nothing. Its id and timestamps are
 /// ignored (both timestamps become "now"); returns the new id.
+#[allow(dead_code)]
 pub fn create(conn: &mut Connection, n: &Note) -> Result<i64> {
     let tx = conn.transaction()?;
     tx.execute(
@@ -65,6 +68,9 @@ pub fn create(conn: &mut Connection, n: &Note) -> Result<i64> {
 }
 
 /// Note `id` with its links (in the order they were added).
+// Only the tests call it today (to check what was stored); the app works on
+// the loaded list. Kept as part of the repository's API.
+#[allow(dead_code)]
 pub fn get(conn: &Connection, id: i64) -> Result<Note> {
     let mut n = conn
         .query_row(
@@ -94,6 +100,7 @@ pub fn load(conn: &Connection) -> Result<Vec<Note>> {
 
 /// Overwrite note `n.id` with the title, body and links of `n`, all or
 /// nothing. `updated_at` becomes "now"; `created_at` is kept.
+#[allow(dead_code)]
 pub fn update(conn: &mut Connection, n: &Note) -> Result<()> {
     let tx = conn.transaction()?;
     let changed = tx.execute(

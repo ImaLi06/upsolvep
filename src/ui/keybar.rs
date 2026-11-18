@@ -1,9 +1,31 @@
-//! The bottom bar of shortcuts: "a add   e edit   q quit".
+//! The bottom bar of shortcuts: "a add   e edit   q quit", with the
+//! message (an error) at the right.
 
+use ratatui::Frame;
+use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
-use super::text::width;
-use super::theme::{ACCENT, DIM, bold, fg};
+use super::text::{fit, width};
+use super::theme::{ACCENT, DIM, RED, bold, fg};
+
+/// Draw the hints, and `message` (if not empty) right-aligned in red,
+/// never over the hints.
+pub fn draw(frame: &mut Frame, area: Rect, hints: &[(&str, &str)], message: &str) {
+    let cols = usize::from(area.width);
+    let (line, end) = keybar(hints, cols);
+    frame.render_widget(line, area);
+
+    if !message.is_empty() {
+        let x = cols.saturating_sub(width(message) + 2).max(end);
+        let msg = fit(message, cols.saturating_sub(x + 1));
+        let msg_area = Rect {
+            x: area.x + x as u16,
+            width: area.width.saturating_sub(x as u16),
+            ..area
+        };
+        frame.render_widget(Line::styled(msg, bold(RED)), msg_area);
+    }
+}
 
 /// The hints as one line: keys in the accent colour, labels dimmed. Hints
 /// that do not fit in `cols` columns are left out instead of wrapping.

@@ -8,8 +8,6 @@
 pub mod catalog;
 pub mod contest;
 pub mod filter;
-// TEMPORARY (until step N2): the app layer does not use notes yet.
-#[allow(dead_code)]
 pub mod note;
 pub mod problem;
 

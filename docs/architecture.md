@@ -69,23 +69,27 @@ upsolvep/
     │   ├── links.rs         junction tables (problem_topic, saved_filter_*, note_*)
     │   ├── catalog.rs       platforms(), categories(), topics()
     │   ├── contest.rs       create(), load()
-    │   ├── problem.rs       create(), get(), load(filter), update(), set_solved(), delete()
+    │   ├── problem.rs       create(), get(), load(filter), names(), update(), set_solved(), delete()
     │   ├── note.rs          create(), get(), load(), update(), delete()
     │   └── filter.rs        get(), get_default(), load_saved(), update(), save_as(), delete()
     ├── app/
     │   ├── mod.rs           App struct, new(), cursor, reload()
     │   ├── problems.rs      toggle_solved, delete_selected, save_problem, create_contest
+    │   ├── notes.rs         selected_note, move_note_cursor, delete_selected_note
     │   └── filters.rs       cycle_status, apply_filter, activate_filter, save_filter_as,
     │                        delete_saved_filter
     └── ui/
-        ├── mod.rs           run(): terminal setup, main loop, read_key()
+        ├── mod.rs           run(): terminal setup, main loop, read_key(); Screen, Ui
         ├── theme.rs         colours, styles, rounded_box, platform colours, ▸ mark
         ├── text.rs          width / fit / wrap_columns: text by terminal columns
-        ├── keybar.rs        bottom bar of shortcuts
+        ├── time.rs          timestamps as local dates (jiff)
+        ├── header.rs        top line: app name, screen tabs, summary
+        ├── keybar.rs        bottom bar of shortcuts and the message
         ├── text_input.rs    one-line text field
         ├── popup.rs         popup_box, confirm(), prompt(), hints()
         ├── picker.rs        single() / multi() choice lists
-        ├── problems_view.rs main screen: header, list, details, keys
+        ├── problems_view.rs problems screen: list, details, keys
+        ├── notes_view.rs    notes screen: list, selected note, keys
         ├── problem_form.rs  add / edit problem, new contest form
         └── filter_view.rs   filter popup: checkbox tree + saved filters
 ```
@@ -206,6 +210,9 @@ were added).
   both on create, `updated_at` on every update. The list is ordered by
   `updated_at`, most recent first.
 - An empty title is rejected by the schema; an empty body is fine.
+- On screen, dates are shown in the **local time zone** (`ui/time.rs`, with
+  `jiff`): `YYYY-MM-DD` in the list, with the time in the note itself. The
+  database keeps Unix seconds; only the UI formats them.
 
 ## Database layer
 
@@ -255,10 +262,12 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
 | `filter`, `default_filter_id`           | the active filter, and the default's id    |
 | `saved_filters`                         | saved (non-default) filters, by name       |
 | `problems`, `cursor`                    | problems matching the active filter; selected row |
+| `problem_names`                         | name of every problem by id, also the hidden ones (notes show their linked problems) |
+| `notes`, `note_cursor`                  | every note, most recently edited first; selected row |
 | `message`                               | error / info line for the user; empty = none |
 | `quit`                                  | set by `q` or `Ctrl-C`                     |
 
-Actions are split by topic into `problems.rs` and `filters.rs` (separate
+Actions are split by topic into `problems.rs`, `filters.rs` and `notes.rs` (separate
 `impl App` blocks; as child modules of `app` they can use the private
 connection). Every action follows the same pattern:
 
@@ -269,6 +278,9 @@ connection). Every action follows the same pattern:
 3. On success, reload what changed. `reload(keep_id)` keeps the cursor on that
    problem if it is still listed; otherwise it keeps the cursor's row, clamped
    to the new length (so after a delete the next problem is selected).
+   `reload_notes()` does the same for the notes (keeping the selected note)
+   and also reloads `problem_names`; it runs after a note is deleted and
+   after a problem is saved or deleted (a rename, or links gone with it).
 
 Actions that build a new value (`apply_filter`) build it aside and replace the
 state only after the write succeeded. `apply_filter` writes nothing if the
@@ -292,9 +304,17 @@ the UI.
   presses; anything else (a resize) returns `None` and the loop just draws
   again.
 - **Main loop:** draw → read a key → clear `message` (a message lasts one
-  key) → `ProblemsView::handle_key` → repeat until `app.quit`.
-- **Ctrl-C** quits on the main screen and cancels any popup, like Esc
+  key) → `Ui::handle_key` → repeat until `app.quit`.
+- **Screens:** `Ui` holds the active `Screen` (Problems, Notes) and the view
+  of each one; a hidden screen keeps its state. `Ui::handle_key` first takes
+  the keys every screen shares (`1` / `2` jump to a screen, `Tab` /
+  `Shift-Tab` switch, `Ctrl-C` quits), then passes the rest to the active
+  view. The header shows one tab per screen, labelled with its key; the
+  active one in reverse video.
+- **Ctrl-C** quits on any screen and cancels any popup, like Esc
   (`is_ctrl_c` / `is_cancel` in `ui/mod.rs`).
+- **Quitting:** `q` quits from a screen's top level and backs out one level
+  otherwise (a note open in a narrow terminal); Esc never quits.
 - **Text:** widths are measured in terminal columns, not bytes or chars
   (`text::width`, `unicode-width`); characters the Unicode tables do not know,
   such as icon fonts, count as one column. `fit` cuts a text to an exact width
@@ -305,13 +325,17 @@ the UI.
   (`COLORTERM=truecolor` or `24bit`), otherwise mapped to the nearest of the
   256 colours.
 - **Selected row:** a `▸` in the first column (`theme::CURSOR`) plus the
-  `SELECTED_BG` background, in the problem list, the pickers and the filter
-  popup. The mark keeps the selection visible without colours (`NO_COLOR`,
+  `SELECTED_BG` background, in the problem and note lists, the pickers and
+  the filter popup. The mark keeps the selection visible without colours (`NO_COLOR`,
   monochrome terminals); the list reserves its column on every row, so the
   other columns never shift.
-- **Minimum size:** 80×14. Smaller terminals get a message instead of the
-  main screen, and the problem form and filter popup are not drawn (the small
-  popups still are, shrunk to the screen).
+- **Minimum size:** 80×14 for the problems screen, 40×8 for the notes
+  screen. Smaller terminals get a message instead of the screen, and the
+  problem form and filter popup are not drawn (the small popups still are,
+  shrunk to the screen).
+- **Narrow terminals:** from 80 columns the notes list and the selected note
+  are side by side; below that (a tmux split) they take the whole screen in
+  turn: Enter opens the note, Esc or `q` goes back.
 
 ### Modals
 
@@ -326,7 +350,8 @@ popup) are **modal**: each runs its own small loop until it is answered.
   should happen, and the loop that owns the terminal does it:
   - `ProblemsView::handle_key` → `Option<Modal>`
     (`ConfirmDelete`, `AddProblem`, `EditProblem`, `Filter`), opened by
-    `ProblemsView::open`.
+    `ProblemsView::open`; `NotesView` likewise (`ConfirmDelete`). `Ui` wraps
+    them in its own `Modal` and sends each back to its view.
   - The problem form, contest form, filter popup and pickers have their own
     `Step` / `Outcome` enums (`Stay`, `Close`, `Pick(...)`, `SaveAs`, ...).
 
@@ -344,19 +369,23 @@ popup) are **modal**: each runs its own small loop until it is answered.
 
 | Module             | What it draws                                               |
 |--------------------|-------------------------------------------------------------|
-| `problems_view.rs` | Header (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem, key bar with the message on the right in red |
+| `header.rs`        | App name, one tab per screen (active one reversed), a summary at the right if it fits |
+| `problems_view.rs` | Header summary (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem, key bar |
+| `notes_view.rs`    | Header summary (note count), note list (title, local date of the last edit), the selected note (title, dates, topics, problems, body as plain text), key bar; one pane at a time below 80 columns |
 | `problem_form.rs`  | Name, URL, Platform, Contest, Topics, Status; the new contest form on top |
 | `filter_view.rs`   | Status, checkbox tree of categories / topics, saved filters (● marks the active one) |
 | `picker.rs`        | Choose one / tick several; group headers cannot be chosen and are skipped by the cursor |
 | `popup.rs`         | Centred rounded box over a cleared area; yes / no; one line of text |
 | `text_input.rs`    | One-line field: edits by character, scrolls horizontally, reverse-video cursor |
-| `keybar.rs`        | "key label" hints; the ones that don't fit are left out |
+| `keybar.rs`        | "key label" hints, the ones that don't fit left out; the message on the right in red |
 
 ## Keys
 
 | Where        | Keys |
 |--------------|------|
-| Main screen  | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `d` delete, `q`/`Ctrl-C` quit |
+| Any screen   | `1` problems, `2` notes, `Tab`/`Shift-Tab` switch screen, `Ctrl-C` quit |
+| Problems     | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `d` delete, `q` quit |
+| Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `d` delete, `q` quit; narrow: `Enter`/`l`/`→` open the note, `Esc`/`q`/`h`/`←` back to the list |
 | Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
 | Contest form | `Tab`/`↓`/`Enter` next field, `Shift-Tab`/`↑` previous, `Enter` on the last field or `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
 | Filter popup | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Tab` `h/l` `←/→` switch column, `space` tick, `s` status, `n` save as, `Enter` activate, `x` delete, `Esc`/`Ctrl-C`/`q`/`f` close and store |
@@ -376,3 +405,4 @@ does not quit).
 | `ratatui`       | Widgets, layout and rendering; its `crossterm` backend handles the terminal and keys (`ratatui::crossterm`) |
 | `dirs`          | The user's data directory on each system                       |
 | `unicode-width` | Column width of characters                                     |
+| `jiff`          | Timestamps as local dates and times (time zone from the system) |

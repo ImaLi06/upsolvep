@@ -8,10 +8,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, HighlightSpacing, Padding, Paragraph, Row, Table, TableState};
 use ratatui::{DefaultTerminal, Frame};
 
-use super::keybar::keybar;
 use super::text::{fit, width, wrap_columns};
 use super::theme::{ACCENT, CURSOR, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, rounded_box};
-use super::{filter_view, is_ctrl_c, popup, problem_form};
+use super::{Screen, filter_view, header, keybar, popup, problem_form};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{FilterStatus, Problem, Topic, find};
@@ -138,15 +137,11 @@ impl ProblemsView {
     /// Apply a key: either directly through `app`, or by returning the
     /// modal to open (see `open`).
     pub fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Option<Modal> {
-        if is_ctrl_c(key) {
-            app.quit = true;
-            return None;
-        }
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
-            return None; // no other Ctrl / Alt shortcuts on this screen
+            return None; // no Ctrl / Alt shortcuts on this screen (Ctrl-C: see Ui)
         }
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
         let len = app.problems.len() as isize;
@@ -259,14 +254,13 @@ fn topics_cell<'a>(app: &App, p: &Problem, cols: usize) -> Cell<'a> {
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     let solved = app.problems.iter().filter(|p| p.solved).count();
     let summary = format!(
-        "{} · {} · {} shown · {} solved  ",
+        "{} · {} · {} shown · {} solved",
         app.filter.name.as_deref().unwrap_or("filter"),
         status_name(app.filter.status),
         app.problems.len(),
         solved,
     );
-    frame.render_widget(Line::styled("  ◆ upsolvep", bold(ACCENT)), area);
-    frame.render_widget(Line::styled(summary, fg(DIM)).right_aligned(), area);
+    header::draw(frame, area, Screen::Problems, &summary);
 }
 
 fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
@@ -342,21 +336,7 @@ fn draw_keybar(frame: &mut Frame, area: Rect, app: &App) {
         ("d", "delete"),
         ("q", "quit"),
     ];
-    let cols = usize::from(area.width);
-    let (line, end) = keybar(&hints, cols);
-    frame.render_widget(line, area);
-
-    if !app.message.is_empty() {
-        // Errors, right-aligned in red, never over the hints.
-        let x = cols.saturating_sub(width(&app.message) + 2).max(end);
-        let msg = fit(&app.message, cols.saturating_sub(x + 1));
-        let msg_area = Rect {
-            x: area.x + x as u16,
-            width: area.width.saturating_sub(x as u16),
-            ..area
-        };
-        frame.render_widget(Line::styled(msg, bold(RED)), msg_area);
-    }
+    keybar::draw(frame, area, &hints, &app.message);
 }
 
 #[cfg(test)]
@@ -484,11 +464,6 @@ mod tests {
         assert_eq!(view.handle_key(&mut app, ctrl_q), None);
         assert!(!app.quit);
         press(&mut view, &mut app, KeyCode::Char('q'));
-        assert!(app.quit);
-
-        app.quit = false;
-        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-        assert_eq!(view.handle_key(&mut app, ctrl_c), None);
         assert!(app.quit);
     }
 

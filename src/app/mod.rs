@@ -7,15 +7,19 @@
 //!   mod.rs       state, startup, cursor, reload
 //!   problems.rs  actions on problems
 //!   filters.rs   actions on the active filter
+//!   notes.rs     actions on notes
 
 mod filters;
+mod notes;
 mod problems;
+
+use std::collections::HashMap;
 
 use rusqlite::Connection;
 
 use crate::db;
 use crate::error::{Error, Result};
-use crate::model::{Category, Contest, Filter, Platform, Problem, Topic};
+use crate::model::{Category, Contest, Filter, Note, Platform, Problem, Topic};
 
 pub struct App {
     /// Private: the UI can read the state but cannot reach the database.
@@ -38,6 +42,14 @@ pub struct App {
     pub problems: Vec<Problem>,
     /// Selected row in `problems`.
     pub cursor: usize,
+    /// The name of every problem by id, also those the filter hides: notes
+    /// show the problems they link to.
+    pub problem_names: HashMap<i64, String>,
+
+    /// Every note, most recently edited first.
+    pub notes: Vec<Note>,
+    /// Selected row in `notes`.
+    pub note_cursor: usize,
 
     /// Error / info shown to the user; empty = none.
     pub message: String,
@@ -46,7 +58,7 @@ pub struct App {
 
 impl App {
     /// Load everything the UI needs from an open database: catalog,
-    /// contests, default filter, saved filters and problems.
+    /// contests, default filter, saved filters, problems and notes.
     pub fn new(conn: Connection) -> Result<App> {
         let filter = db::filter::get_default(&conn)?; // active on startup
         Ok(App {
@@ -59,6 +71,9 @@ impl App {
             problems: db::problem::load(&conn, &filter)?,
             filter,
             cursor: 0,
+            problem_names: db::problem::names(&conn)?,
+            notes: db::note::load(&conn)?,
+            note_cursor: 0,
             message: String::new(),
             quit: false,
             conn,

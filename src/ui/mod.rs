@@ -4,7 +4,9 @@
 //! Never talks to the database directly. Depends on `app` and `model`.
 
 mod filter_view;
+mod header;
 mod keybar;
+mod notes_view;
 mod picker;
 mod popup;
 mod problem_form;
@@ -12,12 +14,14 @@ mod problems_view;
 mod text;
 mod text_input;
 mod theme;
+mod time;
 
-use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::{DefaultTerminal, Frame};
 
 use crate::app::App;
 use crate::error::Result;
+use notes_view::NotesView;
 use problems_view::ProblemsView;
 
 /// Take over the terminal, run until the user quits, and give the terminal
@@ -32,20 +36,116 @@ pub fn run(app: &mut App) -> Result<()> {
 }
 
 fn main_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
-    let mut view = ProblemsView::default();
+    let mut ui = Ui::default();
     while !app.quit {
         // Every frame redraws everything from the state; ratatui sends the
         // terminal only what changed.
-        terminal.draw(|frame| view.draw(frame, app))?;
+        terminal.draw(|frame| ui.draw(frame, app))?;
         let Some(key) = read_key()? else {
             continue; // resize or other event: just redraw
         };
         app.message.clear(); // a message lasts until the next key
-        if let Some(modal) = view.handle_key(app, key) {
-            view.open(terminal, app, modal)?;
+        if let Some(modal) = ui.handle_key(app, key) {
+            ui.open(terminal, app, modal)?;
         }
     }
     Ok(())
+}
+
+/// The top-level screens, one tab each in the header.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Screen {
+    #[default]
+    Problems,
+    Notes,
+}
+
+impl Screen {
+    /// In tab order.
+    const ALL: [Screen; 2] = [Screen::Problems, Screen::Notes];
+
+    /// The key that jumps to it.
+    fn key(self) -> char {
+        match self {
+            Screen::Problems => '1',
+            Screen::Notes => '2',
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Screen::Problems => "Problems",
+            Screen::Notes => "Notes",
+        }
+    }
+
+    /// The next one in tab order, after the last the first.
+    fn next(self) -> Screen {
+        let i = Screen::ALL.iter().position(|&s| s == self).unwrap_or(0);
+        Screen::ALL[(i + 1) % Screen::ALL.len()]
+    }
+}
+
+/// A modal of one of the screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Modal {
+    Problems(problems_view::Modal),
+    Notes(notes_view::Modal),
+}
+
+/// The active screen and the state of every screen (kept while hidden, so
+/// coming back finds it as it was).
+#[derive(Default)]
+struct Ui {
+    screen: Screen,
+    problems: ProblemsView,
+    notes: NotesView,
+}
+
+impl Ui {
+    fn draw(&mut self, frame: &mut Frame, app: &App) {
+        match self.screen {
+            Screen::Problems => self.problems.draw(frame, app),
+            Screen::Notes => self.notes.draw(frame, app),
+        }
+    }
+
+    /// Keys every screen shares (Ctrl-C, switching screens), then the
+    /// active screen's keys.
+    fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Option<Modal> {
+        if is_ctrl_c(key) {
+            app.quit = true;
+            return None;
+        }
+        if !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            let jump = Screen::ALL
+                .into_iter()
+                .find(|s| key.code == KeyCode::Char(s.key()));
+            if let Some(s) = jump {
+                self.screen = s;
+                return None;
+            }
+            if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+                // Two screens: forwards and backwards are the same.
+                self.screen = self.screen.next();
+                return None;
+            }
+        }
+        match self.screen {
+            Screen::Problems => self.problems.handle_key(app, key).map(Modal::Problems),
+            Screen::Notes => self.notes.handle_key(app, key).map(Modal::Notes),
+        }
+    }
+
+    fn open(&mut self, terminal: &mut DefaultTerminal, app: &mut App, modal: Modal) -> Result<()> {
+        match modal {
+            Modal::Problems(m) => self.problems.open(terminal, app, m),
+            Modal::Notes(m) => self.notes.open(terminal, app, m),
+        }
+    }
 }
 
 /// Block until the next event. Returns the key for a key press, `None` for
@@ -70,6 +170,59 @@ fn is_cancel(key: KeyEvent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db;
+
+    fn app() -> App {
+        App::new(db::open_in_memory().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn number_keys_and_tab_switch_screens() {
+        let (mut app, mut ui) = (app(), Ui::default());
+        assert_eq!(ui.screen, Screen::Problems);
+
+        let press = |ui: &mut Ui, app: &mut App, code| ui.handle_key(app, KeyEvent::from(code));
+        press(&mut ui, &mut app, KeyCode::Char('2'));
+        assert_eq!(ui.screen, Screen::Notes);
+        press(&mut ui, &mut app, KeyCode::Char('2')); // already there
+        assert_eq!(ui.screen, Screen::Notes);
+        press(&mut ui, &mut app, KeyCode::Char('1'));
+        assert_eq!(ui.screen, Screen::Problems);
+        press(&mut ui, &mut app, KeyCode::Tab);
+        assert_eq!(ui.screen, Screen::Notes);
+        press(&mut ui, &mut app, KeyCode::BackTab);
+        assert_eq!(ui.screen, Screen::Problems);
+
+        // Alt-2 is not 2.
+        ui.handle_key(
+            &mut app,
+            KeyEvent::new(KeyCode::Char('2'), KeyModifiers::ALT),
+        );
+        assert_eq!(ui.screen, Screen::Problems);
+    }
+
+    #[test]
+    fn keys_go_to_the_active_screen() {
+        let (mut app, mut ui) = (app(), Ui::default());
+        let a = KeyEvent::from(KeyCode::Char('a'));
+        assert_eq!(
+            ui.handle_key(&mut app, a),
+            Some(Modal::Problems(problems_view::Modal::AddProblem))
+        );
+        ui.screen = Screen::Notes;
+        assert_eq!(ui.handle_key(&mut app, a), None, "no notes editor yet");
+    }
+
+    #[test]
+    fn ctrl_c_quits_from_any_screen() {
+        for screen in Screen::ALL {
+            let (mut app, mut ui) = (app(), Ui::default());
+            ui.screen = screen;
+            let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+            assert_eq!(ui.handle_key(&mut app, ctrl_c), None);
+            assert!(app.quit);
+        }
+    }
 
     #[test]
     fn esc_and_ctrl_c_cancel() {
