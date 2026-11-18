@@ -12,9 +12,9 @@ use ratatui::{DefaultTerminal, Frame};
 
 use super::popup::{self, hints, popup_frame};
 use super::problems_view::{ProblemsView, status_name};
-use super::read_key;
 use super::text::fit;
-use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg};
+use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, cursor_mark, fg};
+use super::{is_cancel, read_key};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{CategoryTick, Filter, find};
@@ -148,6 +148,9 @@ impl FilterView {
     /* ---- Keys ------------------------------------------------------ */
 
     fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Step {
+        if is_cancel(key) {
+            return Step::Close;
+        }
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -156,7 +159,7 @@ impl FilterView {
         }
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q' | 'f') => return Step::Close,
+            KeyCode::Char('q' | 'f') => return Step::Close,
             KeyCode::Tab | KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l') => {
                 self.right = !self.right;
             }
@@ -338,7 +341,7 @@ impl FilterView {
                         Span::raw(" "),
                         Span::styled(fit(icon, 3), fg(ACCENT)),
                         Span::styled(
-                            fit(name, cols.saturating_sub(9)),
+                            fit(name, cols.saturating_sub(10)),
                             Style::new().add_modifier(Modifier::BOLD),
                         ),
                     ])
@@ -352,12 +355,12 @@ impl FilterView {
                         Span::raw("     "),
                         Span::styled(mark, fg(color)),
                         Span::raw(" "),
-                        Span::raw(fit(name, cols.saturating_sub(10))),
+                        Span::raw(fit(name, cols.saturating_sub(11))),
                     ])
                 }
             };
             let selected = !self.right && i == self.row;
-            put(frame, x, y + r as u16, w, with_selection(line, selected));
+            put(frame, x, y + r as u16, w, row_line(selected, line));
         }
     }
 
@@ -377,18 +380,21 @@ impl FilterView {
                 Span::styled(if active { "●" } else { " " }, bold(GREEN)),
                 Span::raw(" "),
                 Span::styled(
-                    fit(self.saved_name(app, i), cols.saturating_sub(4)),
+                    fit(self.saved_name(app, i), cols.saturating_sub(5)),
                     name_style,
                 ),
             ]);
             let selected = self.right && i == self.saved;
-            put(frame, x, y + i as u16, w, with_selection(line, selected));
+            put(frame, x, y + i as u16, w, row_line(selected, line));
         }
     }
 }
 
-/// The line on the selected-row background if `selected`.
-fn with_selection(line: Line<'static>, selected: bool) -> Line<'static> {
+/// A row: the cursor mark, then `line`; on the selected-row background
+/// if `selected`.
+fn row_line(selected: bool, mut line: Line<'static>) -> Line<'static> {
+    line.spans
+        .insert(0, Span::styled(cursor_mark(selected), fg(ACCENT)));
     if selected {
         line.style(Style::new().bg(SELECTED_BG))
     } else {
@@ -535,9 +541,10 @@ mod tests {
         assert!(text.contains("╭─ Filter: Default "));
         assert!(text.contains("Status  ‹ all ›"));
         assert!(text.contains("Topics") && text.contains("│  Saved filters"));
-        assert!(text.contains(" [-] "), "a partly ticked category");
-        assert!(text.contains("     [x] "), "the ticked topic");
-        assert!(text.contains(" ● Default"));
+        // The cursor starts on the first category.
+        assert!(text.contains("│ ▸ [-] "), "a partly ticked category");
+        assert!(text.contains("│       [x] "), "the ticked topic");
+        assert!(text.contains("│   ● Default"), "the active filter");
         assert!(text.contains("space tick   s status   tab saved"));
     }
 }

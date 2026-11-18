@@ -8,9 +8,9 @@ use ratatui::widgets::Padding;
 use ratatui::{DefaultTerminal, Frame};
 
 use super::popup::popup_frame;
-use super::read_key;
 use super::text::fit;
-use super::theme::{ACCENT, DIM, GREEN, SELECTED_BG, fg, rgb};
+use super::theme::{ACCENT, DIM, GREEN, SELECTED_BG, cursor_mark, fg, rgb};
+use super::{is_cancel, read_key};
 use crate::error::Result;
 use crate::model::IdSet;
 
@@ -118,6 +118,9 @@ impl<'a> Picker<'a> {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Outcome {
+        if is_cancel(key) {
+            return Outcome::Cancel;
+        }
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -127,7 +130,7 @@ impl<'a> Picker<'a> {
         let page = self.rows.saturating_sub(1).max(1) as isize;
         let all = self.items.len() as isize;
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => return Outcome::Cancel,
+            KeyCode::Char('q') => return Outcome::Cancel,
             KeyCode::Enter => return Outcome::Accept,
             KeyCode::Char('j') | KeyCode::Down => self.move_cursor(1),
             KeyCode::Char('k') | KeyCode::Up => self.move_cursor(-1),
@@ -231,7 +234,7 @@ impl<'a> Picker<'a> {
     /// Item `i` as one line `cols` wide: " [x] icon label".
     fn item_line(&self, i: usize, cols: usize) -> Line<'static> {
         let item = &self.items[i];
-        let mut spans = vec![Span::raw(" ")];
+        let mut spans = vec![Span::styled(cursor_mark(i == self.cursor), fg(ACCENT))];
         let mut used = 1;
         if let (Some(ticks), false) = (&self.ticks, item.header) {
             let (mark, color) = if ticks.contains(item.id) {
@@ -392,7 +395,7 @@ mod tests {
         let text = screen.join("\n");
         assert!(text.contains("╭─ Topics "));
         assert!(text.contains("│  *  Graphs"));
-        assert!(text.contains("│    [ ] DFS"));
+        assert!(text.contains("│ ▸  [ ] DFS"), "the cursor row");
         assert!(text.contains("│    [x] BFS"));
         assert!(text.contains("space tick   enter accept   esc cancel"));
     }

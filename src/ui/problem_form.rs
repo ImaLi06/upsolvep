@@ -14,10 +14,10 @@ use ratatui::{DefaultTerminal, Frame};
 use super::picker::{self, PickerItem};
 use super::popup::{hints, popup_box};
 use super::problems_view::{ProblemsView, platform_style};
-use super::read_key;
 use super::text::fit;
 use super::text_input::TextInput;
 use super::theme::{ACCENT, DIM, GREEN, RED, bold, fg};
+use super::{is_cancel, read_key};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Contest, Problem, find};
@@ -144,9 +144,11 @@ impl ProblemForm {
     }
 
     fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Step {
+        if is_cancel(key) {
+            return Step::Close { saved: false };
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
-            KeyCode::Esc => return Step::Close { saved: false },
             KeyCode::Char('s') if ctrl => {
                 if self.save(app) {
                     return Step::Close { saved: true };
@@ -495,10 +497,12 @@ struct ContestForm {
 
 impl ContestForm {
     fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> ContestStep {
+        if is_cancel(key) {
+            return ContestStep::Done(None);
+        }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let last = self.field == C_URL;
         match key.code {
-            KeyCode::Esc => return ContestStep::Done(None),
             KeyCode::Char('s') if ctrl => return self.save(app),
             KeyCode::Enter if last => return self.save(app),
             KeyCode::Tab | KeyCode::Down | KeyCode::Enter => self.field = (self.field + 1) % 3,

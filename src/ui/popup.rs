@@ -11,10 +11,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Padding, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 
-use super::read_key;
 use super::text::{fit, width};
 use super::text_input::TextInput;
 use super::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
+use super::{is_cancel, read_key};
 use crate::error::Result;
 
 /// Blank a `height` x `width` rectangle centred on the screen and draw a
@@ -121,8 +121,10 @@ pub fn prompt(
             draw_prompt(frame, title, label, &mut field);
         })?;
         let Some(key) = read_key()? else { continue };
+        if is_cancel(key) {
+            return Ok(None);
+        }
         match key.code {
-            KeyCode::Esc => return Ok(None),
             KeyCode::Enter => return Ok(Some(field.text())),
             _ => {
                 field.handle_key(key);

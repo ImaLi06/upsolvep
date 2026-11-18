@@ -14,6 +14,14 @@ pub const DIM: Color = Color::Indexed(244);
 /// Background of the selected row.
 pub const SELECTED_BG: Color = Color::Indexed(236);
 
+/// First column of a list row: "▸" on the selected row, a space on the
+/// others. The background alone is lost without colours (NO_COLOR).
+pub const CURSOR: &str = "▸";
+
+pub fn cursor_mark(selected: bool) -> &'static str {
+    if selected { CURSOR } else { " " }
+}
+
 pub fn fg(color: Color) -> Style {
     Style::new().fg(color)
 }

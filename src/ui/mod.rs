@@ -14,7 +14,7 @@ mod text_input;
 mod theme;
 
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event::{self, Event, KeyEvent, KeyEventKind};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::app::App;
 use crate::error::Result;
@@ -54,5 +54,30 @@ fn read_key() -> Result<Option<KeyEvent>> {
     match event::read()? {
         Event::Key(key) if key.kind == KeyEventKind::Press => Ok(Some(key)),
         _ => Ok(None),
+    }
+}
+
+/// Ctrl-C: quits on the main screen, cancels a popup (like Esc).
+fn is_ctrl_c(key: KeyEvent) -> bool {
+    key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL)
+}
+
+/// Esc or Ctrl-C: close a popup without doing anything.
+fn is_cancel(key: KeyEvent) -> bool {
+    key.code == KeyCode::Esc || is_ctrl_c(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn esc_and_ctrl_c_cancel() {
+        assert!(is_cancel(KeyEvent::from(KeyCode::Esc)));
+        assert!(is_cancel(KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL
+        )));
+        assert!(!is_cancel(KeyEvent::from(KeyCode::Char('c'))));
     }
 }

@@ -5,13 +5,13 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, Padding, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{Cell, HighlightSpacing, Padding, Paragraph, Row, Table, TableState};
 use ratatui::{DefaultTerminal, Frame};
 
 use super::keybar::keybar;
 use super::text::{fit, width, wrap_columns};
-use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, rounded_box};
-use super::{filter_view, popup, problem_form};
+use super::theme::{ACCENT, CURSOR, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, rounded_box};
+use super::{filter_view, is_ctrl_c, popup, problem_form};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{FilterStatus, Problem, Topic, find};
@@ -93,10 +93,11 @@ impl ProblemsView {
             return;
         }
 
-        // Columns: " ✓" | name | platform | topics, one space between them.
+        // Columns: cursor mark (1) | " ✓" | name | platform | topics, one
+        // space between the last four.
         let w = usize::from(inner.width);
         let topic_cols = (w / 3).min(24);
-        let name_cols = w.saturating_sub(2 + PLATFORM_COLS + topic_cols + 3);
+        let name_cols = w.saturating_sub(1 + 2 + PLATFORM_COLS + topic_cols + 3);
         let widths = [
             Constraint::Length(2),
             Constraint::Length(name_cols as u16),
@@ -126,7 +127,10 @@ impl ProblemsView {
 
         let table = Table::new(rows, widths)
             .column_spacing(1)
-            .row_highlight_style(Style::new().bg(SELECTED_BG));
+            .row_highlight_style(Style::new().bg(SELECTED_BG))
+            // Space for the mark on every row, so columns never shift.
+            .highlight_symbol(Span::styled(CURSOR, fg(ACCENT)))
+            .highlight_spacing(HighlightSpacing::Always);
         self.table.select(Some(app.cursor));
         frame.render_stateful_widget(table, inner, &mut self.table);
     }
@@ -134,11 +138,15 @@ impl ProblemsView {
     /// Apply a key: either directly through `app`, or by returning the
     /// modal to open (see `open`).
     pub fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Option<Modal> {
+        if is_ctrl_c(key) {
+            app.quit = true;
+            return None;
+        }
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
-            return None; // no Ctrl / Alt shortcuts on this screen
+            return None; // no other Ctrl / Alt shortcuts on this screen
         }
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
         let len = app.problems.len() as isize;
@@ -476,6 +484,11 @@ mod tests {
         assert_eq!(view.handle_key(&mut app, ctrl_q), None);
         assert!(!app.quit);
         press(&mut view, &mut app, KeyCode::Char('q'));
+        assert!(app.quit);
+
+        app.quit = false;
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        assert_eq!(view.handle_key(&mut app, ctrl_c), None);
         assert!(app.quit);
     }
 

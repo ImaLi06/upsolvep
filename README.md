@@ -8,12 +8,12 @@ practice next.
 ```
   ◆ upsolvep                                                    Default · all · 6 shown · 4 solved
 ╭─ Problems ───────────────────────────────────────────────╮╭─ Details ────────────────────────────╮
-│ ○ Counting Rooms          CSES           DFS           +1││                                      │
-│ ✓ Dijkstra?               Codeforces     Dijkstra        ││  Static Range Minimum Queries        │
-│ ✓ Frog 1                  AtCoder        Basic DP        ││  https://cses.fi/problemset/task/16  │
-│ ○ Knapsack 1              AtCoder        Knapsack        ││  47                                  │
-│ ✓ Static Range Minimum Q… CSES           Sparse table  +1││                                      │
-│ ✓ Watermelon              Codeforces   * Greedy          ││  Platform  CSES                      │
+│  ○ Counting Rooms         CSES           DFS           +1││                                      │
+│  ✓ Dijkstra?              Codeforces     Dijkstra        ││  Static Range Minimum Queries        │
+│  ✓ Frog 1                 AtCoder        Basic DP        ││  https://cses.fi/problemset/task/16  │
+│  ○ Knapsack 1             AtCoder        Knapsack        ││  47                                  │
+│▸ ✓ Static Range Minimum … CSES           Sparse table  +1││                                      │
+│  ✓ Watermelon             Codeforces   * Greedy          ││  Platform  CSES                      │
 │                                                          ││  Contest   —                         │
 │                                                          ││  Status    ✓ solved                  │
 │                                                          ││                                      │
@@ -72,9 +72,11 @@ remove it, `cargo uninstall upsolvep` (your data is kept).
 
 | Where        | Keys |
 |--------------|------|
-| Main screen  | `j/k` or `↑↓` move, `g/G` first / last, `a` add, `e` or `Enter` edit, `space` solved / unsolved, `s` show all / unsolved / solved, `f` filter, `d` delete, `q` quit |
+| Main screen  | `j/k` or `↑↓` move, `g/G` first / last, `a` add, `e` or `Enter` edit, `space` solved / unsolved, `s` show all / unsolved / solved, `f` filter, `d` delete, `q` or `Ctrl-C` quit |
 | Problem form | `Tab` / `Shift-Tab` move between fields, `Enter` open a list (platform, contest, topics), `←/→` change platform, `space` solved, `Ctrl-S` save, `Esc` cancel |
 | Filter popup | `space` tick a category or topic, `s` status, `Tab` saved filters, `Enter` activate, `n` save as, `x` delete, `Esc` close |
+
+In every popup, `Ctrl-C` works like `Esc`.
 
 The full list is in [docs/architecture.md](docs/architecture.md#keys).
 

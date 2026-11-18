@@ -79,7 +79,7 @@ upsolvep/
     │                        delete_saved_filter
     └── ui/
         ├── mod.rs           run(): terminal setup, main loop, read_key()
-        ├── theme.rs         colours, styles, rounded_box, platform colours
+        ├── theme.rs         colours, styles, rounded_box, platform colours, ▸ mark
         ├── text.rs          width / fit / wrap_columns: text by terminal columns
         ├── keybar.rs        bottom bar of shortcuts
         ├── text_input.rs    one-line text field
@@ -256,7 +256,7 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
 | `saved_filters`                         | saved (non-default) filters, by name       |
 | `problems`, `cursor`                    | problems matching the active filter; selected row |
 | `message`                               | error / info line for the user; empty = none |
-| `quit`                                  | set by `q`                                 |
+| `quit`                                  | set by `q` or `Ctrl-C`                     |
 
 Actions are split by topic into `problems.rs` and `filters.rs` (separate
 `impl App` blocks; as child modules of `app` they can use the private
@@ -293,6 +293,8 @@ the UI.
   again.
 - **Main loop:** draw → read a key → clear `message` (a message lasts one
   key) → `ProblemsView::handle_key` → repeat until `app.quit`.
+- **Ctrl-C** quits on the main screen and cancels any popup, like Esc
+  (`is_ctrl_c` / `is_cancel` in `ui/mod.rs`).
 - **Text:** widths are measured in terminal columns, not bytes or chars
   (`text::width`, `unicode-width`); characters the Unicode tables do not know,
   such as icon fonts, count as one column. `fit` cuts a text to an exact width
@@ -302,6 +304,11 @@ the UI.
   (0xRRGGBB) are sent exactly when the terminal advertises truecolor
   (`COLORTERM=truecolor` or `24bit`), otherwise mapped to the nearest of the
   256 colours.
+- **Selected row:** a `▸` in the first column (`theme::CURSOR`) plus the
+  `SELECTED_BG` background, in the problem list, the pickers and the filter
+  popup. The mark keeps the selection visible without colours (`NO_COLOR`,
+  monochrome terminals); the list reserves its column on every row, so the
+  other columns never shift.
 - **Minimum size:** 80×14. Smaller terminals get a message instead of the
   main screen, and the problem form and filter popup are not drawn (the small
   popups still are, shrunk to the screen).
@@ -349,16 +356,17 @@ popup) are **modal**: each runs its own small loop until it is answered.
 
 | Where        | Keys |
 |--------------|------|
-| Main screen  | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `d` delete, `q` quit |
-| Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc` cancel |
-| Contest form | `Tab`/`↓`/`Enter` next field, `Shift-Tab`/`↑` previous, `Enter` on the last field or `Ctrl-S` save, `Esc` cancel |
-| Filter popup | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Tab` `h/l` `←/→` switch column, `space` tick, `s` status, `n` save as, `Enter` activate, `x` delete, `Esc`/`q`/`f` close and store |
-| Pickers      | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Enter` choose / accept, `space` tick (multi), `Esc`/`q` cancel |
+| Main screen  | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `d` delete, `q`/`Ctrl-C` quit |
+| Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
+| Contest form | `Tab`/`↓`/`Enter` next field, `Shift-Tab`/`↑` previous, `Enter` on the last field or `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
+| Filter popup | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Tab` `h/l` `←/→` switch column, `space` tick, `s` status, `n` save as, `Enter` activate, `x` delete, `Esc`/`Ctrl-C`/`q`/`f` close and store |
+| Pickers      | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Enter` choose / accept, `space` tick (multi), `Esc`/`Ctrl-C`/`q` cancel |
 | Confirm      | `y` yes, any other key cancels |
+| Text prompt  | `Enter` accept, `Esc`/`Ctrl-C` cancel |
 | Text fields  | `←/→`, `Home/End` or `Ctrl-A/Ctrl-E`, `Backspace` (`Ctrl-H`), `Delete`, `Ctrl-U` clear |
 
-Outside text fields, keys with `Ctrl` or `Alt` are ignored (so `Ctrl-Q` does
-not quit).
+Outside text fields, other keys with `Ctrl` or `Alt` are ignored (so `Ctrl-Q`
+does not quit).
 
 ## Dependencies
 
