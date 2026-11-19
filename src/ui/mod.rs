@@ -3,6 +3,7 @@
 //!
 //! Never talks to the database directly. Depends on `app` and `model`.
 
+mod external;
 mod filter_view;
 mod header;
 mod keybar;

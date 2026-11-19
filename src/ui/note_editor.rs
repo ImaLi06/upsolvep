@@ -17,6 +17,10 @@
 //!   │ # Lazy propagation                     │
 //!   ╰────────────────────────────────────────╯
 //!     enter next   ^s save   esc close
+//!
+//! Ctrl-E opens the body in the user's editor (`$VISUAL`, `$EDITOR`) and
+//! takes back what it saves. In this screen Ctrl-E does not move to the end
+//! of the line: End does.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -24,14 +28,14 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Padding, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
-use ratatui_textarea::{TextArea, WrapMode};
+use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 
 use super::picker::{self, PickerItem};
 use super::popup::{self, Unsaved};
 use super::text::fit;
 use super::text_input::TextInput;
 use super::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
-use super::{Screen, header, is_cancel, keybar, markdown, read_key};
+use super::{Screen, external, header, is_cancel, keybar, markdown, read_key};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{IdSet, Note, find};
@@ -56,6 +60,10 @@ pub fn run(terminal: &mut DefaultTerminal, app: &mut App, existing: Option<Note>
             Step::Stay => {}
             Step::Close { saved } => return Ok(saved),
             Step::Pick(links) => editor.pick(terminal, app, links)?,
+            Step::External => match external::edit(terminal, &editor.body_text())? {
+                Ok(text) => editor.set_body(&text),
+                Err(message) => app.message = message,
+            },
             Step::AskUnsaved => match popup::unsaved(terminal, |f| editor.draw(f, app))? {
                 Unsaved::Save => {
                     if editor.save(app) {
@@ -105,6 +113,8 @@ enum Step {
     },
     /// Open the picker for these links (it needs the terminal).
     Pick(Links),
+    /// Edit the body in the user's editor (it needs the terminal).
+    External,
     /// Closing with unsaved changes: ask first.
     AskUnsaved,
 }
@@ -131,12 +141,7 @@ struct NoteEditor {
 impl NoteEditor {
     fn new(existing: Option<Note>) -> Self {
         let original = existing.unwrap_or_default();
-        // split('\n'), not lines(): keeps a final empty line.
-        let mut body = TextArea::new(original.body.split('\n').map(String::from).collect());
-        body.set_wrap_mode(WrapMode::WordOrGlyph);
-        body.set_cursor_line_style(Style::new()); // no underline on the cursor's line
-        body.set_placeholder_text("Write in Markdown…");
-        body.set_placeholder_style(fg(DIM));
+        let body = body_area(&original.body);
         // A new note starts on the title; an existing one on the body.
         let focus = if original.id == 0 {
             Focus::Title
@@ -165,6 +170,20 @@ impl NoteEditor {
     /// Narrow and F2 pressed: the preview instead of the body.
     fn only_preview(&self) -> bool {
         !self.wide && self.preview_toggled
+    }
+
+    /// Replace the body (edited in the user's editor), the cursor kept on
+    /// its line if the text still has it. Unchanged text: nothing happens
+    /// (the undo history is kept).
+    fn set_body(&mut self, text: &str) {
+        if text == self.body_text() {
+            return;
+        }
+        let row = self.body.cursor().0;
+        self.body = body_area(text);
+        let last = self.body.lines().len().saturating_sub(1);
+        let row = u16::try_from(row.min(last)).unwrap_or(u16::MAX);
+        self.body.move_cursor(CursorMove::Jump(row, 0));
     }
 
     fn body_text(&self) -> String {
@@ -213,6 +232,9 @@ impl NoteEditor {
             } else {
                 Step::Stay
             };
+        }
+        if key.code == KeyCode::Char('e') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return Step::External;
         }
         if key.code == KeyCode::F(2) {
             self.preview_toggled = !self.preview_toggled;
@@ -390,12 +412,14 @@ impl NoteEditor {
             Focus::Body if self.only_preview() => vec![
                 ("f2", preview_key),
                 ("j/k", "scroll"),
+                ("^e", "editor"),
                 ("^s", "save"),
                 ("esc", "close"),
             ],
             Focus::Body => vec![
                 ("shift-tab", "back"),
                 ("f2", preview_key),
+                ("^e", "editor"),
                 ("^s", "save"),
                 ("esc", "close"),
             ],
@@ -441,6 +465,17 @@ impl NoteEditor {
             ..area
         }
     }
+}
+
+/// The body's editing area holding `text`, cursor at the start.
+fn body_area(text: &str) -> TextArea<'static> {
+    // split('\n'), not lines(): keeps a final empty line.
+    let mut body = TextArea::new(text.split('\n').map(String::from).collect());
+    body.set_wrap_mode(WrapMode::WordOrGlyph);
+    body.set_cursor_line_style(Style::new()); // no underline on the cursor's line
+    body.set_placeholder_text("Write in Markdown…");
+    body.set_placeholder_style(fg(DIM));
+    body
 }
 
 /// Every problem, by name, for the problems picker (also those the active
@@ -855,5 +890,39 @@ mod tests {
         println!("{screen}");
         // Both the editor and the preview show the end.
         assert_eq!(screen.matches("line 60").count(), 2);
+    }
+
+    #[test]
+    fn ctrl_e_asks_for_the_users_editor() {
+        let mut app = app();
+        let mut ed = NoteEditor::new(None);
+        // From any field; on the title it no longer means "end of line".
+        assert_eq!(ed.handle_key(&mut app, ctrl('e')), Step::External);
+        ed.focus = Focus::Body;
+        assert_eq!(ed.handle_key(&mut app, ctrl('e')), Step::External);
+    }
+
+    #[test]
+    fn the_edited_body_replaces_the_old_one() {
+        let mut app = app();
+        let mut ed = NoteEditor::new(Some(Note {
+            id: 1,
+            title: "T".into(),
+            body: "one\ntwo\nthree".into(),
+            ..Note::default()
+        }));
+        ed.handle_key(&mut app, key(KeyCode::Down));
+        ed.handle_key(&mut app, key(KeyCode::Down)); // on "three"
+
+        ed.set_body("one\ntwo\nthree"); // saved without changes
+        assert!(!ed.changed());
+
+        ed.set_body("one\n2\nthree\nfour");
+        assert!(ed.changed());
+        assert_eq!(ed.body_text(), "one\n2\nthree\nfour");
+        assert_eq!(ed.body.cursor().0, 2, "still on the third line");
+
+        ed.set_body("short"); // fewer lines: on the last one
+        assert_eq!(ed.body.cursor().0, 0);
     }
 }

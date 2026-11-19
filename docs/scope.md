@@ -43,17 +43,16 @@ random practice sets.
 - **Platform colours and category icons** in the problem list.
 - **Separate development data:** debug builds use their own database, so
   development never touches the real one.
-- **Notes (first part):** notes with a title and a Markdown text, on their
+- **Notes:** notes with a title and a Markdown text, on their
   own screen, written in a full-screen editor and linked by hand to topics
   and problems. A problem's notes are listed under its details and open in a
   floating window to read. They are independent: deleting a linked problem or
   topic only removes the link. The Markdown is shown rendered, with a live
-  preview in the editor.
-  Formulas are shown in Unicode (`aᵢ ≤ 10⁹`).
+  preview in the editor, and the text can be edited in the user's own
+  editor (`$EDITOR`). Formulas are shown in Unicode (`aᵢ ≤ 10⁹`).
 
 ## Future work
 
-- **Notes, the rest:** editing a note in `$EDITOR`.
 - **Formulas as images:** the Unicode approximation (`α² + ∑ᵢ xᵢ`, `(a + b)/2`)
   is done; the real typeset formula as an image on terminals with a graphics
   protocol (Kitty, Sixel, iTerm2) is not.

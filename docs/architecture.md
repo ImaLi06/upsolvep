@@ -94,6 +94,7 @@ upsolvep/
         ├── notes_view.rs    notes screen: list, selected note, keys
         ├── note_editor.rs   full-screen note editor: title, links, ratatui-textarea body
         ├── note_popup.rs    one note, read-only, in a floating window
+        ├── external.rs      editing a text in the user's $EDITOR
         ├── problem_form.rs  add / edit problem, new contest form
         └── filter_view.rs   filter popup: checkbox tree + saved filters
 ```
@@ -305,6 +306,16 @@ the UI.
   by one, no echo, Ctrl-S reaches the app), alternate screen, hidden cursor,
   and a panic hook that restores the terminal. `ratatui::restore` gives the
   terminal back on exit, also after an error.
+- **Handing the terminal to an editor** (`external::edit`, Ctrl-E in the note
+  editor): the body goes to a temporary `.md` file (mode `0600`, removed
+  afterwards whatever happens); raw mode and the alternate screen are turned
+  off, `$VISUAL` / `$EDITOR` / `vi` runs on the file (its arguments split at
+  spaces: `code --wait` works, quoted arguments do not), then both are turned
+  back on and `terminal.resize` clears the screen and forgets the last frame,
+  so the next one is drawn whole. Not `terminal.clear()`: in this ratatui it
+  asks the terminal for the cursor position and fails if no answer comes. The
+  final newline editors add is removed; an editor that fails or cannot run
+  leaves the body as it was and says so in the key bar.
 - **Input:** `read_key()` blocks for the next event and returns only key
   presses; anything else (a resize) returns `None` and the loop just draws
   again.
@@ -425,7 +436,7 @@ over a background (a note can be long).
 | Notes panel  | `j/k` `↑↓` `g/G` `Home/End` move, `Enter`/`l`/`→` read the note, `Esc`/`n`/`q`/`h`/`←` back to the problem list |
 | Note popup   | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `Esc`/`q`/`Enter`/`Ctrl-C` close |
 | Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` new, `e`/`Enter` edit, `d` delete, `q` quit; narrow: `Enter`/`l`/`→` open the note (then `Enter` edits), `Esc`/`q`/`h`/`←` back to the list |
-| Note editor  | Fields in order: Title, Topics, Problems, body. Title: `Enter`/`Tab`/`↓` next. Topics / Problems: `Enter` open the picker, `Tab`/`↓` next, `Shift-Tab`/`↑` previous. Body: `Shift-Tab`, or `↑` on the first line, back to Problems; `Tab` indents; the rest is `ratatui-textarea`'s editing (arrows, `Home/End`, `Ctrl-U`/`Ctrl-R` undo / redo, ...). Everywhere: `F2` show / hide the preview, `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved). Narrow preview shown: `j/k` `↑↓` `PgUp/PgDn` `g/G` scroll it |
+| Note editor  | Fields in order: Title, Topics, Problems, body. Title: `Enter`/`Tab`/`↓` next. Topics / Problems: `Enter` open the picker, `Tab`/`↓` next, `Shift-Tab`/`↑` previous. Body: `Shift-Tab`, or `↑` on the first line, back to Problems; `Tab` indents; the rest is `ratatui-textarea`'s editing (arrows, `Home/End`, `Ctrl-U`/`Ctrl-R` undo / redo, ...). Everywhere: `F2` show / hide the preview, `Ctrl-E` edit the body in `$EDITOR` (here Ctrl-E is not "end of line": End is), `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved). Narrow preview shown: `j/k` `↑↓` `PgUp/PgDn` `g/G` scroll it |
 | Unsaved      | `y` save, `n` discard, any other key keeps editing |
 | Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
 | Contest form | `Tab`/`↓`/`Enter` next field, `Shift-Tab`/`↑` previous, `Enter` on the last field or `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
