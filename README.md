@@ -41,7 +41,8 @@ practice next.
   under its details, and each opens in a floating window to read. Notes stay
   when the problems or topics they link to are deleted. The Markdown is
   shown rendered (headings, lists, code, quotes, tables...), with a live
-  preview while you write. Rendered formulas are on the way.
+  preview while you write. LaTeX formulas (`$a_i \le 10^9$`) are shown in
+  Unicode (`aᵢ ≤ 10⁹`), fractions, roots, cases and matrices included.
 - **Everything in one local file** (SQLite), no account, no server.
 
 ## Requirements

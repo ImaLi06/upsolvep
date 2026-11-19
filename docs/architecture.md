@@ -83,6 +83,7 @@ upsolvep/
         ├── theme.rs         colours, styles, rounded_box, platform colours, ▸ mark
         ├── text.rs          width / fit / wrap_columns / wrap_spans: text by terminal columns
         ├── markdown.rs      Markdown to wrapped lines (pulldown-cmark)
+        ├── latex.rs         LaTeX formulas to Unicode text (techxt)
         ├── time.rs          timestamps as local dates (jiff)
         ├── header.rs        top line: app name, screen tabs, summary
         ├── keybar.rs        bottom bar of shortcuts and the message
@@ -328,11 +329,20 @@ the UI.
 - **Markdown** (`markdown::render(text, width)`): `pulldown-cmark` parses,
   and the module draws headings (the `#` kept, dimmed), emphasis, inline
   and block code, lists (`•`, numbers, `☐`/`☑` tasks, nested), quotes
-  (`│`), links (the URL after the text), tables, rules and formulas (shown
-  as written, in the code colour, until they are rendered). It wraps the
+  (`│`), links (the URL after the text), tables, rules and formulas (in
+  the text for `$...$`, on lines of their own for `$$...$$`). It wraps the
   text itself, so a list item or a quote keeps its indentation on every
   line, and every line it returns is one row. A single newline breaks the
   line, unlike standard Markdown: a note shows its lines as written.
+- **Formulas** (`latex.rs`): the `techxt` crate converts them, built once
+  (`LazyLock`) with upright letters (its default italic ones, `𝑎`, are
+  separate characters that look odd in a terminal) and unknown commands
+  kept as written instead of dropped. `to_unicode` gives one line for `$...$`
+  (`x^2` → `x²`, `\frac{a}{b}` → `a/b`, `x_b` when Unicode has no small
+  `b`); `display_lines` gives the 2D layout of `$$...$$` (aligned rows, big
+  braces for `cases`, matrices), which the Markdown renderer keeps without
+  wrapping. A formula that cannot be parsed is shown as written. Two touch-ups
+  afterwards: `^∘` → `°`, `'` → `′`.
 - **Colours:** theme colours are xterm-256 palette indices. Platform colours
   (0xRRGGBB) are sent exactly when the terminal advertises truecolor
   (`COLORTERM=truecolor` or `24bit`), otherwise mapped to the nearest of the
@@ -440,3 +450,4 @@ does not quit).
 | `jiff`          | Timestamps as local dates and times (time zone from the system) |
 | `ratatui-textarea` | Multi-line text editing for the note body (same ratatui and crossterm versions) |
 | `pulldown-cmark` | Markdown parser (CommonMark plus tables, tasks, strikethrough and `$` math); without its default features, which build HTML |
+| `techxt`        | LaTeX formulas to Unicode text, inline and in 2D (display) |

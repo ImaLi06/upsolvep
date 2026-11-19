@@ -1,6 +1,7 @@
 //! Markdown to terminal lines: headings, emphasis, code, lists, quotes,
-//! links, tables and rules. Formulas (`$...$`, `$$...$$`) are shown as
-//! written, in their own colour.
+//! links, tables and rules. Formulas (`$...$` in the text, `$$...$$` on
+//! lines of their own) are converted to Unicode (see `latex`) and shown in
+//! their own colour.
 //!
 //! The text is wrapped here, not by ratatui, so that the wrapped lines of a
 //! list item or a quote keep its indentation.
@@ -13,6 +14,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use super::latex;
 use super::text::{fit, width, wrap_columns, wrap_spans};
 use super::theme::{ACCENT, CODE, DIM, bold, fg};
 
@@ -96,8 +98,12 @@ impl Renderer {
             Event::End(tag) => self.end(tag),
             Event::Text(t) => self.text(&t, self.style()),
             Event::Code(t) => self.text(&t, self.style().patch(fg(CODE))),
-            Event::InlineMath(t) => self.text(&format!("${t}$"), math()),
-            Event::DisplayMath(t) => self.text(&format!("$${t}$$"), math()),
+            Event::InlineMath(t) => {
+                // Inside the text; a `\\` line break becomes a space.
+                let formula = latex::to_unicode(&t).replace('\n', " ");
+                self.text(&formula, math());
+            }
+            Event::DisplayMath(t) => self.display_math(&t),
             Event::InlineHtml(t) => self.text(&t, fg(DIM)),
             Event::Html(t) => {
                 for line in t.lines() {
@@ -328,6 +334,32 @@ impl Renderer {
             .extend(wrap_spans(&spans, self.width, &first, &rest));
     }
 
+    /// A `$$...$$` formula: on lines of its own, indented; `\\` starts a
+    /// new line.
+    fn display_math(&mut self, src: &str) {
+        self.flush(); // the text before it
+        let indent = Span::raw("    ");
+        let (mut first, mut rest) = self.prefixes();
+        first.push(indent.clone());
+        rest.push(indent);
+        let lines = latex::display_lines(src);
+        if let [line] = lines.as_slice() {
+            // One line: wrapped like text if it is too long.
+            let spans = [Span::styled(line.clone(), math())];
+            self.out
+                .extend(wrap_spans(&spans, self.width, &first, &rest));
+            return;
+        }
+        // A layout (aligned rows, a matrix): kept as it is, never wrapped
+        // (that would break the alignment); a line too long is clipped.
+        let mut prefix = first;
+        for line in lines {
+            let mut spans = std::mem::replace(&mut prefix, rest.clone());
+            spans.push(Span::styled(line, math()));
+            self.out.push(Line::from(spans));
+        }
+    }
+
     /// A code block: indented, in the code colour, cut (not wrapped at
     /// words) when a line is too long.
     fn code_lines(&mut self, code: &str) {
@@ -472,7 +504,7 @@ mod tests {
     #[test]
     fn inline_styles() {
         let lines = render("*it* **bold** ~~no~~ `code` $x^2$", 40);
-        assert_eq!(texts(&lines), ["it bold no code $x^2$"]);
+        assert_eq!(texts(&lines), ["it bold no code x²"]);
         assert!(
             style_of(&lines, "it")
                 .add_modifier
@@ -489,7 +521,7 @@ mod tests {
                 .contains(Modifier::CROSSED_OUT)
         );
         assert_eq!(style_of(&lines, "code").fg, Some(CODE));
-        assert_eq!(style_of(&lines, "$x^2$"), math());
+        assert_eq!(style_of(&lines, "x²"), math());
     }
 
     #[test]
@@ -561,6 +593,24 @@ mod tests {
         );
         // Too wide: the widest column is narrowed.
         assert_eq!(show(md, 10)[2], "1  │ Two …");
+    }
+
+    #[test]
+    fn formulas() {
+        let md = "Sum $\\sum_{i=1}^n a_i$ fits.\n\n$$\n\\begin{aligned} s &= a + b \\\\ &\\le c \\end{aligned}\n$$\n\n- item $x_i$";
+        assert_eq!(
+            show(md, 40),
+            [
+                "Sum ∑ᵢ₌₁ⁿ aᵢ fits.",
+                "",
+                "    s = a + b",
+                "      ≤ c",
+                "",
+                "• item xᵢ"
+            ]
+        );
+        // The spaces a command adds around a word (" mod ") survive.
+        assert_eq!(show(r"$\gcd(b, a \bmod b)$", 40), ["gcd(b, a mod b)"]);
     }
 
     #[test]

@@ -49,16 +49,14 @@ random practice sets.
   floating window to read. They are independent: deleting a linked problem or
   topic only removes the link. The Markdown is shown rendered, with a live
   preview in the editor.
+  Formulas are shown in Unicode (`aᵢ ≤ 10⁹`).
 
 ## Future work
 
-- **Notes, the rest:** LaTeX formulas (`$...$`, `$$...$$`) rendered, and
-  editing a note in `$EDITOR`.
-- **Rendering formulas in the terminal:** a Unicode approximation that works
-  everywhere (`α² + ∑ᵢ xᵢ`), and the formula as an image on terminals with a
-  graphics protocol (Kitty, Sixel, iTerm2).
-- **Link notes to problems:** connect a note with the problems where it
-  applies.
+- **Notes, the rest:** editing a note in `$EDITOR`.
+- **Formulas as images:** the Unicode approximation (`α² + ∑ᵢ xᵢ`, `(a + b)/2`)
+  is done; the real typeset formula as an image on terminals with a graphics
+  protocol (Kitty, Sixel, iTerm2) is not.
 - **Random practice sets:** a list of N random problems chosen with filters
   (topics, solved or unsolved, difficulty, ...).
 - **Schema migrations:** numbered changes to existing databases

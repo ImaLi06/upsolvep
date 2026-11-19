@@ -6,6 +6,7 @@
 mod filter_view;
 mod header;
 mod keybar;
+mod latex;
 mod markdown;
 mod note_editor;
 mod note_popup;
