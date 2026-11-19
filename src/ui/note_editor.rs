@@ -5,6 +5,10 @@
 //! save them, so the editor also works where Ctrl-S never arrives (some
 //! terminal multiplexers take it).
 //!
+//! From `SPLIT_COLS` columns the body has a live preview at its right (the
+//! Markdown rendered); F2 hides it. Narrower, F2 switches the body between
+//! editing and the preview.
+//!
 //!   ╭─ New note ─────────────────────────────╮
 //!   │ › Title     Segment tree               │
 //!   │   Topics    Segment tree               │
@@ -18,7 +22,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Padding;
+use ratatui::widgets::{Padding, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 use ratatui_textarea::{TextArea, WrapMode};
 
@@ -27,13 +31,15 @@ use super::popup::{self, Unsaved};
 use super::text::fit;
 use super::text_input::TextInput;
 use super::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
-use super::{Screen, header, is_cancel, keybar, read_key};
+use super::{Screen, header, is_cancel, keybar, markdown, read_key};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{IdSet, Note, find};
 
 const MIN_COLS: u16 = 40;
 const MIN_ROWS: u16 = 10;
+/// From this width the preview sits next to the body.
+const SPLIT_COLS: u16 = 120;
 /// Width of the field labels ("Problems  ").
 const LABEL_COLS: usize = 10;
 
@@ -112,6 +118,14 @@ struct NoteEditor {
     problem_ids: IdSet,
     body: TextArea<'static>,
     focus: Focus,
+    /// F2 was pressed (an odd number of times): the preview shows when it
+    /// would not, and the other way round.
+    preview_toggled: bool,
+    /// The last frame was at least `SPLIT_COLS` wide.
+    wide: bool,
+    /// Narrow preview: first row shown, and the largest useful value.
+    preview_scroll: usize,
+    preview_max: usize,
 }
 
 impl NoteEditor {
@@ -136,7 +150,21 @@ impl NoteEditor {
             body,
             focus,
             original,
+            preview_toggled: false,
+            wide: false,
+            preview_scroll: 0,
+            preview_max: 0,
         }
+    }
+
+    /// Wide: the preview next to the body, unless hidden with F2.
+    fn side_preview(&self) -> bool {
+        self.wide && !self.preview_toggled
+    }
+
+    /// Narrow and F2 pressed: the preview instead of the body.
+    fn only_preview(&self) -> bool {
+        !self.wide && self.preview_toggled
     }
 
     fn body_text(&self) -> String {
@@ -185,6 +213,28 @@ impl NoteEditor {
             } else {
                 Step::Stay
             };
+        }
+        if key.code == KeyCode::F(2) {
+            self.preview_toggled = !self.preview_toggled;
+            self.preview_scroll = 0;
+            return Step::Stay;
+        }
+        if self.focus == Focus::Body && self.only_preview() {
+            // The body is hidden: keys scroll the preview, they never edit.
+            let scroll = |s: &mut Self, d: isize| {
+                s.preview_scroll = s.preview_scroll.saturating_add_signed(d).min(s.preview_max);
+            };
+            match key.code {
+                KeyCode::Char('j') | KeyCode::Down => scroll(self, 1),
+                KeyCode::Char('k') | KeyCode::Up => scroll(self, -1),
+                KeyCode::PageDown => scroll(self, 10),
+                KeyCode::PageUp => scroll(self, -10),
+                KeyCode::Char('g') | KeyCode::Home => self.preview_scroll = 0,
+                KeyCode::Char('G') | KeyCode::End => self.preview_scroll = self.preview_max,
+                KeyCode::BackTab => self.focus = Focus::Problems,
+                _ => {}
+            }
+            return Step::Stay;
         }
         match self.focus {
             Focus::Title => match key.code {
@@ -288,19 +338,86 @@ impl NoteEditor {
             Style::new()
         };
         self.body.set_cursor_style(cursor);
-        frame.render_widget(&self.body, body);
 
-        let hints: &[(&str, &str)] = match self.focus {
-            Focus::Title => &[("enter", "next"), ("^s", "save"), ("esc", "close")],
-            Focus::Topics | Focus::Problems => &[
+        self.wide = area.width >= SPLIT_COLS;
+        if self.side_preview() {
+            let [edit, gap, preview] = Layout::horizontal([
+                Constraint::Fill(1),
+                Constraint::Length(3),
+                Constraint::Fill(1),
+            ])
+            .areas(body);
+            frame.render_widget(&self.body, edit);
+            // A vertical rule between them, joined to the one above.
+            let x = gap.x + 1;
+            let bar_col = Rect { x, width: 1, ..gap };
+            let bars = vec![Line::styled("│", fg(DIM)); usize::from(gap.height)];
+            frame.render_widget(Paragraph::new(bars), bar_col);
+            let label = Rect {
+                x,
+                width: rule.right().saturating_sub(x),
+                ..rule
+            };
+            frame.render_widget(Line::styled("┬─ preview ", fg(DIM)), label);
+            self.draw_preview(frame, preview, true);
+        } else if self.only_preview() {
+            let label = Rect {
+                x: rule.x + 1,
+                width: rule.width.saturating_sub(1),
+                ..rule
+            };
+            frame.render_widget(Line::styled(" preview ", fg(DIM)), label);
+            self.draw_preview(frame, body, false);
+        } else {
+            frame.render_widget(&self.body, body);
+        }
+
+        let preview_key = if self.side_preview() {
+            "hide preview"
+        } else if self.only_preview() {
+            "edit"
+        } else {
+            "preview"
+        };
+        let hints: Vec<(&str, &str)> = match self.focus {
+            Focus::Title => vec![("enter", "next"), ("^s", "save"), ("esc", "close")],
+            Focus::Topics | Focus::Problems => vec![
                 ("enter", "choose"),
                 ("tab", "next"),
                 ("^s", "save"),
                 ("esc", "close"),
             ],
-            Focus::Body => &[("shift-tab", "back"), ("^s", "save"), ("esc", "close")],
+            Focus::Body if self.only_preview() => vec![
+                ("f2", preview_key),
+                ("j/k", "scroll"),
+                ("^s", "save"),
+                ("esc", "close"),
+            ],
+            Focus::Body => vec![
+                ("shift-tab", "back"),
+                ("f2", preview_key),
+                ("^s", "save"),
+                ("esc", "close"),
+            ],
         };
-        keybar::draw(frame, bar, hints, &app.message);
+        keybar::draw(frame, bar, &hints, &app.message);
+    }
+
+    /// The body rendered from Markdown. `follow`: scroll with the cursor (the
+    /// preview next to the body); otherwise the user scrolls it.
+    fn draw_preview(&mut self, frame: &mut Frame, area: Rect, follow: bool) {
+        let lines = markdown::render(&self.body_text(), usize::from(area.width));
+        let rows = usize::from(area.height);
+        self.preview_max = lines.len().saturating_sub(rows);
+        if follow {
+            // The cursor's place in the text, the same place in the preview.
+            let row = self.body.cursor().0;
+            let total = self.body.lines().len().max(1);
+            self.preview_scroll = (row * lines.len() / total).saturating_sub(rows / 2);
+        }
+        self.preview_scroll = self.preview_scroll.min(self.preview_max);
+        let para = Paragraph::new(lines).scroll((self.preview_scroll as u16, 0));
+        frame.render_widget(para, area);
     }
 
     /// "› Label     " at the start of `area`: the mark and the label's colour
@@ -668,5 +785,75 @@ mod tests {
         assert!(screen.contains(&topics));
         assert!(screen.contains("│ › Problems  Static Range Minimum Queries"));
         assert!(screen.contains("enter choose   tab next"));
+    }
+
+    #[test]
+    fn wide_shows_a_live_preview() {
+        let mut app = app();
+        let mut ed = NoteEditor::new(Some(Note {
+            id: 1,
+            title: "T".into(),
+            body: "## Lazy\n- push down".into(),
+            ..Note::default()
+        }));
+        let screen = render(&mut ed, &app, 130, 14);
+        println!("{screen}");
+        assert!(screen.contains("- push down"), "the text being edited");
+        assert!(screen.contains("• push down"), "and rendered");
+        assert!(screen.contains("┬─ preview"));
+        assert!(screen.contains("f2 hide preview"));
+
+        // It follows the edits.
+        ed.handle_key(&mut app, key(KeyCode::End));
+        type_text(&mut ed, &mut app, " now");
+        assert!(render(&mut ed, &app, 130, 14).contains("## Lazy now"));
+
+        ed.handle_key(&mut app, key(KeyCode::F(2)));
+        let screen = render(&mut ed, &app, 130, 14);
+        assert!(!screen.contains("• push down") && screen.contains("f2 preview"));
+    }
+
+    #[test]
+    fn narrow_switches_between_body_and_preview() {
+        let mut app = app();
+        let mut ed = NoteEditor::new(Some(Note {
+            id: 1,
+            title: "T".into(),
+            body: "- push down".into(),
+            ..Note::default()
+        }));
+        let screen = render(&mut ed, &app, 60, 14);
+        assert!(screen.contains("- push down") && !screen.contains("• push down"));
+
+        ed.handle_key(&mut app, key(KeyCode::F(2)));
+        let screen = render(&mut ed, &app, 60, 14);
+        println!("{screen}");
+        assert!(screen.contains("• push down") && !screen.contains("- push down"));
+        assert!(screen.contains("f2 edit   j/k scroll"));
+
+        // Keys scroll, they do not type into the hidden body.
+        type_text(&mut ed, &mut app, "jkx");
+        assert_eq!(ed.body_text(), "- push down");
+        ed.handle_key(&mut app, key(KeyCode::F(2)));
+        assert!(render(&mut ed, &app, 60, 14).contains("- push down"));
+    }
+
+    #[test]
+    fn side_preview_follows_the_cursor() {
+        let app = app();
+        let body: Vec<String> = (1..=60).map(|i| format!("line {i}")).collect();
+        let mut ed = NoteEditor::new(Some(Note {
+            id: 1,
+            title: "T".into(),
+            body: body.join("\n"),
+            ..Note::default()
+        }));
+        let screen = render(&mut ed, &app, 130, 20);
+        assert!(!screen.contains("line 60"));
+        ed.body.move_cursor(ratatui_textarea::CursorMove::Bottom);
+        let screen = render(&mut ed, &app, 130, 20);
+        println!("{screen}");
+        // Both the editor and the preview show the end.
+        assert_eq!(screen.matches("line 60").count(), 2);
     }
 }

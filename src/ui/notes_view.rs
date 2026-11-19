@@ -9,12 +9,12 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, HighlightSpacing, Padding, Paragraph, Row, Table, TableState, Wrap};
+use ratatui::widgets::{Cell, HighlightSpacing, Padding, Paragraph, Row, Table, TableState};
 use ratatui::{DefaultTerminal, Frame};
 
-use super::text::fit;
+use super::text::{fit, wrap_spans};
 use super::theme::{ACCENT, CURSOR, DIM, RED, SELECTED_BG, bold, fg, rounded_box};
-use super::{Screen, header, keybar, note_editor, popup, time};
+use super::{Screen, header, keybar, markdown, note_editor, popup, time};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Note, find};
@@ -236,23 +236,25 @@ fn draw_note(frame: &mut Frame, area: Rect, app: &App) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(n) = app.selected_note() else { return };
-    // Long lines wrap at word boundaries; rows past the bottom are clipped.
-    let text = Paragraph::new(note_lines(app, n)).wrap(Wrap { trim: false });
-    frame.render_widget(text, inner);
+    // Rows past the bottom are clipped.
+    let lines = note_lines(app, n, usize::from(inner.width));
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
-/// A note as lines to show: title, dates, links and the body as plain text
-/// (Markdown is rendered in a later step). Also used by the note popup.
-pub(super) fn note_lines(app: &App, n: &Note) -> Vec<Line<'static>> {
-    let mut lines = vec![
-        Line::styled(n.title.clone(), Style::new().add_modifier(Modifier::BOLD)),
-        Line::styled(dates(n), fg(DIM)),
-        Line::raw(""),
-        links_line("Topics", topic_names(app, n)),
-        links_line("Problems", problem_names(app, n)),
-        Line::raw(""),
-    ];
-    lines.extend(n.body.lines().map(|l| Line::raw(l.to_string())));
+/// A note as lines of at most `width` columns: title, dates, links and the
+/// body rendered from Markdown. Also used by the note popup.
+pub(super) fn note_lines(app: &App, n: &Note, width: usize) -> Vec<Line<'static>> {
+    let plain =
+        |text: String, style: Style| wrap_spans(&[Span::styled(text, style)], width, &[], &[]);
+    let mut lines = plain(n.title.clone(), Style::new().add_modifier(Modifier::BOLD));
+    lines.extend(plain(dates(n), fg(DIM)));
+    lines.push(Line::raw(""));
+    lines.extend(links_lines("Topics", topic_names(app, n), width));
+    lines.extend(links_lines("Problems", problem_names(app, n), width));
+    if !n.body.trim().is_empty() {
+        lines.push(Line::raw(""));
+        lines.extend(markdown::render(&n.body, width));
+    }
     lines
 }
 
@@ -270,14 +272,16 @@ fn dates(n: &Note) -> String {
     }
 }
 
-/// "Topics    Segment tree, Lazy propagation", or "—" for none.
-fn links_line(label: &str, names: Vec<String>) -> Line<'static> {
+/// "Topics    Segment tree, Lazy propagation", or "—" for none; long lists
+/// wrap under the names, not under the label.
+fn links_lines(label: &str, names: Vec<String>, width: usize) -> Vec<Line<'static>> {
     let value = if names.is_empty() {
         Span::styled("—", fg(DIM))
     } else {
         Span::raw(names.join(", "))
     };
-    Line::from(vec![Span::styled(format!("{label:<10}"), fg(DIM)), value])
+    let label = Span::styled(format!("{label:<10}"), fg(DIM));
+    wrap_spans(&[value], width, &[label], &[Span::raw(" ".repeat(10))])
 }
 
 fn topic_names(app: &App, n: &Note) -> Vec<String> {

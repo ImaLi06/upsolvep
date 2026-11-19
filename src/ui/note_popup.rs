@@ -5,7 +5,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::text::Line;
-use ratatui::widgets::{Padding, Paragraph, Wrap};
+use ratatui::widgets::{Padding, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 
 use super::notes_view::note_lines;
@@ -101,9 +101,10 @@ impl NotePopup {
         ])
         .areas(inner);
 
-        let para = Paragraph::new(note_lines(app, note)).wrap(Wrap { trim: false });
-        // Rows the text takes once wrapped: scrolling stops at its end.
-        let total = para.line_count(text.width);
+        // Already wrapped to the width: one line is one row.
+        let lines = note_lines(app, note, usize::from(text.width));
+        let total = lines.len();
+        let para = Paragraph::new(lines);
         self.rows = usize::from(text.height);
         self.max_scroll = total.saturating_sub(self.rows);
         self.scroll = self.scroll.min(self.max_scroll);

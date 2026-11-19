@@ -81,7 +81,8 @@ upsolvep/
     └── ui/
         ├── mod.rs           run(): terminal setup, main loop, read_key(); Screen, Ui
         ├── theme.rs         colours, styles, rounded_box, platform colours, ▸ mark
-        ├── text.rs          width / fit / wrap_columns: text by terminal columns
+        ├── text.rs          width / fit / wrap_columns / wrap_spans: text by terminal columns
+        ├── markdown.rs      Markdown to wrapped lines (pulldown-cmark)
         ├── time.rs          timestamps as local dates (jiff)
         ├── header.rs        top line: app name, screen tabs, summary
         ├── keybar.rs        bottom bar of shortcuts and the message
@@ -322,7 +323,16 @@ the UI.
   (`text::width`, `unicode-width`); characters the Unicode tables do not know,
   such as icon fonts, count as one column. `fit` cuts a text to an exact width
   with "…"; `wrap_columns` splits it over several lines (long URLs in the
-  details panel).
+  details panel); `wrap_spans` lays styled text out at word boundaries,
+  with one prefix for the first line and another for the rest.
+- **Markdown** (`markdown::render(text, width)`): `pulldown-cmark` parses,
+  and the module draws headings (the `#` kept, dimmed), emphasis, inline
+  and block code, lists (`•`, numbers, `☐`/`☑` tasks, nested), quotes
+  (`│`), links (the URL after the text), tables, rules and formulas (shown
+  as written, in the code colour, until they are rendered). It wraps the
+  text itself, so a list item or a quote keeps its indentation on every
+  line, and every line it returns is one row. A single newline breaks the
+  line, unlike standard Markdown: a note shows its lines as written.
 - **Colours:** theme colours are xterm-256 palette indices. Platform colours
   (0xRRGGBB) are sent exactly when the terminal advertises truecolor
   (`COLORTERM=truecolor` or `24bit`), otherwise mapped to the nearest of the
@@ -386,9 +396,9 @@ over a background (a note can be long).
 |--------------------|-------------------------------------------------------------|
 | `header.rs`        | App name, one tab per screen (active one reversed), a summary at the right if it fits |
 | `problems_view.rs` | Header summary (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem, the notes panel under them (its notes, newest first; a `List` with the `▸` only while it has the focus, accent border when focused, "n focus" on the bottom border otherwise), key bar for the focused part |
-| `note_popup.rs`    | One note, read-only, in a window of 4/5 of the screen (at most 100 columns): the same lines as the notes screen, scrolled with j/k; "rows 1–14 of 46" when it does not fit (`Paragraph::line_count` counts the wrapped rows) |
-| `notes_view.rs`    | Header summary (note count), note list (title, local date of the last edit), the selected note (title, dates, topics, problems, body as plain text), key bar; one pane at a time below 80 columns |
-| `note_editor.rs`   | Title (one-line field), Topics and Problems (the linked names, cut to the width; Enter opens a multi picker: topics by category, every problem by name, also those the filter hides), then the body (`ratatui-textarea`: word wrap, undo / redo, Tab indents). `›` and the label colour mark the focused field; "unsaved" in the header summary; key bar for the focused field |
+| `note_popup.rs`    | One note, read-only, in a window of 4/5 of the screen (at most 100 columns): the same lines as the notes screen, scrolled with j/k; "rows 1–14 of 46" when it does not fit |
+| `notes_view.rs`    | Header summary (note count), note list (title, local date of the last edit), the selected note (`note_lines`: title, dates, topics, problems, the body rendered from Markdown), key bar; one pane at a time below 80 columns |
+| `note_editor.rs`   | Title (one-line field), Topics and Problems (the linked names, cut to the width; Enter opens a multi picker: topics by category, every problem by name, also those the filter hides), then the body (`ratatui-textarea`: word wrap, undo / redo, Tab indents). From 120 columns a live preview (the body rendered) sits at its right and scrolls with the cursor; F2 hides it. Narrower, F2 shows the preview instead of the body (j/k scroll it). `›` and the label colour mark the focused field; "unsaved" in the header summary; key bar for the focused field |
 | `problem_form.rs`  | Name, URL, Platform, Contest, Topics, Status; the new contest form on top |
 | `filter_view.rs`   | Status, checkbox tree of categories / topics, saved filters (● marks the active one) |
 | `picker.rs`        | Choose one / tick several; group headers cannot be chosen and are skipped by the cursor. `/` searches: only labels containing the text (ignoring case) are shown, with their group headers; ticks are kept while searching. The height follows the full list, so it does not jump while typing |
@@ -405,7 +415,7 @@ over a background (a note can be long).
 | Notes panel  | `j/k` `↑↓` `g/G` `Home/End` move, `Enter`/`l`/`→` read the note, `Esc`/`n`/`q`/`h`/`←` back to the problem list |
 | Note popup   | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `Esc`/`q`/`Enter`/`Ctrl-C` close |
 | Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` new, `e`/`Enter` edit, `d` delete, `q` quit; narrow: `Enter`/`l`/`→` open the note (then `Enter` edits), `Esc`/`q`/`h`/`←` back to the list |
-| Note editor  | Fields in order: Title, Topics, Problems, body. Title: `Enter`/`Tab`/`↓` next. Topics / Problems: `Enter` open the picker, `Tab`/`↓` next, `Shift-Tab`/`↑` previous. Body: `Shift-Tab`, or `↑` on the first line, back to Problems; `Tab` indents; the rest is `ratatui-textarea`'s editing (arrows, `Home/End`, `Ctrl-U`/`Ctrl-R` undo / redo, ...). Everywhere: `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved) |
+| Note editor  | Fields in order: Title, Topics, Problems, body. Title: `Enter`/`Tab`/`↓` next. Topics / Problems: `Enter` open the picker, `Tab`/`↓` next, `Shift-Tab`/`↑` previous. Body: `Shift-Tab`, or `↑` on the first line, back to Problems; `Tab` indents; the rest is `ratatui-textarea`'s editing (arrows, `Home/End`, `Ctrl-U`/`Ctrl-R` undo / redo, ...). Everywhere: `F2` show / hide the preview, `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved). Narrow preview shown: `j/k` `↑↓` `PgUp/PgDn` `g/G` scroll it |
 | Unsaved      | `y` save, `n` discard, any other key keeps editing |
 | Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
 | Contest form | `Tab`/`↓`/`Enter` next field, `Shift-Tab`/`↑` previous, `Enter` on the last field or `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
@@ -424,8 +434,9 @@ does not quit).
 | Crate           | Used for                                                      |
 |-----------------|---------------------------------------------------------------|
 | `rusqlite`      | SQLite; the `bundled` feature compiles SQLite into the binary, so the system's version does not matter |
-| `ratatui`       | Widgets, layout and rendering; its `crossterm` backend handles the terminal and keys (`ratatui::crossterm`). Feature `unstable-rendered-line-info` for `Paragraph::line_count` (scrolling the note popup); unstable means its API may change in a later ratatui |
+| `ratatui`       | Widgets, layout and rendering; its `crossterm` backend handles the terminal and keys (`ratatui::crossterm`) |
 | `dirs`          | The user's data directory on each system                       |
 | `unicode-width` | Column width of characters                                     |
 | `jiff`          | Timestamps as local dates and times (time zone from the system) |
 | `ratatui-textarea` | Multi-line text editing for the note body (same ratatui and crossterm versions) |
+| `pulldown-cmark` | Markdown parser (CommonMark plus tables, tasks, strikethrough and `$` math); without its default features, which build HTML |

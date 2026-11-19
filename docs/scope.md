@@ -47,12 +47,13 @@ random practice sets.
   own screen, written in a full-screen editor and linked by hand to topics
   and problems. A problem's notes are listed under its details and open in a
   floating window to read. They are independent: deleting a linked problem or
-  topic only removes the link.
+  topic only removes the link. The Markdown is shown rendered, with a live
+  preview in the editor.
 
 ## Future work
 
-- **Notes, the rest:** render the Markdown, with LaTeX for formulas
-  (`$...$`, `$$...$$`), and a live preview in the editor.
+- **Notes, the rest:** LaTeX formulas (`$...$`, `$$...$$`) rendered, and
+  editing a note in `$EDITOR`.
 - **Rendering formulas in the terminal:** a Unicode approximation that works
   everywhere (`α² + ∑ᵢ xᵢ`), and the formula as an image on terminals with a
   graphics protocol (Kitty, Sixel, iTerm2).
