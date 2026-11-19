@@ -230,14 +230,20 @@ impl NotesView {
     }
 }
 
-/// The selected note: title, dates, links and the body as plain text
-/// (Markdown is rendered in a later step).
+/// The selected note (see `note_lines`).
 fn draw_note(frame: &mut Frame, area: Rect, app: &App) {
     let block = rounded_box("Note", DIM).padding(Padding::new(2, 2, 1, 0));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(n) = app.selected_note() else { return };
+    // Long lines wrap at word boundaries; rows past the bottom are clipped.
+    let text = Paragraph::new(note_lines(app, n)).wrap(Wrap { trim: false });
+    frame.render_widget(text, inner);
+}
 
+/// A note as lines to show: title, dates, links and the body as plain text
+/// (Markdown is rendered in a later step). Also used by the note popup.
+pub(super) fn note_lines(app: &App, n: &Note) -> Vec<Line<'static>> {
     let mut lines = vec![
         Line::styled(n.title.clone(), Style::new().add_modifier(Modifier::BOLD)),
         Line::styled(dates(n), fg(DIM)),
@@ -247,8 +253,7 @@ fn draw_note(frame: &mut Frame, area: Rect, app: &App) {
         Line::raw(""),
     ];
     lines.extend(n.body.lines().map(|l| Line::raw(l.to_string())));
-    // Long lines wrap at word boundaries; rows past the bottom are clipped.
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+    lines
 }
 
 /// "edited 2026-11-17 14:32 · created 2026-11-10", or only "created ..."

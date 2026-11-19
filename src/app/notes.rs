@@ -10,6 +10,14 @@ impl App {
         self.notes.get(self.note_cursor)
     }
 
+    /// The notes linked to problem `problem_id`, most recently edited first.
+    pub fn notes_of(&self, problem_id: i64) -> Vec<&Note> {
+        self.notes
+            .iter()
+            .filter(|n| n.problem_ids.contains(problem_id))
+            .collect()
+    }
+
     /// Move the note cursor by `delta` rows, clamped to the list.
     pub fn move_note_cursor(&mut self, delta: isize) {
         let Some(last) = self.notes.len().checked_sub(1) else {
@@ -171,6 +179,25 @@ mod tests {
         gone.id = 999;
         assert!(!app.save_note(&gone));
         assert!(app.message.contains("Cannot save the note"));
+    }
+
+    #[test]
+    fn notes_of_a_problem() {
+        let mut app = app();
+        assert!(app.save_problem(&problem(&app, "A")));
+        let a = app.selected().unwrap().id;
+        assert!(app.save_problem(&problem(&app, "B")));
+        let b = app.selected().unwrap().id;
+        for (title, ids) in [("Only A", vec![a]), ("Both", vec![a, b]), ("None", vec![])] {
+            let mut n = note(title);
+            n.problem_ids = ids.into_iter().collect();
+            assert!(app.save_note(&n));
+        }
+        let titles =
+            |id| -> Vec<String> { app.notes_of(id).iter().map(|n| n.title.clone()).collect() };
+        assert_eq!(titles(a), ["Both", "Only A"]); // newest first
+        assert_eq!(titles(b), ["Both"]);
+        assert!(titles(999).is_empty());
     }
 
     #[test]

@@ -6,7 +6,9 @@ edition = "2024"
 [dependencies]
 dirs = "7.0.0"
 jiff = "1.0.1"
-ratatui = "0.30.2"
+# unstable-rendered-line-info: Paragraph::line_count, the rows a wrapped
+# text takes (to scroll the note popup to its end).
+ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
 ratatui-textarea = "0.9.4"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 unicode-width = "0.2.3"

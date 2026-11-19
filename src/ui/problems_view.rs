@@ -1,24 +1,38 @@
-//! The main screen: header, problem list, details of the selected problem
-//! and the key bar.
+//! The main screen: header, problem list, details of the selected problem,
+//! its notes and the key bar.
+//!
+//! The notes panel sits under the details when the terminal has at least
+//! `NOTES_MIN_ROWS` rows. `n` moves the focus into it (j/k choose a note,
+//! Enter reads it in a popup, Esc goes back); with the panel hidden, `n`
+//! opens the notes directly.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Cell, HighlightSpacing, Padding, Paragraph, Row, Table, TableState};
+use ratatui::widgets::{
+    Block, BorderType, Cell, HighlightSpacing, List, ListItem, ListState, Padding, Paragraph, Row,
+    Table, TableState,
+};
 use ratatui::{DefaultTerminal, Frame};
 
+use super::picker::{self, PickerItem};
 use super::text::{fit, width, wrap_columns};
 use super::theme::{ACCENT, CURSOR, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, rounded_box};
-use super::{Screen, filter_view, header, keybar, popup, problem_form};
+use super::{Screen, filter_view, header, keybar, note_popup, popup, problem_form};
 use crate::app::App;
 use crate::error::Result;
-use crate::model::{FilterStatus, Problem, Topic, find};
+use crate::model::{FilterStatus, Note, Problem, Topic, find};
 
 const MIN_COLS: u16 = 80;
 const MIN_ROWS: u16 = 14;
 
 const PLATFORM_COLS: usize = 11;
+/// The notes panel is shown from this many terminal rows; below, the
+/// details need all the height.
+const NOTES_MIN_ROWS: u16 = 20;
+/// Height of the notes panel: 4 notes and the borders.
+const NOTES_ROWS: u16 = 6;
 
 pub fn status_name(s: FilterStatus) -> &'static str {
     match s {
@@ -36,6 +50,19 @@ pub enum Modal {
     AddProblem,
     EditProblem,
     Filter,
+    /// Read this note in a popup.
+    ViewNote(i64),
+    /// The notes panel is hidden: choose one of the selected problem's
+    /// notes (if it has more than one), then read it.
+    ChooseNote,
+}
+
+/// Which part of the screen gets the keys.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Focus {
+    #[default]
+    List,
+    Notes,
 }
 
 /// State of the screen that is not app state.
@@ -46,6 +73,11 @@ pub struct ProblemsView {
     table: TableState,
     /// Rows the list showed in the last frame, for PageUp / PageDown.
     list_rows: usize,
+    focus: Focus,
+    /// Selected note in the notes panel and its scroll offset.
+    notes: ListState,
+    /// The last frame showed the notes panel.
+    notes_panel: bool,
 }
 
 impl ProblemsView {
@@ -63,13 +95,69 @@ impl ProblemsView {
             Constraint::Length(1),
         ])
         .areas(area);
-        let [list, details] =
+        let [list, right] =
             Layout::horizontal([Constraint::Percentage(60), Constraint::Fill(1)]).areas(body);
 
         draw_header(frame, header, app);
         self.draw_list(frame, list, app);
-        draw_details(frame, details, app);
-        draw_keybar(frame, bar, app);
+        self.notes_panel = area.height >= NOTES_MIN_ROWS;
+        if self.notes_panel {
+            let [details, notes] =
+                Layout::vertical([Constraint::Fill(1), Constraint::Length(NOTES_ROWS)])
+                    .areas(right);
+            draw_details(frame, details, app);
+            self.draw_notes(frame, notes, app);
+        } else {
+            draw_details(frame, right, app);
+        }
+        self.draw_keybar(frame, bar, app);
+    }
+
+    /// The notes of the selected problem. Focused: accent border and the
+    /// cursor on a note; otherwise "n focus" on the bottom border tells how
+    /// to get in.
+    fn draw_notes(&mut self, frame: &mut Frame, area: Rect, app: &App) {
+        let notes = selected_notes(app);
+        let focused = self.focus == Focus::Notes;
+        let border = if focused { ACCENT } else { DIM };
+        let mut block = Block::bordered()
+            .border_type(BorderType::Rounded)
+            .border_style(fg(border))
+            .title(Line::from(vec![
+                Span::styled("─", fg(border)),
+                Span::styled(" Notes ", bold(ACCENT)),
+                Span::styled(format!("({}) ", notes.len()), fg(DIM)),
+            ]));
+        if !focused && !notes.is_empty() {
+            block = block.title_bottom(
+                Line::from(vec![
+                    Span::styled(" n ", bold(ACCENT)),
+                    Span::styled("focus ", fg(DIM)),
+                ])
+                .right_aligned(),
+            );
+        }
+        let inner = block.inner(area);
+        frame.render_widget(block, area);
+
+        if notes.is_empty() {
+            frame.render_widget(Line::styled("  No notes", fg(DIM)), inner);
+            return;
+        }
+        let cols = usize::from(inner.width).saturating_sub(2);
+        let items: Vec<ListItem> = notes
+            .iter()
+            .map(|n| ListItem::new(format!(" {}", fit(&n.title, cols))))
+            .collect();
+        let list = List::new(items)
+            .highlight_style(Style::new().bg(SELECTED_BG).add_modifier(Modifier::BOLD))
+            .highlight_symbol(Span::styled(CURSOR, fg(ACCENT)))
+            .highlight_spacing(HighlightSpacing::Always);
+        // No cursor while the focus is on the problem list.
+        if !focused {
+            self.notes.select(None);
+        }
+        frame.render_stateful_widget(list, inner, &mut self.notes);
     }
 
     fn draw_list(&mut self, frame: &mut Frame, area: Rect, app: &App) {
@@ -143,6 +231,13 @@ impl ProblemsView {
         {
             return None; // no Ctrl / Alt shortcuts on this screen (Ctrl-C: see Ui)
         }
+        // The notes may have gone (deleted on the notes screen).
+        if self.focus == Focus::Notes && selected_notes(app).is_empty() {
+            self.focus = Focus::List;
+        }
+        if self.focus == Focus::Notes {
+            return self.notes_key(app, key);
+        }
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
         let len = app.problems.len() as isize;
 
@@ -163,6 +258,40 @@ impl ProblemsView {
             }
             // TEMPORARY: the filter popup comes in step 5d.
             KeyCode::Char('f') => return Some(Modal::Filter),
+            KeyCode::Char('n') if app.selected().is_some() => {
+                if selected_notes(app).is_empty() {
+                    app.message = "This problem has no notes".into();
+                } else if self.notes_panel {
+                    self.focus = Focus::Notes;
+                    self.notes.select(Some(0));
+                } else {
+                    return Some(Modal::ChooseNote);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    /// Keys while the notes panel has the focus.
+    fn notes_key(&mut self, app: &App, key: KeyEvent) -> Option<Modal> {
+        let notes = selected_notes(app);
+        let last = notes.len() - 1; // not empty: see handle_key
+        let row = self.notes.selected().unwrap_or(0).min(last);
+        let to = |row: usize| Some(row.min(last));
+        match key.code {
+            KeyCode::Char('j') | KeyCode::Down => self.notes.select(to(row + 1)),
+            KeyCode::Char('k') | KeyCode::Up => self.notes.select(to(row.saturating_sub(1))),
+            KeyCode::Char('g') | KeyCode::Home => self.notes.select(Some(0)),
+            KeyCode::Char('G') | KeyCode::End => self.notes.select(Some(last)),
+            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right => {
+                return Some(Modal::ViewNote(notes[row].id));
+            }
+            // Back to the problem list. q backs out too: it never quits
+            // from inside a panel.
+            KeyCode::Esc | KeyCode::Char('n' | 'q' | 'h') | KeyCode::Left => {
+                self.focus = Focus::List
+            }
             _ => {}
         }
         None
@@ -199,9 +328,62 @@ impl ProblemsView {
                 }
             }
             Modal::Filter => filter_view::run(terminal, self, app)?,
+            Modal::ViewNote(id) => {
+                let app: &App = app; // only read from here on
+                if let Some(n) = app.notes.iter().find(|n| n.id == id) {
+                    note_popup::show(terminal, |f| self.draw(f, app), app, n)?;
+                }
+            }
+            Modal::ChooseNote => {
+                let app: &App = app;
+                let notes = selected_notes(app);
+                let chosen = match notes.len() {
+                    0 => None,
+                    1 => Some(0),
+                    _ => {
+                        let items: Vec<PickerItem> = notes
+                            .iter()
+                            .map(|n| PickerItem {
+                                label: n.title.clone(),
+                                id: n.id,
+                                ..Default::default()
+                            })
+                            .collect();
+                        let background = |f: &mut Frame| self.draw(f, app);
+                        picker::single(terminal, background, "Notes", &items, 0)?
+                    }
+                };
+                if let Some(i) = chosen {
+                    note_popup::show(terminal, |f| self.draw(f, app), app, notes[i])?;
+                }
+            }
         }
         Ok(())
     }
+
+    fn draw_keybar(&self, frame: &mut Frame, area: Rect, app: &App) {
+        if self.focus == Focus::Notes {
+            let hints = [("enter", "read"), ("j/k", "move"), ("esc", "back")];
+            keybar::draw(frame, area, &hints, &app.message);
+            return;
+        }
+        // Short labels: everything must fit in 80 columns (j/k is obvious).
+        let hints = [
+            ("a", "add"),
+            ("e", "edit"),
+            ("space", "solved"),
+            ("s", status_name(app.filter.status)),
+            ("f", "filter"),
+            ("d", "delete"),
+            ("q", "quit"),
+        ];
+        keybar::draw(frame, area, &hints, &app.message);
+    }
+}
+
+/// The notes of the selected problem (none if no problem is selected).
+fn selected_notes(app: &App) -> Vec<&Note> {
+    app.selected().map_or(Vec::new(), |p| app.notes_of(p.id))
 }
 
 /// Icon of the category a topic belongs to ("" if unknown or none).
@@ -325,20 +507,6 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-fn draw_keybar(frame: &mut Frame, area: Rect, app: &App) {
-    // Short labels: everything must fit in 80 columns (j/k is obvious).
-    let hints = [
-        ("a", "add"),
-        ("e", "edit"),
-        ("space", "solved"),
-        ("s", status_name(app.filter.status)),
-        ("f", "filter"),
-        ("d", "delete"),
-        ("q", "quit"),
-    ];
-    keybar::draw(frame, area, &hints, &app.message);
-}
-
 #[cfg(test)]
 mod tests {
     use ratatui::Terminal;
@@ -347,7 +515,7 @@ mod tests {
 
     use super::*;
     use crate::db;
-    use crate::model::Problem;
+    use crate::model::{Note, Problem};
 
     /// An app with three problems, listed as "Graph walk", "Two Sum"
     /// (solved, two topics) and "Zeta"; the cursor on the first.
@@ -508,5 +676,107 @@ mod tests {
         let screen = render(&mut ProblemsView::default(), &app, 100, 16);
         let last = screen.lines().last().unwrap();
         assert!(last.contains("q quit") && last.contains("x…"));
+    }
+
+    /// `app()` plus two notes on "Graph walk" (the first row) and one on
+    /// nothing. Listed newest first: "BFS", "DFS".
+    fn app_with_notes() -> App {
+        let mut app = app();
+        let graph_walk = app.selected().unwrap().id;
+        for (title, ids) in [
+            ("Unlinked", vec![]),
+            ("DFS", vec![graph_walk]),
+            ("BFS", vec![graph_walk]),
+        ] {
+            let n = Note {
+                title: title.into(),
+                problem_ids: ids.into_iter().collect(),
+                ..Note::default()
+            };
+            assert!(app.save_note(&n));
+        }
+        app
+    }
+
+    #[test]
+    fn notes_panel_under_the_details() {
+        let app = app_with_notes();
+        let mut view = ProblemsView::default();
+        let screen = render(&mut view, &app, 100, 24);
+        println!("{screen}");
+        assert!(screen.contains("╭─ Notes (2) "));
+        assert!(
+            screen.contains("│  BFS") && screen.contains("│  DFS"),
+            "no cursor yet"
+        );
+        assert!(!screen.contains("Unlinked"));
+        assert!(screen.contains(" n focus ╯"), "how to get in");
+
+        // Short terminal: no panel.
+        let screen = render(&mut view, &app, 100, 19);
+        assert!(!screen.contains("Notes (2)"));
+    }
+
+    #[test]
+    fn n_moves_into_the_panel_and_back() {
+        let mut app = app_with_notes();
+        let mut view = ProblemsView::default();
+        render(&mut view, &app, 100, 24);
+
+        press(&mut view, &mut app, KeyCode::Char('n'));
+        assert_eq!(view.focus, Focus::Notes);
+        let screen = render(&mut view, &app, 100, 24);
+        println!("{screen}");
+        assert!(screen.contains("│▸ BFS"));
+        assert!(screen.contains("enter read   j/k move   esc back"));
+
+        // j/k move in the panel, not in the problem list.
+        press(&mut view, &mut app, KeyCode::Char('j'));
+        press(&mut view, &mut app, KeyCode::Char('j')); // already the last
+        assert_eq!(app.cursor, 0);
+        let dfs = app.notes.iter().find(|n| n.title == "DFS").unwrap().id;
+        let enter = KeyEvent::from(KeyCode::Enter);
+        assert_eq!(view.handle_key(&mut app, enter), Some(Modal::ViewNote(dfs)));
+
+        // q backs out of the panel; it does not quit.
+        press(&mut view, &mut app, KeyCode::Char('q'));
+        assert_eq!(view.focus, Focus::List);
+        assert!(!app.quit);
+        press(&mut view, &mut app, KeyCode::Char('n'));
+        press(&mut view, &mut app, KeyCode::Esc);
+        assert_eq!(view.focus, Focus::List);
+    }
+
+    #[test]
+    fn n_without_notes_or_without_panel() {
+        let mut app = app_with_notes();
+        let mut view = ProblemsView::default();
+        render(&mut view, &app, 100, 24);
+
+        app.cursor = 1; // Two Sum: no notes
+        let n = KeyEvent::from(KeyCode::Char('n'));
+        assert_eq!(view.handle_key(&mut app, n), None);
+        assert_eq!(view.focus, Focus::List);
+        assert_eq!(app.message, "This problem has no notes");
+
+        // Panel hidden: n asks for the notes directly.
+        app.cursor = 0;
+        render(&mut view, &app, 100, 16);
+        assert_eq!(view.handle_key(&mut app, n), Some(Modal::ChooseNote));
+        assert_eq!(view.focus, Focus::List);
+    }
+
+    #[test]
+    fn focus_returns_when_the_notes_are_gone() {
+        let mut app = app_with_notes();
+        let mut view = ProblemsView::default();
+        render(&mut view, &app, 100, 24);
+        press(&mut view, &mut app, KeyCode::Char('n'));
+        while !app.notes.is_empty() {
+            app.delete_selected_note(); // as on the notes screen
+        }
+        press(&mut view, &mut app, KeyCode::Char('j'));
+        assert_eq!(view.focus, Focus::List);
+        assert_eq!(app.cursor, 1, "j moved the problem list");
     }
 }

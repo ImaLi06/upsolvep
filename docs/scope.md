@@ -45,14 +45,14 @@ random practice sets.
   development never touches the real one.
 - **Notes (first part):** notes with a title and a Markdown text, on their
   own screen, written in a full-screen editor and linked by hand to topics
-  and problems. They are independent: deleting a linked problem or topic only
-  removes the link.
+  and problems. A problem's notes are listed under its details and open in a
+  floating window to read. They are independent: deleting a linked problem or
+  topic only removes the link.
 
 ## Future work
 
-- **Notes, the rest:** see a problem's notes in a panel under its details
-  and read one in a floating window, render the Markdown, with LaTeX for
-  formulas (`$...$`, `$$...$$`).
+- **Notes, the rest:** render the Markdown, with LaTeX for formulas
+  (`$...$`, `$$...$$`), and a live preview in the editor.
 - **Rendering formulas in the terminal:** a Unicode approximation that works
   everywhere (`α² + ∑ᵢ xᵢ`), and the formula as an image on terminals with a
   graphics protocol (Kitty, Sixel, iTerm2).

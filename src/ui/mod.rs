@@ -7,6 +7,7 @@ mod filter_view;
 mod header;
 mod keybar;
 mod note_editor;
+mod note_popup;
 mod notes_view;
 mod picker;
 mod popup;

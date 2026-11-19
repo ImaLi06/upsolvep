@@ -75,7 +75,7 @@ upsolvep/
     ├── app/
     │   ├── mod.rs           App struct, new(), cursor, reload()
     │   ├── problems.rs      toggle_solved, delete_selected, save_problem, create_contest
-    │   ├── notes.rs         selected_note, move_note_cursor, save_note, delete_selected_note
+    │   ├── notes.rs         selected_note, notes_of, move_note_cursor, save_note, delete_selected_note
     │   └── filters.rs       cycle_status, apply_filter, activate_filter, save_filter_as,
     │                        delete_saved_filter
     └── ui/
@@ -88,9 +88,10 @@ upsolvep/
         ├── text_input.rs    one-line text field
         ├── popup.rs         popup_box, confirm(), prompt(), hints()
         ├── picker.rs        single() / multi() choice lists with search; topic_items()
-        ├── problems_view.rs problems screen: list, details, keys
+        ├── problems_view.rs problems screen: list, details, the problem's notes, keys
         ├── notes_view.rs    notes screen: list, selected note, keys
         ├── note_editor.rs   full-screen note editor: title, links, ratatui-textarea body
+        ├── note_popup.rs    one note, read-only, in a floating window
         ├── problem_form.rs  add / edit problem, new contest form
         └── filter_view.rs   filter popup: checkbox tree + saved filters
 ```
@@ -332,7 +333,9 @@ the UI.
   monochrome terminals); the list reserves its column on every row, so the
   other columns never shift.
 - **Minimum size:** 80×14 for the problems screen, 40×8 for the notes
-  screen, 40×10 for the note editor. Smaller terminals get a message instead of the screen, and the
+  screen, 40×10 for the note editor. The problems screen shows its notes
+  panel from 20 rows; below that the details need all the height, and `n`
+  opens the notes in the popup directly. Smaller terminals get a message instead of the screen, and the
   problem form and filter popup are not drawn (the small popups still are,
   shrunk to the screen).
 - **Narrow terminals:** from 80 columns the notes list and the selected note
@@ -353,7 +356,8 @@ over a background (a note can be long).
 - **Keys don't open popups directly.** `handle_key` methods return what
   should happen, and the loop that owns the terminal does it:
   - `ProblemsView::handle_key` → `Option<Modal>`
-    (`ConfirmDelete`, `AddProblem`, `EditProblem`, `Filter`), opened by
+    (`ConfirmDelete`, `AddProblem`, `EditProblem`, `Filter`, `ViewNote(id)`,
+    `ChooseNote`), opened by
     `ProblemsView::open`; `NotesView` likewise (`ConfirmDelete`, `NewNote`,
     `EditNote`). `Ui` wraps them in its own `Modal` and sends each back to
     its view.
@@ -381,7 +385,8 @@ over a background (a note can be long).
 | Module             | What it draws                                               |
 |--------------------|-------------------------------------------------------------|
 | `header.rs`        | App name, one tab per screen (active one reversed), a summary at the right if it fits |
-| `problems_view.rs` | Header summary (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem, key bar |
+| `problems_view.rs` | Header summary (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem, the notes panel under them (its notes, newest first; a `List` with the `▸` only while it has the focus, accent border when focused, "n focus" on the bottom border otherwise), key bar for the focused part |
+| `note_popup.rs`    | One note, read-only, in a window of 4/5 of the screen (at most 100 columns): the same lines as the notes screen, scrolled with j/k; "rows 1–14 of 46" when it does not fit (`Paragraph::line_count` counts the wrapped rows) |
 | `notes_view.rs`    | Header summary (note count), note list (title, local date of the last edit), the selected note (title, dates, topics, problems, body as plain text), key bar; one pane at a time below 80 columns |
 | `note_editor.rs`   | Title (one-line field), Topics and Problems (the linked names, cut to the width; Enter opens a multi picker: topics by category, every problem by name, also those the filter hides), then the body (`ratatui-textarea`: word wrap, undo / redo, Tab indents). `›` and the label colour mark the focused field; "unsaved" in the header summary; key bar for the focused field |
 | `problem_form.rs`  | Name, URL, Platform, Contest, Topics, Status; the new contest form on top |
@@ -396,7 +401,9 @@ over a background (a note can be long).
 | Where        | Keys |
 |--------------|------|
 | Any screen   | `1` problems, `2` notes, `Tab`/`Shift-Tab` switch screen, `Ctrl-C` quit |
-| Problems     | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `d` delete, `q` quit |
+| Problems     | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `d` delete, `n` the problem's notes, `q` quit |
+| Notes panel  | `j/k` `↑↓` `g/G` `Home/End` move, `Enter`/`l`/`→` read the note, `Esc`/`n`/`q`/`h`/`←` back to the problem list |
+| Note popup   | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `Esc`/`q`/`Enter`/`Ctrl-C` close |
 | Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` new, `e`/`Enter` edit, `d` delete, `q` quit; narrow: `Enter`/`l`/`→` open the note (then `Enter` edits), `Esc`/`q`/`h`/`←` back to the list |
 | Note editor  | Fields in order: Title, Topics, Problems, body. Title: `Enter`/`Tab`/`↓` next. Topics / Problems: `Enter` open the picker, `Tab`/`↓` next, `Shift-Tab`/`↑` previous. Body: `Shift-Tab`, or `↑` on the first line, back to Problems; `Tab` indents; the rest is `ratatui-textarea`'s editing (arrows, `Home/End`, `Ctrl-U`/`Ctrl-R` undo / redo, ...). Everywhere: `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved) |
 | Unsaved      | `y` save, `n` discard, any other key keeps editing |
@@ -417,7 +424,7 @@ does not quit).
 | Crate           | Used for                                                      |
 |-----------------|---------------------------------------------------------------|
 | `rusqlite`      | SQLite; the `bundled` feature compiles SQLite into the binary, so the system's version does not matter |
-| `ratatui`       | Widgets, layout and rendering; its `crossterm` backend handles the terminal and keys (`ratatui::crossterm`) |
+| `ratatui`       | Widgets, layout and rendering; its `crossterm` backend handles the terminal and keys (`ratatui::crossterm`). Feature `unstable-rendered-line-info` for `Paragraph::line_count` (scrolling the note popup); unstable means its API may change in a later ratatui |
 | `dirs`          | The user's data directory on each system                       |
 | `unicode-width` | Column width of characters                                     |
 | `jiff`          | Timestamps as local dates and times (time zone from the system) |
