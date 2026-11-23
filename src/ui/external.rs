@@ -17,6 +17,7 @@ use ratatui::crossterm::terminal::{
 };
 use ratatui::layout::Rect;
 
+use super::formula;
 use crate::error::Result;
 
 /// Edit `text` in the user's editor. `Ok(Ok(text))`: the edited text;
@@ -46,6 +47,8 @@ pub fn edit(
     terminal.hide_cursor()?;
     let size = terminal.size()?;
     terminal.resize(Rect::new(0, 0, size.width, size.height))?;
+    // The images sent before may be gone: send them again when shown.
+    formula::forget();
     Ok(result)
 }
 

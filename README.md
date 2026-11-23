@@ -42,7 +42,9 @@ practice next.
   when the problems or topics they link to are deleted. The Markdown is
   shown rendered (headings, lists, code, quotes, tables...), with a live
   preview while you write. LaTeX formulas (`$a_i \le 10^9$`) are shown in
-  Unicode (`aᵢ ≤ 10⁹`), fractions, roots, cases and matrices included.
+  Unicode (`aᵢ ≤ 10⁹`), fractions, roots, cases and matrices included; on
+  terminals that show images (Kitty, Ghostty, WezTerm, iTerm2), formulas on
+  their own lines (`$$...$$`) are shown typeset, as images.
 - **Everything in one local file** (SQLite), no account, no server.
 
 ## Requirements
@@ -81,7 +83,7 @@ remove it, `cargo uninstall upsolvep` (your data is kept).
 |--------------|------|
 | Anywhere     | `1` problems, `2` notes, `Tab` switch screen, `Ctrl-C` quit |
 | Main screen  | `j/k` or `↑↓` move, `g/G` first / last, `a` add, `e` or `Enter` edit, `space` solved / unsolved, `s` show all / unsolved / solved, `f` filter, `d` delete, `n` notes of the problem (`j/k` choose, `Enter` read, `Esc` back), `q` quit |
-| Notes        | `j/k` or `↑↓` move, `a` new, `e` or `Enter` edit, `d` delete, `q` quit; in a narrow terminal `Enter` first opens the note and `Esc` goes back |
+| Notes        | `j/k` or `↑↓` move, `a` new, `e` edit, `d` delete, `q` quit; `Enter` goes into the note to read it (`j/k` scroll, `Esc` back) |
 | Note editor  | `Tab` / `Shift-Tab` move between title, topics, problems and text, `Enter` on Topics or Problems opens a list to tick them, `F2` show / hide the preview, `Ctrl-E` edit the text in your `$EDITOR`, `Ctrl-S` save, `Esc` close (asks first if there are unsaved changes) |
 | Problem form | `Tab` / `Shift-Tab` move between fields, `Enter` open a list (platform, contest, topics), `←/→` change platform, `space` solved, `Ctrl-S` save, `Esc` cancel |
 | Filter popup | `space` tick a category or topic, `s` status, `Tab` saved filters, `Enter` activate, `n` save as, `x` delete, `Esc` close |
@@ -90,6 +92,12 @@ In every list that pops up (platforms, contests, topics, problems), `/`
 searches by name. In every popup, `Ctrl-C` works like `Esc`.
 
 The full list is in [docs/architecture.md](docs/architecture.md#keys).
+
+Formula images: the app asks the terminal at startup whether it shows
+images, but only terminals known to answer (asking one that does not would
+lose your first keys), and never inside tmux or Zellij. To decide yourself,
+set `UPSOLVEP_IMAGES=1` (always ask) or `UPSOLVEP_IMAGES=0` (never: Unicode
+only).
 
 ## Your data
 

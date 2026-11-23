@@ -6,24 +6,32 @@
 //! The text is wrapped here, not by ratatui, so that the wrapped lines of a
 //! list item or a quote keep its indentation.
 //!
+//! A `$$...$$` formula can also be drawn as an image (see `formula`): the
+//! rows it needs hold its Unicode text, and `Rendered::draw` puts the image
+//! over them when the formula is wholly on screen. Cut by an edge, the
+//! Unicode text shows instead of half an image.
+//!
 //! Unlike standard Markdown, a single newline breaks the line (as in
 //! Obsidian or GitHub comments): a note shows the lines as they were
 //! written. A blank line still separates paragraphs.
 
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use ratatui::Frame;
+use ratatui::layout::{Rect, Size};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::{Clear, Paragraph};
 
-use super::latex;
 use super::text::{fit, width, wrap_columns, wrap_spans};
 use super::theme::{ACCENT, CODE, DIM, bold, fg};
+use super::{formula, latex};
 
 /// Narrowest layout: below this, lines are laid out this wide anyway (and
 /// clipped by the screen).
 const MIN_WIDTH: usize = 10;
 
 /// `text` as lines of at most `width` columns.
-pub fn render(text: &str, width: usize) -> Vec<Line<'static>> {
+pub fn render(text: &str, width: usize) -> Rendered {
     let options = Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
@@ -33,7 +41,69 @@ pub fn render(text: &str, width: usize) -> Vec<Line<'static>> {
         r.event(event);
     }
     r.flush();
-    r.out
+    Rendered {
+        lines: r.out,
+        images: r.images,
+    }
+}
+
+/// Rendered Markdown: its lines (one row each) and the formulas to draw as
+/// images over some of them.
+#[derive(Default)]
+pub struct Rendered {
+    pub lines: Vec<Line<'static>>,
+    pub images: Vec<ImageSpot>,
+}
+
+/// A `$$...$$` formula to draw as an image.
+pub struct ImageSpot {
+    /// Its first row in `Rendered::lines`.
+    pub row: usize,
+    /// Columns before it (prefixes and indentation).
+    pub col: u16,
+    /// The block of rows and columns it takes: its Unicode text, cleared
+    /// before the image goes over it.
+    pub block: Size,
+    pub latex: String,
+}
+
+impl Rendered {
+    /// `header` lines, then these.
+    pub fn below(header: Vec<Line<'static>>, body: Rendered) -> Rendered {
+        let shift = header.len();
+        let mut lines = header;
+        lines.extend(body.lines);
+        let images = body
+            .images
+            .into_iter()
+            .map(|spot| ImageSpot {
+                row: spot.row + shift,
+                ..spot
+            })
+            .collect();
+        Rendered { lines, images }
+    }
+
+    /// Draw the rows from `scroll` on in `area`. A formula wholly in view
+    /// is drawn as its image; one cut by an edge keeps its Unicode text.
+    pub fn draw(self, frame: &mut Frame, area: Rect, scroll: usize) {
+        let rows = usize::from(area.height);
+        frame.render_widget(
+            Paragraph::new(self.lines).scroll((u16::try_from(scroll).unwrap_or(u16::MAX), 0)),
+            area,
+        );
+        for spot in self.images {
+            let height = usize::from(spot.block.height);
+            if spot.row < scroll || spot.row + height > scroll + rows {
+                continue; // not wholly in view
+            }
+            let x = area.x + spot.col;
+            let y = area.y + (spot.row - scroll) as u16;
+            let block = Rect::new(x, y, spot.block.width, spot.block.height).intersection(area);
+            frame.render_widget(Clear, block);
+            formula::draw(frame, x, y, &spot.latex);
+        }
+    }
 }
 
 /// What the current block is inside of: it decides the line prefixes.
@@ -68,6 +138,8 @@ struct Renderer {
     /// Open links: the URL and where their text starts in `inline`.
     links: Vec<(String, usize)>,
     table: Option<Table>,
+    /// Formulas to draw as images.
+    images: Vec<ImageSpot>,
 }
 
 impl Renderer {
@@ -83,6 +155,7 @@ impl Renderer {
             code: None,
             links: Vec::new(),
             table: None,
+            images: Vec::new(),
         }
     }
 
@@ -342,22 +415,56 @@ impl Renderer {
         let (mut first, mut rest) = self.prefixes();
         first.push(indent.clone());
         rest.push(indent);
+        let start = self.out.len();
+        let col = spans_width(&first);
+
         let lines = latex::display_lines(src);
         if let [line] = lines.as_slice() {
             // One line: wrapped like text if it is too long.
             let spans = [Span::styled(line.clone(), math())];
             self.out
                 .extend(wrap_spans(&spans, self.width, &first, &rest));
+        } else {
+            // A layout (aligned rows, a matrix): kept as it is, never
+            // wrapped (that would break the alignment); a line too long is
+            // clipped.
+            let mut prefix = first;
+            for line in lines {
+                let mut spans = std::mem::replace(&mut prefix, rest.clone());
+                spans.push(Span::styled(line, math()));
+                self.out.push(Line::from(spans));
+            }
+        }
+
+        // As an image, if there is one and it fits: its rows hold the
+        // Unicode text (shown when the image cannot be), with blank rows
+        // added if the image is taller.
+        let latex = src.trim();
+        let Some(image) = formula::size(latex) else {
             return;
+        };
+        if col + usize::from(image.width) > self.width {
+            return; // too wide: the Unicode text, wrapped, stays
         }
-        // A layout (aligned rows, a matrix): kept as it is, never wrapped
-        // (that would break the alignment); a line too long is clipped.
-        let mut prefix = first;
-        for line in lines {
-            let mut spans = std::mem::replace(&mut prefix, rest.clone());
-            spans.push(Span::styled(line, math()));
-            self.out.push(Line::from(spans));
+        let text_rows = self.out.len() - start;
+        while self.out.len() - start < usize::from(image.height) {
+            self.out.push(Line::from(rest.clone()));
         }
+        let text_width = self.out[start..start + text_rows]
+            .iter()
+            .map(|l| l.width().saturating_sub(col))
+            .max()
+            .unwrap_or(0);
+        let rows = self.out.len() - start;
+        self.images.push(ImageSpot {
+            row: start,
+            col: col as u16,
+            block: Size::new(
+                image.width.max(text_width as u16),
+                u16::try_from(rows).unwrap_or(u16::MAX),
+            ),
+            latex: latex.to_string(),
+        });
     }
 
     /// A code block: indented, in the code colour, cut (not wrapped at
@@ -456,7 +563,7 @@ mod tests {
     }
 
     fn show(md: &str, width: usize) -> Vec<String> {
-        let lines = texts(&render(md, width));
+        let lines = texts(&render(md, width).lines);
         for l in &lines {
             println!("|{l}|");
         }
@@ -488,7 +595,7 @@ mod tests {
             ],
             "a single newline is kept"
         );
-        let lines = render(md, 40);
+        let lines = render(md, 40).lines;
         assert_eq!(style_of(&lines, "Segment"), bold(ACCENT));
         assert_eq!(style_of(&lines, "#"), fg(DIM));
     }
@@ -503,7 +610,7 @@ mod tests {
 
     #[test]
     fn inline_styles() {
-        let lines = render("*it* **bold** ~~no~~ `code` $x^2$", 40);
+        let lines = render("*it* **bold** ~~no~~ `code` $x^2$", 40).lines;
         assert_eq!(texts(&lines), ["it bold no code x²"]);
         assert!(
             style_of(&lines, "it")
@@ -568,7 +675,7 @@ mod tests {
             show(md, 12),
             ["  int main()", "   {", "  ", "    return 0", "  ;", "  }"]
         );
-        assert_eq!(style_of(&render(md, 12), "int").fg, Some(CODE));
+        assert_eq!(style_of(&render(md, 12).lines, "int").fg, Some(CODE));
     }
 
     #[test]
@@ -619,6 +726,65 @@ mod tests {
         assert_eq!(show("a\n\n---\n\nb", 10), ["a", "", &rule, "", "b"]);
         // Narrower than MIN_WIDTH: laid out at MIN_WIDTH.
         assert_eq!(show("---", 3), [rule.as_str()]);
-        assert!(render("", 20).is_empty());
+        assert!(render("", 20).lines.is_empty());
+    }
+
+    /// Text of a fake `cols` x `rows` screen after drawing `r` from `scroll`.
+    fn screen(r: Rendered, cols: u16, rows: u16, scroll: usize) -> Vec<String> {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+        terminal.draw(|f| r.draw(f, f.area(), scroll)).unwrap();
+        let buf = terminal.backend().buffer();
+        (0..rows)
+            .map(|y| (0..cols).map(|x| buf[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn no_images_unless_the_terminal_shows_them() {
+        let r = render("$$\\frac{a}{b}$$", 40);
+        assert!(r.images.is_empty());
+        assert_eq!(texts(&r.lines), ["    a/b"]);
+    }
+
+    #[test]
+    fn display_formulas_as_images() {
+        formula::enable_for_test();
+        let md = "Before\n\n$$\\frac{n(n+1)}{2}$$\n\nAfter $x^2$";
+        let r = render(md, 40);
+        let image = formula::size(r"\frac{n(n+1)}{2}").unwrap();
+        assert_eq!(r.images.len(), 1, "only the display formula");
+        let spot = &r.images[0];
+        assert_eq!((spot.row, spot.col), (2, 4));
+        assert_eq!(spot.block.height, image.height, "rows reserved for it");
+        // The reserved rows start with the Unicode text.
+        assert_eq!(texts(&r.lines)[2], "    (n(n + 1))/2");
+        assert!(texts(&r.lines).contains(&"After x²".to_string()));
+
+        // Wholly in view: the image (half blocks here) instead of the text.
+        let shown = screen(render(md, 40), 40, 12, 0);
+        assert!(!shown.iter().any(|l| l.contains("(n(n + 1))/2")));
+        assert!(shown.iter().any(|l| l.contains('▀') || l.contains('▄')));
+
+        // Cut by the top edge: the Unicode text, no image.
+        let shown = screen(render(md, 40), 40, 12, 3);
+        assert!(!shown.iter().any(|l| l.contains('▀') || l.contains('▄')));
+    }
+
+    #[test]
+    fn images_too_wide_stay_text() {
+        formula::enable_for_test();
+        let wide = format!("$${}$$", "x + ".repeat(30) + "x");
+        assert!(render(&wide, 40).images.is_empty());
+    }
+
+    #[test]
+    fn header_lines_move_the_images_down() {
+        formula::enable_for_test();
+        let body = render("$$x^2$$", 40);
+        let r = Rendered::below(vec![Line::raw("title"), Line::raw("")], body);
+        assert_eq!(r.images[0].row, 2);
+        assert_eq!(texts(&r.lines)[0], "title");
     }
 }

@@ -5,7 +5,7 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::text::Line;
-use ratatui::widgets::{Padding, Paragraph};
+use ratatui::widgets::Padding;
 use ratatui::{DefaultTerminal, Frame};
 
 use super::notes_view::note_lines;
@@ -102,13 +102,12 @@ impl NotePopup {
         .areas(inner);
 
         // Already wrapped to the width: one line is one row.
-        let lines = note_lines(app, note, usize::from(text.width));
-        let total = lines.len();
-        let para = Paragraph::new(lines);
+        let rendered = note_lines(app, note, usize::from(text.width));
+        let total = rendered.lines.len();
         self.rows = usize::from(text.height);
         self.max_scroll = total.saturating_sub(self.rows);
         self.scroll = self.scroll.min(self.max_scroll);
-        frame.render_widget(para.scroll((self.scroll as u16, 0)), text);
+        rendered.draw(frame, text, self.scroll);
 
         frame.render_widget(
             hints(&[("j/k", "scroll", ACCENT), ("esc", "close", ACCENT)]),

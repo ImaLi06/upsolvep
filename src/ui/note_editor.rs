@@ -430,18 +430,18 @@ impl NoteEditor {
     /// The body rendered from Markdown. `follow`: scroll with the cursor (the
     /// preview next to the body); otherwise the user scrolls it.
     fn draw_preview(&mut self, frame: &mut Frame, area: Rect, follow: bool) {
-        let lines = markdown::render(&self.body_text(), usize::from(area.width));
+        let rendered = markdown::render(&self.body_text(), usize::from(area.width));
         let rows = usize::from(area.height);
-        self.preview_max = lines.len().saturating_sub(rows);
+        let total_rows = rendered.lines.len();
+        self.preview_max = total_rows.saturating_sub(rows);
         if follow {
             // The cursor's place in the text, the same place in the preview.
             let row = self.body.cursor().0;
             let total = self.body.lines().len().max(1);
-            self.preview_scroll = (row * lines.len() / total).saturating_sub(rows / 2);
+            self.preview_scroll = (row * total_rows / total).saturating_sub(rows / 2);
         }
         self.preview_scroll = self.preview_scroll.min(self.preview_max);
-        let para = Paragraph::new(lines).scroll((self.preview_scroll as u16, 0));
-        frame.render_widget(para, area);
+        rendered.draw(frame, area, self.preview_scroll);
     }
 
     /// "› Label     " at the start of `area`: the mark and the label's colour

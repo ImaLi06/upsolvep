@@ -1,6 +1,9 @@
 // The compiler rejects any `unsafe` in this crate (dependencies are not
 // affected). `forbid`, unlike `deny`, cannot be undone by an `allow`.
 #![forbid(unsafe_code)]
+// UI tests print the rendered screen, which `cargo test` shows on failure.
+// The non-test build still rejects printing (lints in Cargo.toml).
+#![cfg_attr(test, allow(clippy::print_stdout))]
 
 mod app;
 mod db;
@@ -18,7 +21,11 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("upsolvep: {e}");
+            // The terminal is already restored here: the one place that prints.
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!("upsolvep: {e}");
+            }
             ExitCode::FAILURE
         }
     }

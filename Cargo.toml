@@ -5,10 +5,23 @@ edition = "2024"
 
 [dependencies]
 dirs = "7.0.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
 jiff = "1.0.1"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 ratatui = "0.30.2"
+ratatui-image = { version = "11.1.0", default-features = false, features = ["crossterm"] }
 ratatui-textarea = "0.9.4"
+ratex-layout = "0.1.16"
+ratex-parser = "0.1.16"
+ratex-render = { version = "0.1.16", features = ["embed-fonts"] }
+ratex-types = "0.1.16"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 techxt = "0.2.1"
 unicode-width = "0.2.3"
+
+# Rules from CLAUDE.md, Error Handling > Never. Tests may unwrap (clippy.toml).
+[lints.clippy]
+unwrap_used = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+dbg_macro = "warn"

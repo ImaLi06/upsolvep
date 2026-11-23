@@ -82,8 +82,9 @@ upsolvep/
         ├── mod.rs           run(): terminal setup, main loop, read_key(); Screen, Ui
         ├── theme.rs         colours, styles, rounded_box, platform colours, ▸ mark
         ├── text.rs          width / fit / wrap_columns / wrap_spans: text by terminal columns
-        ├── markdown.rs      Markdown to wrapped lines (pulldown-cmark)
+        ├── markdown.rs      Markdown to wrapped lines (pulldown-cmark) and image spots
         ├── latex.rs         LaTeX formulas to Unicode text (techxt)
+        ├── formula.rs       $$ formulas as images (RaTeX, ratatui-image)
         ├── time.rs          timestamps as local dates (jiff)
         ├── header.rs        top line: app name, screen tabs, summary
         ├── keybar.rs        bottom bar of shortcuts and the message
@@ -91,7 +92,7 @@ upsolvep/
         ├── popup.rs         popup_box, confirm(), prompt(), hints()
         ├── picker.rs        single() / multi() choice lists with search; topic_items()
         ├── problems_view.rs problems screen: list, details, the problem's notes, keys
-        ├── notes_view.rs    notes screen: list, selected note, keys
+        ├── notes_view.rs    notes screen: list, selected note (read and scrolled), keys
         ├── note_editor.rs   full-screen note editor: title, links, ratatui-textarea body
         ├── note_popup.rs    one note, read-only, in a floating window
         ├── external.rs      editing a text in the user's $EDITOR
@@ -314,6 +315,8 @@ the UI.
   back on and `terminal.resize` clears the screen and forgets the last frame,
   so the next one is drawn whole. Not `terminal.clear()`: in this ratatui it
   asks the terminal for the cursor position and fails if no answer comes. The
+  formula images are forgotten too (`formula::forget`), since the terminal
+  may have dropped them, and sent again when shown. The
   final newline editors add is removed; an editor that fails or cannot run
   leaves the body as it was and says so in the key bar.
 - **Input:** `read_key()` blocks for the next event and returns only key
@@ -330,7 +333,7 @@ the UI.
 - **Ctrl-C** quits on any screen and cancels any popup, like Esc
   (`is_ctrl_c` / `is_cancel` in `ui/mod.rs`).
 - **Quitting:** `q` quits from a screen's top level and backs out one level
-  otherwise (a note open in a narrow terminal); Esc never quits.
+  otherwise (reading a note); Esc never quits.
 - **Text:** widths are measured in terminal columns, not bytes or chars
   (`text::width`, `unicode-width`); characters the Unicode tables do not know,
   such as icon fonts, count as one column. `fit` cuts a text to an exact width
@@ -354,6 +357,31 @@ the UI.
   braces for `cases`, matrices), which the Markdown renderer keeps without
   wrapping. A formula that cannot be parsed is shown as written. Two touch-ups
   afterwards: `^∘` → `°`, `'` → `′`.
+- **Formulas as images** (`formula.rs`), only for `$$...$$` and only on
+  terminals with a real graphics protocol (Kitty, iTerm2, Sixel; half
+  blocks are not used). At startup (`formula::init`, after entering the
+  alternate screen) `ratatui-image`'s `Picker` asks the terminal what it
+  shows and how big a cell is, waiting at most 500 ms. Asking a terminal
+  that never answers would leave the question's reader taking the next keys,
+  so it only asks terminals known to answer (`TERM=xterm-kitty`, Ghostty,
+  WezTerm, iTerm2, `KITTY_WINDOW_ID`), never inside tmux or Zellij;
+  `UPSOLVEP_IMAGES=1` / `0` overrides the guess. Each formula is typeset
+  once by RaTeX (parse, display-style layout, PNG on a transparent
+  background in the colour of the Unicode formulas, its em one cell high,
+  never scaled) and kept in a thread-local cache (up to 256 formulas).
+  Images that cannot be made (a formula RaTeX rejects) are remembered as
+  missing, and the Unicode text stays.
+- **Placing the images:** `markdown::render` returns a `Rendered`: the
+  lines, plus an `ImageSpot` (first row, column, block of cells) for each
+  display formula that has an image and fits the width. Its rows hold the
+  Unicode text, with blank rows added if the image is taller, so the text
+  around it is laid out the same either way. `Rendered::draw(frame, area,
+  scroll)` draws the lines and then, for each formula wholly in view, clears
+  its block and draws the image over it; a formula cut by an edge shows its
+  Unicode text instead of half an image. `Rendered::below` puts header lines
+  (the note's title, dates, links) above and moves the spots down. On Kitty
+  the image travels in the cells (Unicode placeholders), so popups and
+  scrolling over it need nothing special.
 - **Colours:** theme colours are xterm-256 palette indices. Platform colours
   (0xRRGGBB) are sent exactly when the terminal advertises truecolor
   (`COLORTERM=truecolor` or `24bit`), otherwise mapped to the nearest of the
@@ -371,7 +399,13 @@ the UI.
   shrunk to the screen).
 - **Narrow terminals:** from 80 columns the notes list and the selected note
   are side by side; below that (a tmux split) they take the whole screen in
-  turn: Enter opens the note, Esc or `q` goes back.
+  turn.
+- **Reading a note:** on the notes screen Enter goes into the selected note:
+  j/k then scroll it instead of moving between notes, and Esc or `q` goes
+  back to the list. Side by side the note's border lights up; narrow, the
+  note takes the screen. It starts from the top each time, and when another
+  note becomes the selected one (after a delete). The scroll is clamped
+  with the size of the last frame, as in the note popup.
 
 ### Modals
 
@@ -418,7 +452,7 @@ over a background (a note can be long).
 | `header.rs`        | App name, one tab per screen (active one reversed), a summary at the right if it fits |
 | `problems_view.rs` | Header summary (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem, the notes panel under them (its notes, newest first; a `List` with the `▸` only while it has the focus, accent border when focused, "n focus" on the bottom border otherwise), key bar for the focused part |
 | `note_popup.rs`    | One note, read-only, in a window of 4/5 of the screen (at most 100 columns): the same lines as the notes screen, scrolled with j/k; "rows 1–14 of 46" when it does not fit |
-| `notes_view.rs`    | Header summary (note count), note list (title, local date of the last edit), the selected note (`note_lines`: title, dates, topics, problems, the body rendered from Markdown), key bar; one pane at a time below 80 columns |
+| `notes_view.rs`    | Header summary (note count), note list (title, local date of the last edit), the selected note (`note_lines`: title, dates, topics, problems, the body rendered from Markdown; accent border while reading it; "rows 1–15 of 46" on its bottom border when it does not fit), key bar; one pane at a time below 80 columns |
 | `note_editor.rs`   | Title (one-line field), Topics and Problems (the linked names, cut to the width; Enter opens a multi picker: topics by category, every problem by name, also those the filter hides), then the body (`ratatui-textarea`: word wrap, undo / redo, Tab indents). From 120 columns a live preview (the body rendered) sits at its right and scrolls with the cursor; F2 hides it. Narrower, F2 shows the preview instead of the body (j/k scroll it). `›` and the label colour mark the focused field; "unsaved" in the header summary; key bar for the focused field |
 | `problem_form.rs`  | Name, URL, Platform, Contest, Topics, Status; the new contest form on top |
 | `filter_view.rs`   | Status, checkbox tree of categories / topics, saved filters (● marks the active one) |
@@ -435,7 +469,8 @@ over a background (a note can be long).
 | Problems     | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `d` delete, `n` the problem's notes, `q` quit |
 | Notes panel  | `j/k` `↑↓` `g/G` `Home/End` move, `Enter`/`l`/`→` read the note, `Esc`/`n`/`q`/`h`/`←` back to the problem list |
 | Note popup   | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `Esc`/`q`/`Enter`/`Ctrl-C` close |
-| Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` new, `e`/`Enter` edit, `d` delete, `q` quit; narrow: `Enter`/`l`/`→` open the note (then `Enter` edits), `Esc`/`q`/`h`/`←` back to the list |
+| Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` new, `e` edit, `d` delete, `q` quit, `Enter`/`l`/`→` read the note |
+| Reading a note | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `e` edit, `d` delete, `Esc`/`q`/`h`/`←` back to the list |
 | Note editor  | Fields in order: Title, Topics, Problems, body. Title: `Enter`/`Tab`/`↓` next. Topics / Problems: `Enter` open the picker, `Tab`/`↓` next, `Shift-Tab`/`↑` previous. Body: `Shift-Tab`, or `↑` on the first line, back to Problems; `Tab` indents; the rest is `ratatui-textarea`'s editing (arrows, `Home/End`, `Ctrl-U`/`Ctrl-R` undo / redo, ...). Everywhere: `F2` show / hide the preview, `Ctrl-E` edit the body in `$EDITOR` (here Ctrl-E is not "end of line": End is), `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved). Narrow preview shown: `j/k` `↑↓` `PgUp/PgDn` `g/G` scroll it |
 | Unsaved      | `y` save, `n` discard, any other key keeps editing |
 | Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
@@ -462,3 +497,6 @@ does not quit).
 | `ratatui-textarea` | Multi-line text editing for the note body (same ratatui and crossterm versions) |
 | `pulldown-cmark` | Markdown parser (CommonMark plus tables, tasks, strikethrough and `$` math); without its default features, which build HTML |
 | `techxt`        | LaTeX formulas to Unicode text, inline and in 2D (display) |
+| `ratex-parser`, `ratex-layout`, `ratex-render`, `ratex-types` | Typesetting `$$` formulas as PNG images (KaTeX's layout in Rust); `embed-fonts` puts the math fonts in the binary |
+| `ratatui-image` | Asking the terminal what images it shows and drawing them in cells (Kitty, iTerm2, Sixel); only its `crossterm` feature |
+| `image`         | Decoding RaTeX's PNG for `ratatui-image`; only the `png` feature |

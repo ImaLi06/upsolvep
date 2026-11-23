@@ -49,13 +49,14 @@ random practice sets.
   floating window to read. They are independent: deleting a linked problem or
   topic only removes the link. The Markdown is shown rendered, with a live
   preview in the editor, and the text can be edited in the user's own
-  editor (`$EDITOR`). Formulas are shown in Unicode (`aᵢ ≤ 10⁹`).
+  editor (`$EDITOR`). Formulas are shown in Unicode (`aᵢ ≤ 10⁹`); on
+  terminals that show images (Kitty, Ghostty, WezTerm, iTerm2), `$$`
+  formulas are typeset as images.
 
 ## Future work
 
-- **Formulas as images:** the Unicode approximation (`α² + ∑ᵢ xᵢ`, `(a + b)/2`)
-  is done; the real typeset formula as an image on terminals with a graphics
-  protocol (Kitty, Sixel, iTerm2) is not.
+- **Inline formulas as images:** only `$$` formulas become images; `$...$`
+  in the text stays Unicode (an image would not flow with the words).
 - **Random practice sets:** a list of N random problems chosen with filters
   (topics, solved or unsolved, difficulty, ...).
 - **Schema migrations:** numbered changes to existing databases

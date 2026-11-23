@@ -2,8 +2,11 @@
 //! bar.
 //!
 //! From `SPLIT_COLS` columns the list and the note are side by side. Below
-//! that (a tmux split) they take the whole screen in turn: Enter opens the
-//! note, Esc goes back to the list.
+//! that (a tmux split) they take the whole screen in turn.
+//!
+//! Enter goes into the note, to read it: j/k then scroll it instead of
+//! moving between notes, and Esc goes back to the list. Side by side, the
+//! note's border lights up; narrow, the note takes the screen.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -12,9 +15,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, HighlightSpacing, Padding, Paragraph, Row, Table, TableState};
 use ratatui::{DefaultTerminal, Frame};
 
+use super::markdown::{self, Rendered};
 use super::text::{fit, wrap_spans};
 use super::theme::{ACCENT, CURSOR, DIM, RED, SELECTED_BG, bold, fg, rounded_box};
-use super::{Screen, header, keybar, markdown, note_editor, popup, time};
+use super::{Screen, header, keybar, note_editor, popup, time};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Note, find};
@@ -43,8 +47,17 @@ pub struct NotesView {
     list_rows: usize,
     /// The last frame was narrower than `SPLIT_COLS`: one pane at a time.
     narrow: bool,
-    /// Narrow only: the selected note is shown instead of the list.
+    /// Inside the selected note: keys scroll it (narrow: it is shown
+    /// instead of the list).
     reading: bool,
+    /// First row of the note shown while reading, and the note it is for
+    /// (another note starts at the top).
+    scroll: usize,
+    scroll_note: Option<i64>,
+    /// Last frame: the largest `scroll` that still fills the pane, and the
+    /// rows of the note shown (for PageUp / PageDown).
+    max_scroll: usize,
+    note_rows: usize,
 }
 
 impl NotesView {
@@ -73,18 +86,18 @@ impl NotesView {
             let [list, note] =
                 Layout::horizontal([Constraint::Percentage(40), Constraint::Fill(1)]).areas(body);
             self.draw_list(frame, list, app);
-            draw_note(frame, note, app);
+            self.draw_note(frame, note, app);
         } else if self.is_reading(app) {
-            draw_note(frame, body, app);
+            self.draw_note(frame, body, app);
         } else {
             self.draw_list(frame, body, app);
         }
         keybar::draw(frame, bar, &self.hints(app), &app.message);
     }
 
-    /// Narrow and reading a note (there must be one to read).
+    /// Reading a note (there must be one to read).
     fn is_reading(&self, app: &App) -> bool {
-        self.narrow && self.reading && app.selected_note().is_some()
+        self.reading && app.selected_note().is_some()
     }
 
     fn draw_list(&mut self, frame: &mut Frame, area: Rect, app: &App) {
@@ -137,8 +150,9 @@ impl NotesView {
     fn hints(&self, app: &App) -> Vec<(&'static str, &'static str)> {
         let mut hints = Vec::new();
         if self.is_reading(app) {
+            hints.push(("j/k", "scroll"));
             hints.push(("esc", "back"));
-        } else if self.narrow && app.selected_note().is_some() {
+        } else if app.selected_note().is_some() {
             hints.push(("enter", "open"));
         }
         if !self.is_reading(app) {
@@ -163,9 +177,12 @@ impl NotesView {
         {
             return None; // no Ctrl / Alt shortcuts on this screen
         }
+        let reading = self.is_reading(app);
+        if reading && self.scroll_key(key.code) {
+            return None;
+        }
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
         let len = app.notes.len() as isize;
-        let reading = self.is_reading(app);
 
         match key.code {
             KeyCode::Char('j') | KeyCode::Down => app.move_note_cursor(1),
@@ -186,14 +203,73 @@ impl NotesView {
                 self.reading = false;
             }
             KeyCode::Char('q') => app.quit = true,
-            // Narrow: open the note first; Enter on it (or when wide) edits.
-            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right if self.narrow && !reading => {
+            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right
+                if !reading && app.selected_note().is_some() =>
+            {
                 self.reading = true;
+                self.scroll = 0;
             }
-            KeyCode::Enter if app.selected_note().is_some() => return Some(Modal::EditNote),
             _ => {}
         }
         None
+    }
+
+    /// While reading: scroll the note. Returns false for keys that do not
+    /// scroll.
+    fn scroll_key(&mut self, code: KeyCode) -> bool {
+        let page = self.note_rows.saturating_sub(1).max(1) as isize;
+        match code {
+            KeyCode::Char('j') | KeyCode::Down => self.scroll_by(1),
+            KeyCode::Char('k') | KeyCode::Up => self.scroll_by(-1),
+            KeyCode::PageDown | KeyCode::Char(' ') => self.scroll_by(page),
+            KeyCode::PageUp => self.scroll_by(-page),
+            KeyCode::Char('g') | KeyCode::Home => self.scroll = 0,
+            KeyCode::Char('G') | KeyCode::End => self.scroll = self.max_scroll,
+            _ => return false,
+        }
+        true
+    }
+
+    fn scroll_by(&mut self, delta: isize) {
+        self.scroll = self
+            .scroll
+            .saturating_add_signed(delta)
+            .min(self.max_scroll);
+    }
+
+    /// The selected note (see `note_lines`): from the top, or from `scroll`
+    /// while reading it. If it does not fit, the bottom border tells which
+    /// rows are shown.
+    fn draw_note(&mut self, frame: &mut Frame, area: Rect, app: &App) {
+        let reading = self.is_reading(app);
+        let border = if reading { ACCENT } else { DIM };
+        let mut block = rounded_box("Note", border).padding(Padding::new(2, 2, 1, 0));
+        let inner = block.inner(area);
+        let Some(n) = app.selected_note() else {
+            frame.render_widget(block, area);
+            return;
+        };
+        if self.scroll_note != Some(n.id) {
+            self.scroll_note = Some(n.id);
+            self.scroll = 0;
+        }
+
+        // Already wrapped to the width: one line is one row.
+        let rendered = note_lines(app, n, usize::from(inner.width));
+        let total = rendered.lines.len();
+        self.note_rows = usize::from(inner.height);
+        self.max_scroll = total.saturating_sub(self.note_rows);
+        self.scroll = self.scroll.min(self.max_scroll);
+        let scroll = if reading { self.scroll } else { 0 };
+
+        if self.max_scroll > 0 {
+            // Where we are: "rows 1–20 of 45".
+            let last = (scroll + self.note_rows).min(total);
+            let at = format!(" rows {}–{last} of {total} ", scroll + 1);
+            block = block.title_bottom(Line::styled(at, fg(DIM)).right_aligned());
+        }
+        frame.render_widget(block, area);
+        rendered.draw(frame, inner, scroll);
     }
 
     /// Run a modal over this screen until it is answered.
@@ -230,20 +306,9 @@ impl NotesView {
     }
 }
 
-/// The selected note (see `note_lines`).
-fn draw_note(frame: &mut Frame, area: Rect, app: &App) {
-    let block = rounded_box("Note", DIM).padding(Padding::new(2, 2, 1, 0));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-    let Some(n) = app.selected_note() else { return };
-    // Rows past the bottom are clipped.
-    let lines = note_lines(app, n, usize::from(inner.width));
-    frame.render_widget(Paragraph::new(lines), inner);
-}
-
 /// A note as lines of at most `width` columns: title, dates, links and the
 /// body rendered from Markdown. Also used by the note popup.
-pub(super) fn note_lines(app: &App, n: &Note, width: usize) -> Vec<Line<'static>> {
+pub(super) fn note_lines(app: &App, n: &Note, width: usize) -> Rendered {
     let plain =
         |text: String, style: Style| wrap_spans(&[Span::styled(text, style)], width, &[], &[]);
     let mut lines = plain(n.title.clone(), Style::new().add_modifier(Modifier::BOLD));
@@ -251,11 +316,11 @@ pub(super) fn note_lines(app: &App, n: &Note, width: usize) -> Vec<Line<'static>
     lines.push(Line::raw(""));
     lines.extend(links_lines("Topics", topic_names(app, n), width));
     lines.extend(links_lines("Problems", problem_names(app, n), width));
-    if !n.body.trim().is_empty() {
-        lines.push(Line::raw(""));
-        lines.extend(markdown::render(&n.body, width));
+    if n.body.trim().is_empty() {
+        return Rendered::below(lines, Rendered::default());
     }
-    lines
+    lines.push(Line::raw(""));
+    Rendered::below(lines, markdown::render(&n.body, width))
 }
 
 /// "edited 2026-11-17 14:32 · created 2026-11-10", or only "created ..."
@@ -372,7 +437,8 @@ mod tests {
         assert!(screen.contains("Problems  Static Range Minimum Queries"));
         assert!(screen.contains("# Lazy propagation"));
         assert!(screen.contains("d delete") && screen.contains("q quit"));
-        assert!(!screen.contains("enter open"));
+        assert!(screen.contains("enter open"));
+        assert!(!screen.contains(" rows "), "it fits: no position");
     }
 
     #[test]
@@ -407,7 +473,8 @@ mod tests {
         println!("{note}");
         assert!(note.contains("╭─ Note ") && !note.contains("╭─ Notes "));
         assert!(note.contains("Problems  Static Range Minimum Queries"));
-        assert!(note.contains("esc back") && !note.contains("q quit"));
+        assert!(note.contains("j/k scroll") && note.contains("esc back"));
+        assert!(!note.contains("q quit"));
 
         // q goes back to the list; it does not quit.
         view.handle_key(&mut app, key(KeyCode::Char('q')));
@@ -420,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn a_writes_e_and_enter_edit() {
+    fn a_writes_e_edits_enter_opens() {
         let mut app = app();
         let mut view = NotesView::default();
         render(&mut view, &app, 100, 16); // wide
@@ -428,14 +495,12 @@ mod tests {
         assert_eq!(view.handle_key(&mut app, k('a')), Some(Modal::NewNote));
         assert_eq!(view.handle_key(&mut app, k('e')), Some(Modal::EditNote));
         let enter = key(KeyCode::Enter);
-        assert_eq!(view.handle_key(&mut app, enter), Some(Modal::EditNote));
-        assert!(!view.reading);
-
-        // Narrow: Enter opens the note, then edits it.
-        render(&mut view, &app, 60, 16);
         assert_eq!(view.handle_key(&mut app, enter), None);
         assert!(view.reading);
-        assert_eq!(view.handle_key(&mut app, enter), Some(Modal::EditNote));
+        // Inside the note, e still edits; Enter does nothing more.
+        assert_eq!(view.handle_key(&mut app, k('e')), Some(Modal::EditNote));
+        assert_eq!(view.handle_key(&mut app, enter), None);
+        assert!(view.reading);
 
         let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
         assert_eq!(view.handle_key(&mut empty, k('a')), Some(Modal::NewNote));
@@ -466,6 +531,94 @@ mod tests {
 
         let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
         assert_eq!(view.handle_key(&mut empty, d), None);
+    }
+
+    /// `app()` plus a note of 40 body lines, selected.
+    fn app_with_long_note() -> App {
+        let mut app = app();
+        let body: Vec<String> = (1..=40).map(|i| format!("line {i}")).collect();
+        assert!(app.save_note(&Note {
+            title: "Long".into(),
+            body: body.join("\n"),
+            ..Note::default()
+        }));
+        app.note_cursor = app.notes.iter().position(|n| n.title == "Long").unwrap();
+        app
+    }
+
+    #[test]
+    fn enter_reads_the_note_and_scrolls_it() {
+        let mut app = app_with_long_note();
+        let mut view = NotesView::default();
+        let screen = render(&mut view, &app, 100, 20);
+        println!("{screen}");
+        // Title, dates, blank, topics, problems, blank, then 40 lines; the
+        // pane has 20 - header - key bar - borders - top padding = 15 rows.
+        assert_eq!(view.note_rows, 15);
+        assert!(
+            screen.contains(" rows 1–15 of 46 "),
+            "position on the border"
+        );
+        assert!(screen.contains("line 9") && !screen.contains("line 10"));
+
+        // On the list, j moves to the next note and nothing scrolls.
+        view.handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_ne!(app.selected_note().unwrap().title, "Long");
+        view.handle_key(&mut app, key(KeyCode::Char('k')));
+
+        view.handle_key(&mut app, key(KeyCode::Enter));
+        let cursor = app.note_cursor;
+        view.handle_key(&mut app, key(KeyCode::Char('j')));
+        assert_eq!(app.note_cursor, cursor, "j scrolls, the cursor stays");
+        let screen = render(&mut view, &app, 100, 20);
+        println!("{screen}");
+        assert!(screen.contains(" rows 2–16 of 46 ") && screen.contains("line 10"));
+        assert!(screen.contains("j/k scroll") && screen.contains("esc back"));
+
+        view.handle_key(&mut app, key(KeyCode::Char('G')));
+        assert_eq!(view.scroll, 46 - 15);
+        view.handle_key(&mut app, key(KeyCode::Char('j'))); // at the end
+        assert_eq!(view.scroll, 46 - 15);
+        assert!(render(&mut view, &app, 100, 20).contains("line 40"));
+        view.handle_key(&mut app, key(KeyCode::PageUp));
+        assert_eq!(view.scroll, 46 - 15 - 14);
+
+        // Back to the list: the note shows from the top again, and q quits.
+        view.handle_key(&mut app, key(KeyCode::Esc));
+        assert!(!view.reading && !app.quit);
+        assert!(render(&mut view, &app, 100, 20).contains(" rows 1–15 of 46 "));
+        view.handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(view.scroll, 0, "each time from the top");
+        view.handle_key(&mut app, key(KeyCode::Char('q')));
+        assert!(!view.reading && !app.quit);
+    }
+
+    #[test]
+    fn narrow_reading_scrolls_too() {
+        let mut app = app_with_long_note();
+        let mut view = NotesView::default();
+        render(&mut view, &app, 60, 20);
+        view.handle_key(&mut app, key(KeyCode::Char('l')));
+        render(&mut view, &app, 60, 20); // the note is measured when drawn
+        view.handle_key(&mut app, key(KeyCode::Char(' ')));
+        let screen = render(&mut view, &app, 60, 20);
+        println!("{screen}");
+        assert!(screen.contains(" rows 15–29 of 46 "));
+        view.handle_key(&mut app, key(KeyCode::Char('h')));
+        assert!(render(&mut view, &app, 60, 20).contains("╭─ Notes "));
+    }
+
+    #[test]
+    fn another_note_starts_at_the_top() {
+        let mut app = app_with_long_note();
+        let mut view = NotesView::default();
+        render(&mut view, &app, 100, 20);
+        view.handle_key(&mut app, key(KeyCode::Enter));
+        view.handle_key(&mut app, key(KeyCode::Char('G')));
+        // As after deleting it: the cursor lands on another note.
+        app.note_cursor = (app.note_cursor + 1) % app.notes.len();
+        render(&mut view, &app, 100, 20);
+        assert_eq!(view.scroll, 0);
     }
 
     #[test]

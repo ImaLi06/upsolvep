@@ -5,6 +5,7 @@
 
 mod external;
 mod filter_view;
+mod formula;
 mod header;
 mod keybar;
 mod latex;
@@ -35,6 +36,9 @@ pub fn run(app: &mut App) -> Result<()> {
     // Raw mode (keys one by one, no echo, Ctrl-S reaches us), alternate
     // screen, hidden cursor, and a panic hook that restores the terminal.
     let mut terminal = ratatui::try_init()?;
+    // Can it show images (formulas)? Asked now: after entering the
+    // alternate screen, before reading keys.
+    formula::init();
     let result = main_loop(&mut terminal, app);
     ratatui::restore();
     result
