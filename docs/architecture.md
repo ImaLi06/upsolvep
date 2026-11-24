@@ -498,7 +498,9 @@ over a background (a note can be long).
 - **Edited copies:** the problem form edits a clone of the problem, the
   note editor a clone of the note, the filter popup a clone of the active
   filter, and `picker::multi` returns a new set (`None` on Esc). Nothing
-  changes in the app until the user saves / closes.
+  changes in the app until the user saves / closes. If the filter popup
+  cannot store its edits on close, it stays open with them and the error;
+  Esc again (the hint says "esc discard") closes without them.
 - **Unsaved changes:** the note editor compares its fields with the note it
   opened. Esc or Ctrl-C with changes asks (`popup::unsaved`): `y` save, `n`
   discard, any other key keeps editing. This also gives a way to save where
@@ -535,7 +537,7 @@ over a background (a note can be long).
 | Unsaved      | `y` save, `n` discard, any other key keeps editing |
 | Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
 | Contest form | `Tab`/`↓`/`Enter` next field, `Shift-Tab`/`↑` previous, `Enter` on the last field or `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
-| Filter popup | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Tab` `h/l` `←/→` switch column, `space` tick, `s` status, `n` save as, `Enter` activate, `x` delete, `Esc`/`Ctrl-C`/`q`/`f` close and store |
+| Filter popup | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Tab` `h/l` `←/→` switch column, `space` tick, `s` status, `n` save as, `Enter` activate, `x` delete, `Esc`/`Ctrl-C`/`q`/`f` close and store (if that fails: stay open, again to discard) |
 | Pickers      | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Enter` choose / accept, `space` tick (multi), `/` search, `Esc` clear the search or cancel, `Ctrl-C`/`q` cancel |
 | Picker search | typing edits the search text, `↑↓` `PgUp/PgDn` move, `Enter` done (keeps the filter), `Esc` clear, `Ctrl-C` cancel the picker |
 | Confirm      | `y` yes, any other key cancels |

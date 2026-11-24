@@ -1,7 +1,8 @@
 //! The filter popup: status, a checkbox tree of categories / topics, and
 //! the saved filters (activate, save as, delete).
 //!
-//! It edits a copy of the active filter and stores it when it closes.
+//! It edits a copy of the active filter and stores it when it closes. If
+//! that fails it stays open with the edits; closing again discards them.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -39,7 +40,8 @@ enum Step {
     ConfirmDelete,
 }
 
-/// Run the popup over the main screen until Esc, then store the edits.
+/// Run the popup over the main screen until Esc, then store the edits. If
+/// they cannot be stored it stays open; Esc again discards them.
 pub fn run(terminal: &mut DefaultTerminal, view: &mut ProblemsView, app: &mut App) -> Result<()> {
     let mut fv = FilterView::new(app);
     loop {
@@ -51,7 +53,11 @@ pub fn run(terminal: &mut DefaultTerminal, view: &mut ProblemsView, app: &mut Ap
         app.message.clear();
         match fv.handle_key(app, key) {
             Step::Stay => {}
-            Step::Close => break,
+            Step::Close => {
+                if fv.close(app) {
+                    break;
+                }
+            }
             Step::SaveAs => {
                 let background = |f: &mut Frame| {
                     view.draw(f, app);
@@ -76,10 +82,6 @@ pub fn run(terminal: &mut DefaultTerminal, view: &mut ProblemsView, app: &mut Ap
             }
         }
     }
-    // Only writes if something changed. On error the popup still closes and
-    // the edits are lost; the message says so. (Keeping it open is R5.2.)
-    let result = app.apply_filter(&fv.work);
-    message::report(app, Action::SaveFilter, result);
     Ok(())
 }
 
@@ -97,6 +99,9 @@ struct FilterView {
     saved: usize,
     /// Focus: false = topics, true = saved filters.
     right: bool,
+    /// The last key tried to close and the edits could not be stored: the
+    /// next close discards them instead of trying again.
+    close_failed: bool,
 }
 
 impl FilterView {
@@ -119,6 +124,7 @@ impl FilterView {
             list_rows: 1,
             saved: 0,
             right: false,
+            close_failed: false,
         };
         fv.reset_work(app);
         fv
@@ -154,18 +160,19 @@ impl FilterView {
     /* ---- Keys ------------------------------------------------------ */
 
     fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Step {
-        if is_cancel(key) {
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if is_cancel(key) || (plain && matches!(key.code, KeyCode::Char('q' | 'f'))) {
             return Step::Close;
         }
-        if key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
+        // Any other key: the next close tries to store the edits again.
+        self.close_failed = false;
+        if !plain {
             return Step::Stay;
         }
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
         match key.code {
-            KeyCode::Char('q' | 'f') => return Step::Close,
             KeyCode::Tab | KeyCode::Left | KeyCode::Right | KeyCode::Char('h' | 'l') => {
                 self.right = !self.right;
             }
@@ -189,6 +196,21 @@ impl FilterView {
             _ => {}
         }
         Step::Stay
+    }
+
+    /// Store the edits before the popup closes (only writes if something
+    /// changed). Returns whether it can close: on error it stays open with
+    /// the edits and the message, and closing again right away discards
+    /// them.
+    fn close(&mut self, app: &mut App) -> bool {
+        if self.close_failed {
+            message::info(app, "The filter changes were discarded".into());
+            return true;
+        }
+        let result = app.apply_filter(&self.work);
+        let stored = message::report(app, Action::SaveFilter, result).is_some();
+        self.close_failed = !stored;
+        stored
     }
 
     /// Move the cursor of the focused column by `delta`, clamped.
@@ -299,13 +321,18 @@ impl FilterView {
         self.draw_saved(frame, app, x + left_w + 2, list_y, w - left_w - 4);
 
         let hint_y = y + h - 2;
+        let esc = if self.close_failed {
+            ("esc", "discard", RED)
+        } else {
+            ("esc", "close", ACCENT)
+        };
         let keys = if self.right {
             hints(&[
                 ("enter", "activate", ACCENT),
                 ("n", "save as", ACCENT),
                 ("x", "delete", ACCENT),
                 ("tab", "topics", ACCENT),
-                ("esc", "close", ACCENT),
+                esc,
             ])
         } else {
             hints(&[
@@ -313,7 +340,7 @@ impl FilterView {
                 ("s", "status", ACCENT),
                 ("tab", "saved", ACCENT),
                 ("n", "save as", ACCENT),
-                ("esc", "close", ACCENT),
+                esc,
             ])
         };
         put(frame, x + 3, hint_y, w - 6, keys);
@@ -474,9 +501,85 @@ mod tests {
         );
 
         assert_eq!(fv.handle_key(&mut app, key(KeyCode::Esc)), Step::Close);
-        app.apply_filter(&fv.work).unwrap().fresh(); // what `run` does on close
+        assert!(fv.close(&mut app), "stored: it closes"); // what `run` does
         assert!(app.filter.selection.category_ids.contains(cat));
         assert_eq!(app.filter.selection.status, FilterStatus::Unsolved);
+        assert!(app.message.is_empty());
+    }
+
+    /// A popup whose edits are rejected on write (a topic that does not
+    /// exist), after one Esc: still open.
+    fn failed_close() -> (App, FilterView) {
+        let mut app = app();
+        let mut fv = FilterView::new(&app);
+        fv.work.topic_ids.insert(db::testing::unknown());
+        assert_eq!(fv.handle_key(&mut app, key(KeyCode::Esc)), Step::Close);
+        assert!(!fv.close(&mut app), "stays open");
+        (app, fv)
+    }
+
+    #[test]
+    fn close_that_cannot_store_keeps_the_popup_and_the_edits() {
+        let (app, mut fv) = failed_close();
+        assert!(fv.work.topic_ids.contains(db::testing::unknown()));
+        assert!(!app.filter.selection.has_ticks(), "nothing stored");
+        assert_eq!(
+            app.message,
+            "Cannot save the filter: the filter refers to something that no longer exists"
+        );
+        let screen = render(&mut fv, &app);
+        assert!(screen.contains("esc discard"), "{screen}");
+    }
+
+    #[test]
+    fn any_close_key_again_after_a_failed_close_discards() {
+        let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+        for close in [
+            key(KeyCode::Esc),
+            key(KeyCode::Char('q')),
+            key(KeyCode::Char('f')),
+            ctrl_c,
+        ] {
+            let (mut app, mut fv) = failed_close();
+            app.message.clear(); // what `run` does on every key
+            assert_eq!(fv.handle_key(&mut app, close), Step::Close, "{close:?}");
+            assert!(fv.close(&mut app), "closes on {close:?}");
+            assert!(!app.filter.selection.has_ticks(), "nothing stored");
+            assert_eq!(app.message, "The filter changes were discarded");
+        }
+    }
+
+    #[test]
+    fn close_keys_need_no_ctrl_or_alt() {
+        let mut app = app();
+        let mut fv = FilterView::new(&app);
+        let with = |c, m| KeyEvent::new(KeyCode::Char(c), m);
+        for c in ['q', 'f'] {
+            assert_eq!(fv.handle_key(&mut app, key(KeyCode::Char(c))), Step::Close);
+            for m in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+                assert_eq!(fv.handle_key(&mut app, with(c, m)), Step::Stay, "{m:?}-{c}");
+            }
+        }
+        let ctrl_c = with('c', KeyModifiers::CONTROL);
+        assert_eq!(fv.handle_key(&mut app, ctrl_c), Step::Close);
+    }
+
+    #[test]
+    fn ctrl_key_after_a_failed_close_tries_again() {
+        let (mut app, mut fv) = failed_close();
+        let ctrl_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
+        assert_eq!(fv.handle_key(&mut app, ctrl_q), Step::Stay);
+        assert!(!fv.close_failed);
+    }
+
+    #[test]
+    fn another_key_after_a_failed_close_tries_again() {
+        let (mut app, mut fv) = failed_close();
+        fv.handle_key(&mut app, key(KeyCode::Char('j')));
+        assert!(render(&mut fv, &app).contains("esc close"));
+        app.message.clear();
+        assert!(!fv.close(&mut app), "tried to store again, and failed");
+        assert!(app.message.starts_with("Cannot save the filter"));
     }
 
     #[test]
@@ -604,20 +707,25 @@ mod tests {
         assert_eq!(fv.saved, 0);
     }
 
+    /// Text of a 90x24 screen with the popup drawn on it.
+    fn render(fv: &mut FilterView, app: &App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
+        terminal.draw(|f| fv.draw(f, app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let screen: Vec<String> = (0..24)
+            .map(|y| (0..90).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        println!("{}", screen.join("\n"));
+        screen.join("\n")
+    }
+
     #[test]
     fn draws_status_tree_and_saved_filters() {
         let app = app();
         let mut fv = FilterView::new(&app);
         fv.work.toggle_topic(&app.topics, &app.topics[0]); // category becomes [-]
 
-        let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
-        terminal.draw(|f| fv.draw(f, &app)).unwrap();
-        let buf = terminal.backend().buffer();
-        let screen: Vec<String> = (0..24)
-            .map(|y| (0..90).map(|x| buf[(x, y)].symbol()).collect())
-            .collect();
-        println!("{}", screen.join("\n"));
-        let text = screen.join("\n");
+        let text = render(&mut fv, &app);
 
         assert!(text.contains("╭─ Filter: Default "));
         assert!(text.contains("Status  ‹ all ›"));
