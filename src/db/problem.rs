@@ -8,6 +8,7 @@ use std::marker::PhantomData;
 
 use rusqlite::{Connection, Row, params, params_from_iter};
 
+use super::expect_changed;
 use super::links::Links;
 use crate::error::{Entity, Error, Result};
 use crate::model::{FilterStatus, Id, Problem, ProblemFields, Selection, Topic};
@@ -192,11 +193,7 @@ pub fn update(conn: &mut Connection, p: &Problem) -> Result<()> {
             params![p.name, p.url, p.platform_id, p.contest_id, p.solved, id],
         )
         .map_err(Error::on(Entity::Problem))?;
-    if changed == 0 {
-        return Err(Error::NotFound {
-            entity: Entity::Problem,
-        }); // tx dropped: nothing was written
-    }
+    expect_changed(changed, Entity::Problem)?; // tx dropped: nothing was written
     TOPICS
         .replace(&tx, id, &p.topic_ids)
         .map_err(Error::on(Entity::Problem))?;
@@ -215,12 +212,7 @@ pub fn set_solved(conn: &Connection, id: Id<Problem>, solved: bool) -> Result<()
         "UPDATE problem SET solved = ?1 WHERE id = ?2",
         params![solved, id],
     )?;
-    if changed == 0 {
-        return Err(Error::NotFound {
-            entity: Entity::Problem,
-        });
-    }
-    Ok(())
+    expect_changed(changed, Entity::Problem)
 }
 
 /// Delete problem `id`; its topic links go with it (ON DELETE CASCADE).
@@ -231,12 +223,7 @@ pub fn set_solved(conn: &Connection, id: Id<Problem>, solved: bool) -> Result<()
 /// - `Error::Db` for any other database failure.
 pub fn delete(conn: &Connection, id: Id<Problem>) -> Result<()> {
     let changed = conn.execute("DELETE FROM problem WHERE id = ?1", [id])?;
-    if changed == 0 {
-        return Err(Error::NotFound {
-            entity: Entity::Problem,
-        });
-    }
-    Ok(())
+    expect_changed(changed, Entity::Problem)
 }
 
 #[cfg(test)]

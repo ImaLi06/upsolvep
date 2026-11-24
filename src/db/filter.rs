@@ -13,6 +13,7 @@ use std::marker::PhantomData;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+use super::expect_changed;
 use super::links::Links;
 use crate::error::{Entity, Error, Result};
 use crate::model::{Category, Filter, FilterStatus, Id, IdSet, Selection, Topic};
@@ -158,11 +159,7 @@ pub fn set_selection(conn: &mut Connection, id: Id<Filter>, s: &Selection) -> Re
             params![s.status, id],
         )
         .map_err(Error::on(Entity::Filter))?;
-    if changed == 0 {
-        return Err(Error::NotFound {
-            entity: Entity::Filter,
-        });
-    }
+    expect_changed(changed, Entity::Filter)?;
     CATEGORIES
         .replace(&tx, id, &s.category_ids)
         .map_err(Error::on(Entity::Filter))?;

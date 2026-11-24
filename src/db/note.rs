@@ -13,6 +13,7 @@ use std::marker::PhantomData;
 use jiff::Timestamp;
 use rusqlite::{Connection, Row, params};
 
+use super::expect_changed;
 use super::links::Links;
 use crate::error::{Entity, Error, Result};
 use crate::model::{Id, IdSet, Note, NoteFields, Problem, Topic};
@@ -160,11 +161,7 @@ pub fn update(conn: &mut Connection, id: Id<Note>, n: &NoteFields) -> Result<()>
             params![n.title, n.body, id],
         )
         .map_err(Error::on(Entity::Note))?;
-    if changed == 0 {
-        return Err(Error::NotFound {
-            entity: Entity::Note,
-        });
-    }
+    expect_changed(changed, Entity::Note)?;
     TOPICS
         .replace(&tx, id, &n.topic_ids)
         .map_err(Error::on(Entity::Note))?;
@@ -184,12 +181,7 @@ pub fn update(conn: &mut Connection, id: Id<Note>, n: &NoteFields) -> Result<()>
 /// - `Error::Db` for any other database failure.
 pub fn delete(conn: &Connection, id: Id<Note>) -> Result<()> {
     let changed = conn.execute("DELETE FROM note WHERE id = ?1", [id])?;
-    if changed == 0 {
-        return Err(Error::NotFound {
-            entity: Entity::Note,
-        });
-    }
-    Ok(())
+    expect_changed(changed, Entity::Note)
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-use crate::error::{Error, Result};
+use crate::error::{Entity, Error, Result};
 
 /// Wait this long for a lock held by another process before failing.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -49,6 +49,19 @@ pub fn open(path: &Path) -> Result<Connection> {
             path: path.to_owned(),
             source: Box::new(source),
         })
+}
+
+/// `Ok` if a write changed at least one row, else `NotFound` for `entity`:
+/// an update or delete that matches no row must not succeed silently.
+///
+/// # Errors
+///
+/// `Error::NotFound { entity }` if `changed` is 0.
+fn expect_changed(changed: usize, entity: Entity) -> Result<()> {
+    if changed == 0 {
+        return Err(Error::NotFound { entity });
+    }
+    Ok(())
 }
 
 /// A fresh in-memory database with schema and seed, for tests.
@@ -179,6 +192,18 @@ mod tests {
         fs::create_dir_all(&dir.0).unwrap();
         let err = open(&dir.0).unwrap_err();
         assert!(matches!(err, Error::Open { .. }), "{err:?}");
+    }
+
+    #[test]
+    fn expect_changed_is_not_found_only_for_zero_rows() {
+        assert!(expect_changed(1, Entity::Note).is_ok());
+        assert!(expect_changed(3, Entity::Note).is_ok());
+        assert!(matches!(
+            expect_changed(0, Entity::Note),
+            Err(Error::NotFound {
+                entity: Entity::Note
+            })
+        ));
     }
 
     #[test]
