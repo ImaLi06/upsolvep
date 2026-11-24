@@ -105,19 +105,28 @@ impl App {
 
     /// Reload the problems with the active filter. The cursor stays on
     /// problem `keep_id` if it is still listed; otherwise it keeps its row,
-    /// clamped to the new length. On error the old list is kept and the
-    /// message is set.
-    fn reload(&mut self, keep_id: Option<Id<Problem>>) {
-        match db::problem::load(&self.conn, &self.filter.selection) {
-            Ok(fresh) => self.problems = fresh,
-            Err(e) => return self.report("Cannot load problems", &e),
-        }
-        let kept = keep_id.and_then(|id| self.problems.iter().position(|p| p.id == id));
-        self.cursor = match kept {
-            Some(row) => row,
-            None => self.cursor.min(self.problems.len().saturating_sub(1)),
-        };
+    /// clamped to the new length. On error nothing changes.
+    fn reload(&mut self, keep_id: Option<Id<Problem>>) -> Result<()> {
+        let fresh = db::problem::load(&self.conn, &self.filter.selection)?;
+        let kept = keep_id.and_then(|id| fresh.iter().position(|p| p.id == id));
+        self.cursor = cursor_after_reload(kept, self.cursor, fresh.len());
+        self.problems = fresh;
+        Ok(())
     }
+
+    /// Reload the problems, or report why they could not be loaded.
+    // Temporary: removed once every action returns its errors (R4.2–R4.4).
+    fn reload_or_report(&mut self, keep_id: Option<Id<Problem>>) {
+        if let Err(e) = self.reload(keep_id) {
+            self.report("Cannot load problems", &e);
+        }
+    }
+}
+
+/// Row of the cursor in a reloaded list of `len` rows: `kept` (the row of
+/// the item it was on) if it is still listed, otherwise row `old`, clamped.
+fn cursor_after_reload(kept: Option<usize>, old: usize, len: usize) -> usize {
+    kept.unwrap_or_else(|| old.min(len.saturating_sub(1)))
 }
 
 #[cfg(test)]
@@ -237,7 +246,7 @@ mod tests {
         let id = app.selected_id();
         let a = problem(&app, "A"); // sorts first: C moves to row 2
         db::problem::create(&mut app.conn, &a).unwrap();
-        app.reload(id);
+        app.reload(id).unwrap();
         assert_eq!(names(&app), ["A", "B", "C"]);
         assert_eq!(app.selected().unwrap().fields.name, "C");
     }
@@ -248,7 +257,7 @@ mod tests {
         app.cursor = 1; // B
         let id = app.selected_id();
         db::problem::delete(&app.conn, id.unwrap()).unwrap();
-        app.reload(id);
+        app.reload(id).unwrap();
         assert_eq!(app.cursor, 1);
         assert_eq!(app.selected().unwrap().fields.name, "C");
     }
@@ -259,7 +268,7 @@ mod tests {
         app.cursor = 2; // C, the last row
         let id = app.selected_id();
         db::problem::delete(&app.conn, id.unwrap()).unwrap();
-        app.reload(id);
+        app.reload(id).unwrap();
         assert_eq!(app.cursor, 1);
         assert_eq!(app.selected().unwrap().fields.name, "B");
     }
@@ -271,22 +280,28 @@ mod tests {
         for p in app.problems.clone() {
             db::problem::delete(&app.conn, p.id).unwrap();
         }
-        app.reload(None);
+        app.reload(None).unwrap();
         assert!(app.problems.is_empty());
         assert_eq!(app.cursor, 0);
         assert!(app.selected().is_none());
     }
 
     #[test]
-    fn failed_reload_keeps_old_list_and_reports() {
+    fn failed_reload_returns_error_and_keeps_old_list() {
         let mut app = app_with(&["A", "B"]);
         app.cursor = 1;
         // Break the next load: the problem table is gone.
         app.conn.execute_batch("DROP TABLE problem").unwrap();
-        app.reload(None);
+        assert!(matches!(app.reload(None), Err(Error::Db(_))));
         assert_eq!(names(&app), ["A", "B"]);
         assert_eq!(app.cursor, 1);
-        // The wording changes in R4; only check that it is reported.
-        assert!(app.message.starts_with("Cannot load problems"));
+    }
+
+    #[test]
+    fn cursor_after_reload_prefers_kept_row() {
+        assert_eq!(cursor_after_reload(Some(3), 1, 5), 3);
+        assert_eq!(cursor_after_reload(None, 1, 5), 1);
+        assert_eq!(cursor_after_reload(None, 7, 5), 4);
+        assert_eq!(cursor_after_reload(None, 2, 0), 0);
     }
 }

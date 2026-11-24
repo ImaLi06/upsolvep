@@ -16,7 +16,7 @@ impl App {
             self.filter.selection.status = old;
             return self.report("Cannot save the filter", &e);
         }
-        self.reload(self.selected_id());
+        self.reload_or_report(self.selected_id());
     }
 
     /// Store `edited` as the selection of the active filter (the filter
@@ -32,7 +32,7 @@ impl App {
             return self.report("Cannot save the filter", &e);
         }
         self.filter.selection = edited.clone();
-        self.reload(self.selected_id());
+        self.reload_or_report(self.selected_id());
     }
 
     /// Make filter `id` (the default or a saved one) the active filter.
@@ -44,7 +44,7 @@ impl App {
             Ok(f) => self.filter = f,
             Err(e) => return self.report("Cannot load the filter", &e),
         }
-        self.reload(self.selected_id());
+        self.reload_or_report(self.selected_id());
     }
 
     /// Save selection `s` as a new saved filter called `name`. The active

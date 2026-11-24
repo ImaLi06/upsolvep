@@ -15,7 +15,7 @@ impl App {
         }
         // With a status filter the problem may leave the list: then the
         // cursor keeps its row.
-        self.reload(Some(id));
+        self.reload_or_report(Some(id));
     }
 
     /// Delete the selected problem; the cursor moves to the next one.
@@ -24,8 +24,8 @@ impl App {
         if let Err(e) = db::problem::delete(&self.conn, id) {
             return self.report("Cannot delete the problem", &e);
         }
-        self.reload(None); // same row: now the next problem
-        self.reload_notes(self.selected_note_id()); // its links to notes are gone
+        self.reload_or_report(None); // same row: now the next problem
+        self.reload_notes_or_report(self.selected_note_id()); // its links to notes are gone
     }
 
     /// Store `fields`: as a new problem if `id` is `None`, otherwise over
@@ -56,8 +56,8 @@ impl App {
             }
         };
 
-        self.reload(Some(id));
-        self.reload_notes(self.selected_note_id()); // a new or renamed problem
+        self.reload_or_report(Some(id));
+        self.reload_notes_or_report(self.selected_note_id()); // a new or renamed problem
         if !self.problems.iter().any(|p| p.id == id) {
             // e.g. marked solved while showing unsolved only
             self.message = "Saved, but the active filter hides it".into();

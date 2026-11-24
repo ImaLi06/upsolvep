@@ -1,8 +1,8 @@
 //! Actions on notes.
 
-use super::App;
+use super::{App, cursor_after_reload};
 use crate::db;
-use crate::error::Error;
+use crate::error::{Error, Result};
 use crate::model::{Id, Note, NoteFields, Problem};
 
 impl App {
@@ -36,7 +36,7 @@ impl App {
         if let Err(e) = db::note::delete(&self.conn, id) {
             return self.report("Cannot delete the note", &e);
         }
-        self.reload_notes(None); // same row: now the next note
+        self.reload_notes_or_report(None); // same row: now the next note
     }
 
     /// Store `fields`: as a new note if `id` is `None`, otherwise over note
@@ -51,7 +51,7 @@ impl App {
         };
         match result {
             Ok(id) => {
-                self.reload_notes(Some(id));
+                self.reload_notes_or_report(Some(id));
                 true
             }
             Err(Error::EmptyField { .. } | Error::InvalidLink { .. }) => {
@@ -73,20 +73,22 @@ impl App {
 
     /// Reload the notes and the problem names (after a change to notes or
     /// problems). The cursor goes to note `keep_id` if it exists; otherwise
-    /// it keeps its row, clamped to the new length. On error the old lists
-    /// are kept and the message is set.
-    pub(super) fn reload_notes(&mut self, keep_id: Option<Id<Note>>) {
-        let fresh = db::note::load(&self.conn)
-            .and_then(|notes| Ok((notes, db::problem::load_names(&self.conn)?)));
-        match fresh {
-            Ok((notes, names)) => (self.notes, self.problem_names) = (notes, names),
-            Err(e) => return self.report("Cannot load notes", &e),
+    /// it keeps its row, clamped to the new length. On error nothing changes.
+    pub(super) fn reload_notes(&mut self, keep_id: Option<Id<Note>>) -> Result<()> {
+        let notes = db::note::load(&self.conn)?;
+        let names = db::problem::load_names(&self.conn)?;
+        let kept = keep_id.and_then(|id| notes.iter().position(|n| n.id == id));
+        self.note_cursor = cursor_after_reload(kept, self.note_cursor, notes.len());
+        (self.notes, self.problem_names) = (notes, names);
+        Ok(())
+    }
+
+    /// Reload the notes, or report why they could not be loaded.
+    // Temporary: removed once every action returns its errors (R4.3–R4.4).
+    pub(super) fn reload_notes_or_report(&mut self, keep_id: Option<Id<Note>>) {
+        if let Err(e) = self.reload_notes(keep_id) {
+            self.report("Cannot load notes", &e);
         }
-        let kept = keep_id.and_then(|id| self.notes.iter().position(|n| n.id == id));
-        self.note_cursor = match kept {
-            Some(row) => row,
-            None => self.note_cursor.min(self.notes.len().saturating_sub(1)),
-        };
     }
 }
 
@@ -94,6 +96,7 @@ impl App {
 mod tests {
     use super::super::tests::{app, problem};
     use crate::db::testing::unknown;
+    use crate::error::Error;
     use crate::model::NoteFields;
 
     fn note(title: &str) -> NoteFields {
@@ -256,5 +259,21 @@ mod tests {
         assert_eq!(app.notes.len(), 1);
         assert!(app.notes[0].fields.problem_ids.is_empty());
         assert!(!app.problem_names.contains_key(&p.id));
+    }
+
+    #[test]
+    fn failed_reload_returns_error_and_keeps_old_lists() {
+        let mut app = app();
+        assert!(app.save_problem(None, &problem(&app, "A")));
+        for title in ["A", "B"] {
+            assert!(app.save_note(None, &note(title)));
+        }
+        app.note_cursor = 1;
+        let (notes, names) = (app.notes.clone(), app.problem_names.clone());
+        // Notes load, names do not: neither list may change.
+        app.conn.execute_batch("DROP TABLE problem").unwrap();
+        assert!(matches!(app.reload_notes(None), Err(Error::Db(_))));
+        assert_eq!((app.notes, app.problem_names), (notes, names));
+        assert_eq!(app.note_cursor, 1);
     }
 }
