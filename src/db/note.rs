@@ -94,6 +94,34 @@ pub fn create(conn: &mut Connection, n: &NoteFields) -> Result<Id<Note>> {
     Ok(id)
 }
 
+/// Note `id` with its links.
+///
+/// Only tests use it: the app finds a note in the list it has loaded.
+///
+/// # Errors
+///
+/// - `Error::NotFound` if no note has id `id`.
+/// - `Error::Db` for any other database failure, e.g. a stored time out
+///   of range.
+#[cfg(test)]
+pub fn get(conn: &Connection, id: Id<Note>) -> Result<Note> {
+    // Imported here: outside tests nothing else in this file uses it.
+    use rusqlite::OptionalExtension;
+
+    let mut n = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM note WHERE id = ?1"),
+            [id],
+            read_row,
+        )
+        .optional()?
+        .ok_or(Error::NotFound {
+            entity: Entity::Note,
+        })?;
+    load_links(conn, &mut n)?;
+    Ok(n)
+}
+
 /// Every note with its links, most recently edited first.
 ///
 /// # Errors
@@ -171,16 +199,6 @@ mod tests {
     use crate::db::testing::{query_id, query_int, unknown};
     use crate::model::IdSet;
 
-    /// Note `id` as the app sees it: from the full list.
-    fn get(conn: &Connection, id: Id<Note>) -> Result<Note> {
-        load(conn)?
-            .into_iter()
-            .find(|n| n.id == id)
-            .ok_or(Error::NotFound {
-                entity: Entity::Note,
-            })
-    }
-
     /// A database with one problem, plus seeded topic ids.
     struct Setup {
         conn: Connection,
@@ -237,6 +255,17 @@ mod tests {
 
     fn ids<T>(s: &IdSet<T>) -> Vec<Id<T>> {
         s.iter().collect()
+    }
+
+    #[test]
+    fn get_missing() {
+        let s = setup();
+        assert!(matches!(
+            get(&s.conn, unknown()),
+            Err(Error::NotFound {
+                entity: Entity::Note
+            })
+        ));
     }
 
     #[test]

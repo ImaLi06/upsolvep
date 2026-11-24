@@ -77,6 +77,33 @@ pub fn load_names(conn: &Connection) -> Result<HashMap<Id<Problem>, String>> {
     Ok(names)
 }
 
+/// Problem `id` with its topics.
+///
+/// Only tests use it: the app finds a problem in the list it has loaded.
+///
+/// # Errors
+///
+/// - `Error::NotFound` if no problem has id `id`.
+/// - `Error::Db` for any other database failure.
+#[cfg(test)]
+pub fn get(conn: &Connection, id: Id<Problem>) -> Result<Problem> {
+    // Imported here: outside tests nothing else in this file uses it.
+    use rusqlite::OptionalExtension;
+
+    let mut p = conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM problem p WHERE p.id = ?1"),
+            [id],
+            read_row,
+        )
+        .optional()?
+        .ok_or(Error::NotFound {
+            entity: Entity::Problem,
+        })?;
+    p.fields.topic_ids = TOPICS.load(conn, p.id)?;
+    Ok(p)
+}
+
 /// Every problem that matches `selection` (see `Selection` for the rules), each with
 /// its topics, ordered by name.
 ///
@@ -215,16 +242,6 @@ mod tests {
     use crate::db::open_in_memory;
     use crate::db::testing::{query_id, query_int, unknown};
     use crate::model::{Category, IdSet, Platform};
-
-    /// Problem `id` as the app sees it: from the full list (no filter).
-    fn get(conn: &Connection, id: Id<Problem>) -> Result<Problem> {
-        load(conn, &Selection::default())?
-            .into_iter()
-            .find(|p| p.id == id)
-            .ok_or(Error::NotFound {
-                entity: Entity::Problem,
-            })
-    }
 
     /// A database plus seeded ids to build valid problems with.
     struct Setup {
