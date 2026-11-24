@@ -43,3 +43,141 @@ impl Links {
         self.insert(conn, owner, ids)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::open_in_memory;
+    use crate::db::testing::query_int;
+    use crate::model::Problem;
+
+    /// The problem → topic links: a copy of `TOPICS` in `db/problem.rs`,
+    /// which is private. Keep the two in sync.
+    const TOPICS: Links = Links {
+        insert_sql: "INSERT INTO problem_topic (problem_id, topic_id) VALUES (?1, ?2)",
+        load_sql: "SELECT topic_id FROM problem_topic WHERE problem_id = ?1 ORDER BY rowid",
+        delete_sql: "DELETE FROM problem_topic WHERE problem_id = ?1",
+    };
+
+    /// A database with two problems (owners) and three seeded topic ids.
+    struct Setup {
+        conn: Connection,
+        owner_a: i64,
+        owner_b: i64,
+        topics: [i64; 3],
+    }
+
+    fn setup() -> Setup {
+        let mut conn = open_in_memory().unwrap();
+        let platform = query_int(&conn, "SELECT min(id) FROM platform");
+        let mut create = |name: &str| {
+            let p = Problem {
+                name: name.into(),
+                url: "https://example.com".into(),
+                platform_id: platform,
+                ..Problem::default()
+            };
+            crate::db::problem::create(&mut conn, &p).unwrap()
+        };
+        let (owner_a, owner_b) = (create("A"), create("B"));
+        let ids: Vec<i64> = conn
+            .prepare("SELECT id FROM topic ORDER BY id LIMIT 3")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        Setup {
+            conn,
+            owner_a,
+            owner_b,
+            topics: [ids[0], ids[1], ids[2]],
+        }
+    }
+
+    fn ids(list: &[i64]) -> IdSet {
+        list.iter().copied().collect()
+    }
+
+    fn count(conn: &Connection) -> i64 {
+        query_int(conn, "SELECT count(*) FROM problem_topic")
+    }
+
+    #[test]
+    fn load_returns_ids_in_insertion_order() {
+        let s = setup();
+        let [t1, t2, t3] = s.topics;
+        TOPICS
+            .insert(&s.conn, s.owner_a, &ids(&[t3, t1, t2]))
+            .unwrap();
+        let loaded: Vec<i64> = TOPICS.load(&s.conn, s.owner_a).unwrap().iter().collect();
+        assert_eq!(loaded, vec![t3, t1, t2]);
+    }
+
+    #[test]
+    fn load_without_links_is_empty() {
+        let s = setup();
+        assert!(TOPICS.load(&s.conn, s.owner_a).unwrap().is_empty());
+    }
+
+    #[test]
+    fn replace_swaps_old_links_for_new() {
+        let s = setup();
+        let [t1, t2, t3] = s.topics;
+        TOPICS.insert(&s.conn, s.owner_a, &ids(&[t1, t2])).unwrap();
+        TOPICS.replace(&s.conn, s.owner_a, &ids(&[t3, t1])).unwrap();
+        let loaded: Vec<i64> = TOPICS.load(&s.conn, s.owner_a).unwrap().iter().collect();
+        assert_eq!(loaded, vec![t3, t1]);
+        assert_eq!(count(&s.conn), 2);
+    }
+
+    #[test]
+    fn replace_with_empty_set_removes_all() {
+        let s = setup();
+        TOPICS.insert(&s.conn, s.owner_a, &ids(&s.topics)).unwrap();
+        TOPICS.replace(&s.conn, s.owner_a, &IdSet::new()).unwrap();
+        assert!(TOPICS.load(&s.conn, s.owner_a).unwrap().is_empty());
+        assert_eq!(count(&s.conn), 0);
+    }
+
+    #[test]
+    fn links_belong_to_one_owner() {
+        let s = setup();
+        let [t1, t2, t3] = s.topics;
+        TOPICS.insert(&s.conn, s.owner_a, &ids(&[t1, t2])).unwrap();
+        TOPICS.insert(&s.conn, s.owner_b, &ids(&[t2, t3])).unwrap();
+        TOPICS.replace(&s.conn, s.owner_a, &ids(&[t3])).unwrap();
+        assert_eq!(TOPICS.load(&s.conn, s.owner_a).unwrap(), ids(&[t3]));
+        assert_eq!(TOPICS.load(&s.conn, s.owner_b).unwrap(), ids(&[t2, t3]));
+    }
+
+    #[test]
+    fn insert_unknown_id_fails() {
+        let s = setup();
+        let unknown = query_int(&s.conn, "SELECT max(id) + 1 FROM topic");
+        // Only checks that it fails: the error variants change in R1.
+        assert!(TOPICS.insert(&s.conn, s.owner_a, &ids(&[unknown])).is_err());
+        assert_eq!(count(&s.conn), 0);
+    }
+
+    #[test]
+    fn failed_replace_in_transaction_keeps_old_links() {
+        let mut s = setup();
+        let [t1, t2, t3] = s.topics;
+        TOPICS.insert(&s.conn, s.owner_a, &ids(&[t1, t2])).unwrap();
+        let unknown = query_int(&s.conn, "SELECT max(id) + 1 FROM topic");
+
+        let tx = s.conn.transaction().unwrap();
+        // Fails on the second id, after the delete and the first insert.
+        assert!(
+            TOPICS
+                .replace(&tx, s.owner_a, &ids(&[t3, unknown]))
+                .is_err()
+        );
+        drop(tx); // no commit: rolled back
+
+        assert!(s.conn.is_autocommit());
+        let loaded: Vec<i64> = TOPICS.load(&s.conn, s.owner_a).unwrap().iter().collect();
+        assert_eq!(loaded, vec![t1, t2]);
+    }
+}
