@@ -73,7 +73,9 @@ pub fn get(conn: &Connection, id: i64) -> Result<Filter> {
             read_row,
         )
         .optional()?
-        .ok_or(Error::NotFound)?;
+        .ok_or(Error::NotFound {
+            entity: Entity::Filter,
+        })?;
     load_selections(conn, &mut f)?;
     Ok(f)
 }
@@ -87,7 +89,9 @@ pub fn get_default(conn: &Connection) -> Result<Filter> {
             |row| row.get(0),
         )
         .optional()?
-        .ok_or(Error::NotFound)?; // only if the seed was not applied
+        .ok_or(Error::NotFound {
+            entity: Entity::Filter,
+        })?; // only if the seed was not applied; the generic message is fine
     get(conn, id)
 }
 
@@ -117,7 +121,9 @@ pub fn update(conn: &mut Connection, f: &Filter) -> Result<()> {
         )
         .map_err(Error::on(Entity::Filter))?;
     if changed == 0 {
-        return Err(Error::NotFound);
+        return Err(Error::NotFound {
+            entity: Entity::Filter,
+        });
     }
     CATEGORIES
         .replace(&tx, f.id, &f.category_ids)
@@ -167,7 +173,9 @@ pub fn delete(conn: &Connection, id: i64) -> Result<()> {
     Err(if exists {
         Error::DefaultFilter
     } else {
-        Error::NotFound
+        Error::NotFound {
+            entity: Entity::Filter,
+        }
     })
 }
 
@@ -278,7 +286,12 @@ mod tests {
             topic_ids: [s.topic_a].into_iter().collect(),
             ..Filter::default()
         };
-        assert!(matches!(update(&mut s.conn, &f), Err(Error::NotFound)));
+        assert!(matches!(
+            update(&mut s.conn, &f),
+            Err(Error::NotFound {
+                entity: Entity::Filter
+            })
+        ));
         assert_eq!(s.count_links(), 0, "no orphan links");
     }
 
@@ -405,9 +418,19 @@ mod tests {
         assert_eq!(s.count_links(), 2);
 
         delete(&s.conn, id).unwrap();
-        assert!(matches!(get(&s.conn, id), Err(Error::NotFound)));
+        assert!(matches!(
+            get(&s.conn, id),
+            Err(Error::NotFound {
+                entity: Entity::Filter
+            })
+        ));
         assert_eq!(s.count_links(), 0); // ON DELETE CASCADE
-        assert!(matches!(delete(&s.conn, id), Err(Error::NotFound)));
+        assert!(matches!(
+            delete(&s.conn, id),
+            Err(Error::NotFound {
+                entity: Entity::Filter
+            })
+        ));
 
         let def = get_default(&s.conn).unwrap();
         assert!(matches!(delete(&s.conn, def.id), Err(Error::DefaultFilter)));
@@ -417,6 +440,11 @@ mod tests {
     #[test]
     fn get_missing() {
         let s = setup();
-        assert!(matches!(get(&s.conn, 999999), Err(Error::NotFound)));
+        assert!(matches!(
+            get(&s.conn, 999999),
+            Err(Error::NotFound {
+                entity: Entity::Filter
+            })
+        ));
     }
 }

@@ -185,7 +185,10 @@ mod tests {
         let mut gone = note("Gone");
         gone.id = 999;
         assert!(!app.save_note(&gone));
-        assert!(app.message.contains("Cannot save the note"));
+        assert_eq!(
+            app.message,
+            "Cannot save the note: the note no longer exists"
+        );
     }
 
     #[test]

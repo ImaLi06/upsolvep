@@ -94,7 +94,9 @@ pub fn update(conn: &mut Connection, n: &Note) -> Result<()> {
         )
         .map_err(Error::on(Entity::Note))?;
     if changed == 0 {
-        return Err(Error::NotFound);
+        return Err(Error::NotFound {
+            entity: Entity::Note,
+        });
     }
     TOPICS
         .replace(&tx, n.id, &n.topic_ids)
@@ -111,7 +113,9 @@ pub fn update(conn: &mut Connection, n: &Note) -> Result<()> {
 pub fn delete(conn: &Connection, id: i64) -> Result<()> {
     let changed = conn.execute("DELETE FROM note WHERE id = ?1", [id])?;
     if changed == 0 {
-        return Err(Error::NotFound);
+        return Err(Error::NotFound {
+            entity: Entity::Note,
+        });
     }
     Ok(())
 }
@@ -128,7 +132,9 @@ mod tests {
         load(conn)?
             .into_iter()
             .find(|n| n.id == id)
-            .ok_or(Error::NotFound)
+            .ok_or(Error::NotFound {
+                entity: Entity::Note,
+            })
     }
 
     /// A database with one problem, plus seeded topic ids.
@@ -294,7 +300,12 @@ mod tests {
             topic_ids: [s.topic_a].into_iter().collect(),
             ..Note::default()
         };
-        assert!(matches!(update(&mut s.conn, &ghost), Err(Error::NotFound)));
+        assert!(matches!(
+            update(&mut s.conn, &ghost),
+            Err(Error::NotFound {
+                entity: Entity::Note
+            })
+        ));
         assert_eq!(s.count("note_topic"), 0, "no orphan links");
 
         let id = s.create_linked("Original");
@@ -326,10 +337,20 @@ mod tests {
         let topics = s.count("topic");
 
         delete(&s.conn, id).unwrap();
-        assert!(matches!(get(&s.conn, id), Err(Error::NotFound)));
+        assert!(matches!(
+            get(&s.conn, id),
+            Err(Error::NotFound {
+                entity: Entity::Note
+            })
+        ));
         assert_eq!(s.count("note_topic") + s.count("note_problem"), 0);
         assert_eq!((s.count("problem"), s.count("topic")), (1, topics));
-        assert!(matches!(delete(&s.conn, id), Err(Error::NotFound)));
+        assert!(matches!(
+            delete(&s.conn, id),
+            Err(Error::NotFound {
+                entity: Entity::Note
+            })
+        ));
     }
 
     #[test]

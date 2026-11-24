@@ -16,9 +16,9 @@ pub enum Error {
     /// The user's data directory is unknown (e.g. `$HOME` is not set).
     #[error("cannot find the data directory (is $HOME set?)")]
     NoDataDir,
-    /// No row with the given id (it was deleted, or never existed).
-    #[error("not found")]
-    NotFound,
+    /// No `entity` with the given id (it was deleted, or never existed).
+    #[error("the {entity} no longer exists")]
+    NotFound { entity: Entity },
     /// The default filter must always exist, so it cannot be deleted.
     #[error("the default filter cannot be deleted")]
     DefaultFilter,
@@ -56,8 +56,8 @@ pub enum Error {
 /// `Result` with this crate's `Error`, so signatures read `Result<T>`.
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// What the user was saving when the schema rejected it, so the error can
-/// say what is wrong with what.
+/// The kind of item an error is about, so its message can say what went
+/// wrong with what.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entity {
     Problem,
@@ -158,9 +158,20 @@ mod tests {
 
     #[test]
     fn own_errors_have_no_source() {
-        for e in [Error::NoDataDir, Error::NotFound, Error::DefaultFilter] {
+        let not_found = Error::NotFound {
+            entity: Entity::Note,
+        };
+        for e in [Error::NoDataDir, not_found, Error::DefaultFilter] {
             assert!(e.source().is_none(), "{e}");
         }
+    }
+
+    #[test]
+    fn not_found_names_the_entity() {
+        let err = Error::NotFound {
+            entity: Entity::Problem,
+        };
+        assert_eq!(err.to_string(), "the problem no longer exists");
     }
 
     /// Run `sql` and map its error as a write of `entity` would.
@@ -289,8 +300,19 @@ mod tests {
         let conn = db::open_in_memory().unwrap();
         let err = fail(&conn, "SELECT * FROM no_such_table", [], Entity::Problem);
         assert!(matches!(err, Error::Db(_)), "{err:?}");
-        let err = Error::on::<Error>(Entity::Problem)(Error::NotFound);
-        assert!(matches!(err, Error::NotFound));
+        let not_found = Error::NotFound {
+            entity: Entity::Note,
+        };
+        let err = Error::on::<Error>(Entity::Problem)(not_found);
+        assert!(
+            matches!(
+                err,
+                Error::NotFound {
+                    entity: Entity::Note
+                }
+            ),
+            "{err:?}"
+        );
     }
 
     #[test]

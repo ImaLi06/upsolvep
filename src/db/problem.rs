@@ -137,7 +137,9 @@ pub fn update(conn: &mut Connection, p: &Problem) -> Result<()> {
         )
         .map_err(Error::on(Entity::Problem))?;
     if changed == 0 {
-        return Err(Error::NotFound); // tx dropped: nothing was written
+        return Err(Error::NotFound {
+            entity: Entity::Problem,
+        }); // tx dropped: nothing was written
     }
     TOPICS
         .replace(&tx, p.id, &p.topic_ids)
@@ -153,7 +155,9 @@ pub fn set_solved(conn: &Connection, id: i64, solved: bool) -> Result<()> {
         params![solved, id],
     )?;
     if changed == 0 {
-        return Err(Error::NotFound);
+        return Err(Error::NotFound {
+            entity: Entity::Problem,
+        });
     }
     Ok(())
 }
@@ -162,7 +166,9 @@ pub fn set_solved(conn: &Connection, id: i64, solved: bool) -> Result<()> {
 pub fn delete(conn: &Connection, id: i64) -> Result<()> {
     let changed = conn.execute("DELETE FROM problem WHERE id = ?1", [id])?;
     if changed == 0 {
-        return Err(Error::NotFound);
+        return Err(Error::NotFound {
+            entity: Entity::Problem,
+        });
     }
     Ok(())
 }
@@ -179,7 +185,9 @@ mod tests {
         load(conn, &Filter::default())?
             .into_iter()
             .find(|p| p.id == id)
-            .ok_or(Error::NotFound)
+            .ok_or(Error::NotFound {
+                entity: Entity::Problem,
+            })
     }
 
     /// A database plus seeded ids to build valid problems with.
@@ -339,7 +347,12 @@ mod tests {
     #[test]
     fn get_missing() {
         let s = setup();
-        assert!(matches!(get(&s.conn, 999999), Err(Error::NotFound)));
+        assert!(matches!(
+            get(&s.conn, 999999),
+            Err(Error::NotFound {
+                entity: Entity::Problem
+            })
+        ));
     }
 
     #[test]
@@ -349,9 +362,19 @@ mod tests {
         assert_eq!(s.count("problem_topic"), 2);
 
         delete(&s.conn, id).unwrap();
-        assert!(matches!(get(&s.conn, id), Err(Error::NotFound)));
+        assert!(matches!(
+            get(&s.conn, id),
+            Err(Error::NotFound {
+                entity: Entity::Problem
+            })
+        ));
         assert_eq!(s.count("problem_topic"), 0); // ON DELETE CASCADE
-        assert!(matches!(delete(&s.conn, id), Err(Error::NotFound)));
+        assert!(matches!(
+            delete(&s.conn, id),
+            Err(Error::NotFound {
+                entity: Entity::Problem
+            })
+        ));
     }
 
     #[test]
@@ -384,7 +407,12 @@ mod tests {
         p.id = 999999;
         p.topic_ids = [s.topic_a].into_iter().collect();
 
-        assert!(matches!(update(&mut s.conn, &p), Err(Error::NotFound)));
+        assert!(matches!(
+            update(&mut s.conn, &p),
+            Err(Error::NotFound {
+                entity: Entity::Problem
+            })
+        ));
         assert_eq!(s.count("problem_topic"), 0, "no orphan links");
     }
 
@@ -428,7 +456,9 @@ mod tests {
 
         assert!(matches!(
             set_solved(&s.conn, 999999, true),
-            Err(Error::NotFound)
+            Err(Error::NotFound {
+                entity: Entity::Problem
+            })
         ));
     }
 

@@ -228,7 +228,7 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
   `load*` returns a `Vec`, `get*` one item by id, plus `create`, `update`,
   `delete`.
 - Every function returns `Result<T>` (`src/error.rs`):
-  - `Error::NotFound`: no row with that id (detected with `optional()` on
+  - `Error::NotFound { entity }`: no row with that id (detected with `optional()` on
     reads and with the number of changed rows on writes).
   - Data rejected by the schema comes back as a typed variant that names
     the `Entity` being saved (problem, contest, note, filter):
