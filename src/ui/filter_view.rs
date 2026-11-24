@@ -17,7 +17,7 @@ use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, cursor_mark, fg};
 use super::{is_cancel, read_key};
 use crate::app::App;
 use crate::error::Result;
-use crate::model::{Category, CategoryTick, Filter, Id, Topic, find};
+use crate::model::{Category, CategoryTick, Filter, Id, Selection, Topic, find};
 
 /// One line of the left column: a category or one of its topics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,8 +78,8 @@ pub fn run(terminal: &mut DefaultTerminal, view: &mut ProblemsView, app: &mut Ap
 }
 
 struct FilterView {
-    /// Edited copy of the active filter.
-    work: Filter,
+    /// Edited copy of the active filter's selection.
+    work: Selection,
     /// Categories, each followed by its topics.
     rows: Vec<Row>,
     /// Cursor and first visible row in the left column.
@@ -106,7 +106,7 @@ impl FilterView {
             );
         }
         let mut fv = FilterView {
-            work: Filter::default(),
+            work: Selection::default(),
             rows,
             row: 0,
             row_top: 0,
@@ -121,7 +121,7 @@ impl FilterView {
     /// Start editing a fresh copy of the active filter. Normalized, so the
     /// tree shows it right even if the stored copy is not in canonical form.
     fn reset_work(&mut self, app: &App) {
-        self.work = app.filter.clone();
+        self.work = app.filter.selection.clone();
         self.work.normalize(&app.topics);
     }
 
@@ -141,7 +141,7 @@ impl FilterView {
     fn saved_name<'a>(&self, app: &'a App, i: usize) -> &'a str {
         match i {
             0 => "Default",
-            _ => app.saved_filters[i - 1].name.as_deref().unwrap_or("?"),
+            _ => &app.saved_filters[i - 1].name,
         }
     }
 
@@ -235,7 +235,7 @@ impl FilterView {
         }
         let w = (screen.width - 6).min(84);
         let h = screen.height - 4;
-        let title = format!("Filter: {}", app.filter.name.as_deref().unwrap_or("?"));
+        let title = format!("Filter: {}", app.filter.name);
         let inner = popup_frame(frame, h, w, ACCENT, &title, Padding::ZERO);
         // (x, y) is the popup's corner; everything below is placed from it.
         let (x, y) = (inner.x - 1, inner.y - 1);
@@ -451,14 +451,14 @@ mod tests {
         assert_eq!(fv.work.category_tick(&app.topics, cat), CategoryTick::Full);
         assert_eq!(fv.work.status, FilterStatus::Unsolved);
         assert!(
-            !app.filter.has_selection(),
+            !app.filter.selection.has_ticks(),
             "the active filter is untouched"
         );
 
         assert_eq!(fv.handle_key(&mut app, key(KeyCode::Esc)), Step::Close);
         app.apply_filter(&fv.work); // what `run` does on close
-        assert!(app.filter.category_ids.contains(cat));
-        assert_eq!(app.filter.status, FilterStatus::Unsolved);
+        assert!(app.filter.selection.category_ids.contains(cat));
+        assert_eq!(app.filter.selection.status, FilterStatus::Unsolved);
     }
 
     #[test]
@@ -476,15 +476,15 @@ mod tests {
         assert_eq!((fv.row, fv.saved), (0, 0));
         // Space does nothing on the right.
         fv.handle_key(&mut app, key(KeyCode::Char(' ')));
-        assert!(!fv.work.has_selection());
+        assert!(!fv.work.has_ticks());
     }
 
     #[test]
     fn activate_stores_edits_then_switches() {
         let mut app = app();
-        let solved = Filter {
+        let solved = Selection {
             status: FilterStatus::Solved,
-            ..Filter::default()
+            ..Selection::default()
         };
         assert!(app.save_filter_as(&solved, "Done"));
         let mut fv = FilterView::new(&app);
@@ -494,17 +494,17 @@ mod tests {
         fv.handle_key(&mut app, key(KeyCode::Down)); // "Done"
         fv.handle_key(&mut app, key(KeyCode::Enter));
 
-        assert_eq!(app.filter.name.as_deref(), Some("Done"));
+        assert_eq!(app.filter.name, "Done");
         assert_eq!(fv.work.status, FilterStatus::Solved, "now editing Done");
         // Back to the default: it kept the edits made before switching.
         app.activate_filter(app.default_filter_id);
-        assert!(app.filter.has_selection());
+        assert!(app.filter.selection.has_ticks());
     }
 
     #[test]
     fn x_deletes_saved_filters_but_never_the_default() {
         let mut app = app();
-        assert!(app.save_filter_as(&Filter::default(), "Tmp"));
+        assert!(app.save_filter_as(&Selection::default(), "Tmp"));
         let mut fv = FilterView::new(&app);
         fv.handle_key(&mut app, key(KeyCode::Tab));
 

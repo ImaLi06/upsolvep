@@ -16,7 +16,7 @@ mod problem;
 // `model::problem::Problem`.
 pub use catalog::{Category, Platform, Rgb, Topic};
 pub use contest::{Contest, ContestFields};
-pub use filter::{CategoryTick, Filter, FilterStatus};
+pub use filter::{CategoryTick, Filter, FilterStatus, Selection};
 pub use id::Id;
 pub use id_set::IdSet;
 pub use note::{Note, NoteFields};

@@ -3,33 +3,31 @@
 use super::App;
 use crate::db;
 use crate::error::Error;
-use crate::model::{Filter, Id};
+use crate::model::{Filter, Id, Selection};
 
 impl App {
     /// Status of the active filter: all -> unsolved -> solved -> all.
     pub fn cycle_status(&mut self) {
-        let old = self.filter.status;
-        self.filter.status = old.next();
+        let old = self.filter.selection.status;
+        self.filter.selection.status = old.next();
         if let Err(e) = db::filter::update(&mut self.conn, &self.filter) {
-            self.filter.status = old;
+            self.filter.selection.status = old;
             return self.report("Cannot save the filter", &e);
         }
         self.reload(self.selected_id());
     }
 
-    /// Store the status and selections of `edited` in the active filter
-    /// (the filter popup edits a copy and calls this when it closes).
-    /// Nothing is written if they did not change.
-    pub fn apply_filter(&mut self, edited: &Filter) {
-        if self.filter.same_selection(edited) {
+    /// Store `edited` as the selection of the active filter (the filter
+    /// popup edits a copy and calls this when it closes). Nothing is written
+    /// if it did not change.
+    pub fn apply_filter(&mut self, edited: &Selection) {
+        if self.filter.selection == *edited {
             return;
         }
         // Build the new version aside and replace the active filter only
         // once it is stored, so a failed write leaves everything as it was.
         let next = Filter {
-            status: edited.status,
-            category_ids: edited.category_ids.clone(),
-            topic_ids: edited.topic_ids.clone(),
+            selection: edited.clone(),
             ..self.filter.clone() // id, name, is_default
         };
         if let Err(e) = db::filter::update(&mut self.conn, &next) {
@@ -51,11 +49,11 @@ impl App {
         self.reload(self.selected_id());
     }
 
-    /// Save `f`'s status and selections as a new saved filter called
-    /// `name`. The active filter does not change. Returns true on success;
-    /// on error (e.g. empty or repeated name) sets the message.
-    pub fn save_filter_as(&mut self, f: &Filter, name: &str) -> bool {
-        match db::filter::save_as(&mut self.conn, f, name) {
+    /// Save selection `s` as a new saved filter called `name`. The active
+    /// filter does not change. Returns true on success; on error (e.g. empty
+    /// or repeated name) sets the message.
+    pub fn save_filter_as(&mut self, s: &Selection, name: &str) -> bool {
+        match db::filter::save_as(&mut self.conn, s, name) {
             Ok(_) => {
                 self.reload_saved();
                 true
@@ -99,16 +97,16 @@ impl App {
 mod tests {
     use super::super::tests::{app, problem};
     use crate::db;
-    use crate::model::{Filter, FilterStatus};
+    use crate::model::{FilterStatus, Selection};
 
     #[test]
     fn cycle_status_is_stored() {
         let mut app = app();
         app.cycle_status();
         app.cycle_status();
-        assert_eq!(app.filter.status, FilterStatus::Solved);
+        assert_eq!(app.filter.selection.status, FilterStatus::Solved);
         let stored = db::filter::get_default(&app.conn).unwrap();
-        assert_eq!(stored.status, FilterStatus::Solved);
+        assert_eq!(stored.selection.status, FilterStatus::Solved);
     }
 
     #[test]
@@ -120,7 +118,7 @@ mod tests {
         assert!(app.save_problem(None, &tagged));
         assert!(app.save_problem(None, &problem(&app, "Plain")));
 
-        let mut edited = app.filter.clone();
+        let mut edited = app.filter.selection.clone();
         edited.topic_ids.insert(topic);
         app.apply_filter(&edited);
 
@@ -128,23 +126,23 @@ mod tests {
         assert_eq!(app.problems[0].fields.name, "Tagged");
         assert!(app.filter.is_default, "id, name and is_default are kept");
         let stored = db::filter::get_default(&app.conn).unwrap();
-        assert!(stored.same_selection(&edited));
+        assert_eq!(stored.selection, edited);
     }
 
     #[test]
     fn apply_unchanged_filter_writes_nothing() {
         let mut app = app();
         let before = app.conn.total_changes();
-        app.apply_filter(&app.filter.clone());
+        app.apply_filter(&app.filter.selection.clone());
         assert_eq!(app.conn.total_changes(), before);
     }
 
     #[test]
     fn saved_filters_lifecycle() {
         let mut app = app();
-        let solved = Filter {
+        let solved = Selection {
             status: FilterStatus::Solved,
-            ..Filter::default()
+            ..Selection::default()
         };
         assert!(app.save_filter_as(&solved, "Done"));
         assert!(!app.save_filter_as(&solved, "Done")); // name taken
@@ -162,7 +160,7 @@ mod tests {
         assert_eq!(app.filter.id, id);
         app.cycle_status(); // solved -> all, stored on the saved filter
         let default = db::filter::get_default(&app.conn).unwrap();
-        assert_eq!(default.status, FilterStatus::All);
+        assert_eq!(default.selection.status, FilterStatus::All);
 
         // Deleting the active filter goes back to the default.
         app.delete_saved_filter(id);

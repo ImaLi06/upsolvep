@@ -68,7 +68,7 @@ impl App {
             contests: db::contest::load(&conn)?,
             default_filter_id: filter.id,
             saved_filters: db::filter::load_saved(&conn)?,
-            problems: db::problem::load(&conn, &filter)?,
+            problems: db::problem::load(&conn, &filter.selection)?,
             filter,
             cursor: 0,
             problem_names: db::problem::names(&conn)?,
@@ -108,7 +108,7 @@ impl App {
     /// clamped to the new length. On error the old list is kept and the
     /// message is set.
     fn reload(&mut self, keep_id: Option<Id<Problem>>) {
-        match db::problem::load(&self.conn, &self.filter) {
+        match db::problem::load(&self.conn, &self.filter.selection) {
             Ok(fresh) => self.problems = fresh,
             Err(e) => return self.report("Cannot load problems", &e),
         }
@@ -197,7 +197,7 @@ mod tests {
         };
         let note_id = db::note::create(&mut conn, &note).unwrap();
         let filter = db::filter::get_default(&conn).unwrap();
-        let filter_id = db::filter::save_as(&mut conn, &filter, "Mine").unwrap();
+        let filter_id = db::filter::save_as(&mut conn, &filter.selection, "Mine").unwrap();
 
         let app = App::new(conn).unwrap();
         assert_eq!(app.problems.len(), 1);
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn problem_names_include_hidden_problems() {
         let mut app = app();
-        let mut unsolved = app.filter.clone();
+        let mut unsolved = app.filter.selection.clone();
         unsolved.status = crate::model::FilterStatus::Unsolved;
         app.apply_filter(&unsolved);
         // Saved while the filter hides it, so the names are rebuilt after.

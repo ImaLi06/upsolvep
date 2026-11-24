@@ -65,7 +65,7 @@ upsolvep/
     │   ├── contest.rs       ContestFields, Contest
     │   ├── problem.rs       ProblemFields, Problem
     │   ├── note.rs          NoteFields, Note
-    │   └── filter.rs        Filter, FilterStatus, CategoryTick + checkbox tree
+    │   └── filter.rs        Selection (+ checkbox tree), Filter, FilterStatus, CategoryTick
     ├── db/
     │   ├── mod.rs           open(), open_in_memory() (tests), testing helpers
     │   ├── schema.sql       tables and indexes, embedded with include_str!
@@ -181,24 +181,26 @@ which does not exist yet.
   (`Problem { id, fields }`), also used to update. `create` takes the fields
   and returns the new id. A form keeps `Option<Id<_>>` next to the fields it
   edits: `None` for a new one. A note's update takes its id and fields only,
-  since its times are set by the database. Filters follow (REFACTOR.md, R2).
-- **`id == Id::default()`** (0) means "not stored yet" for filters.
-  Temporary, until they get a fields type too.
+  since its times are set by the database. A filter's editable part is its
+  `Selection`; `Filter { id, name, is_default, selection }` is the stored
+  one. No type has an id 0 for "not stored yet".
 - **`IdSet<T>`** is a list of `Id<T>` without duplicates that **keeps insertion
   order**. Order matters: a problem's topics are stored and shown in the order
   they were ticked, and the list shows the first one. Equality ignores order.
 
 ### Filters
 
-Exactly one filter is **active** at a time (`app.filter`, a full copy; the
-database only stores filters, not which one is active).
+A **selection** (`model::Selection`: status, categories, topics) says which
+problems to show; a **filter** is a stored, named selection. Exactly one
+filter is **active** at a time (`app.filter`, a full copy; the database only
+stores filters, not which one is active).
 
 - On startup the **default** filter is active.
 - **Activating** a saved filter makes it the active one.
 - **Editing** (status, categories, topics) writes to whichever filter is
   active: the default, or the activated saved filter.
 - **Deleting** the active saved filter makes the default active again.
-- **Saving as** creates a new saved filter, a copy of the current one.
+- **Saving as** creates a new saved filter with the current selection.
 
 A problem **matches** when its status matches and, if any category or topic
 is selected, it has at least one selected topic or a topic inside a selected
@@ -206,7 +208,7 @@ category (selecting a category = selecting all its topics). Nothing selected
 means no restriction by topic. See `load_query` in `src/db/problem.rs`.
 
 In the filter popup, categories and topics behave like a **checkbox tree**
-(`Filter::toggle_*` in `src/model/filter.rs`):
+(`Selection::toggle_*` in `src/model/filter.rs`):
 
 - Ticking a category ticks all its topics; unticking it unticks them.
 - Ticking the last unticked topic of a category ticks the category.
@@ -215,9 +217,9 @@ In the filter popup, categories and topics behave like a **checkbox tree**
 - A partly ticked category is shown as `[-]`.
 
 **Canonical form**: a fully ticked category is stored as the category id
-alone, a partly ticked one as its ticked topic ids alone. `Filter::normalize`
-brings any filter read from the database to that form; it never changes which
-problems it selects.
+alone, a partly ticked one as its ticked topic ids alone.
+`Selection::normalize` brings any selection read from the database to that
+form; it never changes which problems it selects.
 
 ### Notes
 

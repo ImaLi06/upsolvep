@@ -158,7 +158,7 @@ mod tests {
             assert!(app.save_problem(None, &problem(&app, name)));
         }
         app.cycle_status(); // unsolved only
-        assert_eq!(app.filter.status, FilterStatus::Unsolved);
+        assert_eq!(app.filter.selection.status, FilterStatus::Unsolved);
         app.cursor = 1; // B
 
         app.toggle_solved(); // B leaves the list; the cursor keeps its row

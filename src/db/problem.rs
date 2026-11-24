@@ -10,7 +10,7 @@ use rusqlite::{Connection, Row, params, params_from_iter};
 
 use super::links::Links;
 use crate::error::{Entity, Error, Result};
-use crate::model::{Filter, FilterStatus, Id, Problem, ProblemFields, Topic};
+use crate::model::{FilterStatus, Id, Problem, ProblemFields, Selection, Topic};
 
 /// problem_topic is a rowid table, so rowid follows insertion order.
 const TOPICS: Links<Problem, Topic> = Links {
@@ -67,10 +67,10 @@ pub fn names(conn: &Connection) -> Result<HashMap<Id<Problem>, String>> {
     Ok(names)
 }
 
-/// Every problem that matches `f` (see `Filter` for the rules), each with
+/// Every problem that matches `selection` (see `Selection` for the rules), each with
 /// its topics, ordered by name.
-pub fn load(conn: &Connection, f: &Filter) -> Result<Vec<Problem>> {
-    let (sql, values) = load_query(f);
+pub fn load(conn: &Connection, selection: &Selection) -> Result<Vec<Problem>> {
+    let (sql, values) = load_query(selection);
     let mut st = conn.prepare(&sql)?;
     let mut problems = st
         .query_map(params_from_iter(values), read_row)?
@@ -81,34 +81,34 @@ pub fn load(conn: &Connection, f: &Filter) -> Result<Vec<Problem>> {
     Ok(problems)
 }
 
-/// The SELECT for `f` and the values for its `?` placeholders, in order.
+/// The SELECT for `selection` and the values for its `?` placeholders, in order.
 /// Only the conditions that apply are added. Building both together keeps
 /// them in sync.
-fn load_query(f: &Filter) -> (String, Vec<i64>) {
+fn load_query(selection: &Selection) -> (String, Vec<i64>) {
     let mut sql = format!("SELECT {COLUMNS} FROM problem p WHERE 1");
     let mut values = Vec::new();
 
-    if f.status != FilterStatus::All {
+    if selection.status != FilterStatus::All {
         sql.push_str(" AND p.solved = ?");
-        values.push(i64::from(f.status == FilterStatus::Solved));
+        values.push(i64::from(selection.status == FilterStatus::Solved));
     }
 
-    if f.has_selection() {
+    if selection.has_ticks() {
         // Any selected topic OR any topic inside a selected category.
         let mut any_of = Vec::new();
-        if !f.topic_ids.is_empty() {
+        if !selection.topic_ids.is_empty() {
             any_of.push(format!(
                 "pt.topic_id IN ({})",
-                placeholders(f.topic_ids.len())
+                placeholders(selection.topic_ids.len())
             ));
-            values.extend(f.topic_ids.iter().map(Id::get));
+            values.extend(selection.topic_ids.iter().map(Id::get));
         }
-        if !f.category_ids.is_empty() {
+        if !selection.category_ids.is_empty() {
             any_of.push(format!(
                 "t.category_id IN ({})",
-                placeholders(f.category_ids.len())
+                placeholders(selection.category_ids.len())
             ));
-            values.extend(f.category_ids.iter().map(Id::get));
+            values.extend(selection.category_ids.iter().map(Id::get));
         }
         // EXISTS, not JOIN: a problem matching twice must still appear once.
         sql.push_str(&format!(
@@ -187,7 +187,7 @@ mod tests {
 
     /// Problem `id` as the app sees it: from the full list (no filter).
     fn get(conn: &Connection, id: Id<Problem>) -> Result<Problem> {
-        load(conn, &Filter::default())?
+        load(conn, &Selection::default())?
             .into_iter()
             .find(|p| p.id == id)
             .ok_or(Error::NotFound {
@@ -515,7 +515,7 @@ mod tests {
             create(&mut s.conn, &p).unwrap();
         }
 
-        let names = |f: &Filter| -> String {
+        let names = |f: &Selection| -> String {
             let list = load(&s.conn, f).unwrap();
             list.iter()
                 .map(|p| p.fields.name.as_str())
@@ -524,7 +524,7 @@ mod tests {
         };
 
         // Empty filter: everything, with topics loaded.
-        let mut f = Filter::default();
+        let mut f = Selection::default();
         assert_eq!(names(&f), "A,B,C,D,E");
         let all = load(&s.conn, &f).unwrap();
         assert_eq!(ids(&all[4].fields.topic_ids), [t1, t2]);
@@ -561,20 +561,19 @@ mod tests {
         assert_eq!(names(&f), ""); // c2 has no solved problem
 
         // Unknown ids simply match nothing.
-        let unknown = Filter {
+        let unknown = Selection {
             topic_ids: [unknown()].into_iter().collect(),
-            ..Filter::default()
+            ..Selection::default()
         };
         assert_eq!(names(&unknown), "");
     }
 
     #[test]
     fn load_query_placeholders_match_values() {
-        let f = Filter {
+        let f = Selection {
             status: FilterStatus::Unsolved,
             category_ids: [Id::new(7), Id::new(8)].into_iter().collect(),
             topic_ids: [Id::new(3)].into_iter().collect(),
-            ..Filter::default()
         };
         let (sql, values) = load_query(&f);
         assert_eq!(sql.matches('?').count(), values.len());

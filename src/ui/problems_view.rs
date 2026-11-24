@@ -372,7 +372,7 @@ impl ProblemsView {
             ("a", "add"),
             ("e", "edit"),
             ("space", "solved"),
-            ("s", status_name(app.filter.status)),
+            ("s", status_name(app.filter.selection.status)),
             ("f", "filter"),
             ("d", "delete"),
             ("q", "quit"),
@@ -438,8 +438,8 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     let solved = app.problems.iter().filter(|p| p.fields.solved).count();
     let summary = format!(
         "{} · {} · {} shown · {} solved",
-        app.filter.name.as_deref().unwrap_or("filter"),
-        status_name(app.filter.status),
+        app.filter.name,
+        status_name(app.filter.selection.status),
         app.problems.len(),
         solved,
     );
@@ -629,7 +629,7 @@ mod tests {
         assert!(!app.selected().unwrap().fields.solved);
 
         press(&mut view, &mut app, KeyCode::Char('s'));
-        assert_eq!(app.filter.status, FilterStatus::Unsolved);
+        assert_eq!(app.filter.selection.status, FilterStatus::Unsolved);
 
         // Ctrl-Q is not q.
         let ctrl_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);

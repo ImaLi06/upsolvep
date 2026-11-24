@@ -15,7 +15,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::links::Links;
 use crate::error::{Entity, Error, Result};
-use crate::model::{Category, Filter, FilterStatus, Id, Topic};
+use crate::model::{Category, Filter, FilterStatus, Id, IdSet, Selection, Topic};
 
 const CATEGORIES: Links<Filter, Category> = Links {
     insert_sql: "INSERT INTO saved_filter_category (filter_id, category_id) VALUES (?1, ?2)",
@@ -31,19 +31,28 @@ const TOPICS: Links<Filter, Topic> = Links {
     entities: PhantomData,
 };
 
-/* FilterStatus <-> saved_filter.status. Implemented here, not in model/, so
- * the model does not depend on rusqlite. */
+/* FilterStatus <-> saved_filter.status (0, 1, 2; the schema's CHECK).
+ * Implemented here, not in model/, so the model knows nothing of storage. */
 
 impl ToSql for FilterStatus {
     fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok((*self as i64).into())
+        let n: i64 = match self {
+            FilterStatus::All => 0,
+            FilterStatus::Unsolved => 1,
+            FilterStatus::Solved => 2,
+        };
+        Ok(n.into())
     }
 }
 
 impl FromSql for FilterStatus {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-        let n = i64::column_result(value)?;
-        FilterStatus::try_from(n).map_err(FromSqlError::OutOfRange)
+        match i64::column_result(value)? {
+            0 => Ok(FilterStatus::All),
+            1 => Ok(FilterStatus::Unsolved),
+            2 => Ok(FilterStatus::Solved),
+            other => Err(FromSqlError::OutOfRange(other)),
+        }
     }
 }
 
@@ -54,17 +63,20 @@ const COLUMNS: &str = "id, name, is_default, status";
 fn read_row(row: &Row) -> rusqlite::Result<Filter> {
     Ok(Filter {
         id: row.get(0)?,
-        name: Some(row.get(1)?),
+        name: row.get(1)?,
         is_default: row.get(2)?,
-        status: row.get(3)?, // through FromSql above
-        ..Filter::default()
+        selection: Selection {
+            status: row.get(3)?, // through FromSql above
+            category_ids: IdSet::new(),
+            topic_ids: IdSet::new(),
+        },
     })
 }
 
 /// Fill in the selections of a filter read with `read_row`.
 fn load_selections(conn: &Connection, f: &mut Filter) -> Result<()> {
-    f.category_ids = CATEGORIES.load(conn, f.id)?;
-    f.topic_ids = TOPICS.load(conn, f.id)?;
+    f.selection.category_ids = CATEGORIES.load(conn, f.id)?;
+    f.selection.topic_ids = TOPICS.load(conn, f.id)?;
     Ok(())
 }
 
@@ -114,14 +126,15 @@ pub fn load_saved(conn: &Connection) -> Result<Vec<Filter>> {
     Ok(filters)
 }
 
-/// Store the status and selections of filter `f.id` (its old selections are
-/// replaced), all or nothing. The name and is_default are not changed.
+/// Store the selection of filter `f.id` (its old one is replaced), all or
+/// nothing. The name and is_default are not changed.
 pub fn update(conn: &mut Connection, f: &Filter) -> Result<()> {
+    let (id, s) = (f.id, &f.selection);
     let tx = conn.transaction()?;
     let changed = tx
         .execute(
             "UPDATE saved_filter SET status = ?1 WHERE id = ?2",
-            params![f.status, f.id],
+            params![s.status, id],
         )
         .map_err(Error::on(Entity::Filter))?;
     if changed == 0 {
@@ -130,30 +143,30 @@ pub fn update(conn: &mut Connection, f: &Filter) -> Result<()> {
         });
     }
     CATEGORIES
-        .replace(&tx, f.id, &f.category_ids)
+        .replace(&tx, id, &s.category_ids)
         .map_err(Error::on(Entity::Filter))?;
     TOPICS
-        .replace(&tx, f.id, &f.topic_ids)
+        .replace(&tx, id, &s.topic_ids)
         .map_err(Error::on(Entity::Filter))?;
     tx.commit()?;
     Ok(())
 }
 
-/// Create a new saved filter called `name` with the status and selections
-/// of `f` (`f` itself is not changed), all or nothing. Returns its id.
-pub fn save_as(conn: &mut Connection, f: &Filter, name: &str) -> Result<Id<Filter>> {
+/// Create a new saved filter called `name` with selection `s`, all or
+/// nothing. Returns its id.
+pub fn save_as(conn: &mut Connection, s: &Selection, name: &str) -> Result<Id<Filter>> {
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO saved_filter (name, is_default, status) VALUES (?1, 0, ?2)",
-        params![name, f.status],
+        params![name, s.status],
     )
     .map_err(Error::on(Entity::Filter))?;
     let id = Id::new(tx.last_insert_rowid());
     CATEGORIES
-        .insert(&tx, id, &f.category_ids)
+        .insert(&tx, id, &s.category_ids)
         .map_err(Error::on(Entity::Filter))?;
     TOPICS
-        .insert(&tx, id, &f.topic_ids)
+        .insert(&tx, id, &s.topic_ids)
         .map_err(Error::on(Entity::Filter))?;
     tx.commit()?;
     Ok(id)
@@ -243,6 +256,17 @@ mod tests {
             let back: FilterStatus = conn.query_row("SELECT ?1", [s], |r| r.get(0)).unwrap();
             assert_eq!(back, s);
         }
+        // The stored values are the schema's: 0 all, 1 unsolved, 2 solved.
+        let stored =
+            |s: FilterStatus| -> i64 { conn.query_row("SELECT ?1", [s], |r| r.get(0)).unwrap() };
+        assert_eq!(
+            [
+                stored(FilterStatus::All),
+                stored(FilterStatus::Unsolved),
+                stored(FilterStatus::Solved)
+            ],
+            [0, 1, 2]
+        );
         let bad = conn.query_row("SELECT 7", [], |r| r.get::<_, FilterStatus>(0));
         assert!(bad.is_err());
     }
@@ -252,37 +276,37 @@ mod tests {
         let s = setup();
         let f = get_default(&s.conn).unwrap();
         assert!(f.id.get() > 0 && f.is_default);
-        assert_eq!(f.name.as_deref(), Some("Default"));
-        assert_eq!(f.status, FilterStatus::All);
-        assert!(!f.has_selection());
+        assert_eq!(f.name, "Default");
+        assert_eq!(f.selection.status, FilterStatus::All);
+        assert!(!f.selection.has_ticks());
     }
 
     #[test]
     fn update_replaces_status_and_selections() {
         let mut s = setup();
         let mut f = get_default(&s.conn).unwrap();
-        f.status = FilterStatus::Solved;
-        f.category_ids.insert(s.cat_b);
-        f.topic_ids = [s.topic_b, s.topic_a].into_iter().collect(); // order kept
+        f.selection.status = FilterStatus::Solved;
+        f.selection.category_ids.insert(s.cat_b);
+        f.selection.topic_ids = [s.topic_b, s.topic_a].into_iter().collect(); // order kept
         update(&mut s.conn, &f).unwrap();
 
         let mut got = get_default(&s.conn).unwrap();
-        assert_eq!(got.status, FilterStatus::Solved);
-        assert_eq!(ids(&got.category_ids), [s.cat_b]);
-        assert_eq!(ids(&got.topic_ids), [s.topic_b, s.topic_a]);
-        assert_eq!(got.name.as_deref(), Some("Default")); // untouched
+        assert_eq!(got.selection.status, FilterStatus::Solved);
+        assert_eq!(ids(&got.selection.category_ids), [s.cat_b]);
+        assert_eq!(ids(&got.selection.topic_ids), [s.topic_b, s.topic_a]);
+        assert_eq!(got.name, "Default"); // untouched
         assert!(got.is_default);
 
         // Selections are replaced, not merged.
-        got.category_ids = IdSet::new();
-        got.topic_ids.remove(s.topic_b);
-        got.status = FilterStatus::All;
+        got.selection.category_ids = IdSet::new();
+        got.selection.topic_ids.remove(s.topic_b);
+        got.selection.status = FilterStatus::All;
         update(&mut s.conn, &got).unwrap();
 
         let got = get_default(&s.conn).unwrap();
-        assert_eq!(got.status, FilterStatus::All);
-        assert!(got.category_ids.is_empty());
-        assert_eq!(ids(&got.topic_ids), [s.topic_a]);
+        assert_eq!(got.selection.status, FilterStatus::All);
+        assert!(got.selection.category_ids.is_empty());
+        assert_eq!(ids(&got.selection.topic_ids), [s.topic_a]);
     }
 
     #[test]
@@ -290,8 +314,12 @@ mod tests {
         let mut s = setup();
         let f = Filter {
             id: unknown(),
-            topic_ids: [s.topic_a].into_iter().collect(),
-            ..Filter::default()
+            name: "Ghost".into(),
+            is_default: false,
+            selection: Selection {
+                topic_ids: [s.topic_a].into_iter().collect(),
+                ..Selection::default()
+            },
         };
         assert!(matches!(
             update(&mut s.conn, &f),
@@ -308,9 +336,9 @@ mod tests {
         let before = get_default(&s.conn).unwrap();
 
         let mut f = before.clone();
-        f.status = FilterStatus::Unsolved;
-        f.category_ids.insert(s.cat_a);
-        f.topic_ids.insert(unknown());
+        f.selection.status = FilterStatus::Unsolved;
+        f.selection.category_ids.insert(s.cat_a);
+        f.selection.topic_ids.insert(unknown());
         let err = update(&mut s.conn, &f).unwrap_err();
         assert!(
             matches!(
@@ -331,31 +359,34 @@ mod tests {
     fn save_as_makes_an_independent_copy() {
         let mut s = setup();
         let mut def = get_default(&s.conn).unwrap();
-        def.status = FilterStatus::Unsolved;
-        def.category_ids.insert(s.cat_a);
+        def.selection.status = FilterStatus::Unsolved;
+        def.selection.category_ids.insert(s.cat_a);
 
-        let id = save_as(&mut s.conn, &def, "Graphs to do").unwrap();
+        let id = save_as(&mut s.conn, &def.selection, "Graphs to do").unwrap();
         assert_ne!(id, def.id);
 
         let mut saved = get(&s.conn, id).unwrap();
-        assert_eq!(saved.name.as_deref(), Some("Graphs to do"));
+        assert_eq!(saved.name, "Graphs to do");
         assert!(!saved.is_default);
-        assert!(saved.same_selection(&def));
+        assert_eq!(saved.selection, def.selection);
 
         // Editing the saved filter leaves the default as it was.
-        saved.status = FilterStatus::Solved;
+        saved.selection.status = FilterStatus::Solved;
         update(&mut s.conn, &saved).unwrap();
-        assert_eq!(get_default(&s.conn).unwrap().status, FilterStatus::All);
+        assert_eq!(
+            get_default(&s.conn).unwrap().selection.status,
+            FilterStatus::All
+        );
     }
 
     #[test]
     fn save_as_rejects_invalid() {
         let mut s = setup();
-        save_as(&mut s.conn, &Filter::default(), "Taken").unwrap();
+        save_as(&mut s.conn, &Selection::default(), "Taken").unwrap();
         let filters = query_int(&s.conn, "SELECT count(*) FROM saved_filter");
         let links = s.count_links();
 
-        let empty = Filter::default();
+        let empty = Selection::default();
         let err = save_as(&mut s.conn, &empty, "").unwrap_err();
         assert!(
             matches!(
@@ -381,9 +412,9 @@ mod tests {
             );
         }
         // Valid name, unknown category: the new filter row is undone too.
-        let half_valid = Filter {
+        let half_valid = Selection {
             category_ids: [unknown()].into_iter().collect(),
-            ..Filter::default()
+            ..Selection::default()
         };
         let err = save_as(&mut s.conn, &half_valid, "Half valid").unwrap_err();
         assert!(matches!(err, Error::InvalidLink { .. }), "{err:?}");
@@ -398,28 +429,28 @@ mod tests {
     #[test]
     fn load_saved_sorted_without_default() {
         let mut s = setup();
-        let with_category = Filter {
+        let with_category = Selection {
             category_ids: [s.cat_a].into_iter().collect(),
-            ..Filter::default()
+            ..Selection::default()
         };
-        save_as(&mut s.conn, &Filter::default(), "zeta").unwrap();
+        save_as(&mut s.conn, &Selection::default(), "zeta").unwrap();
         save_as(&mut s.conn, &with_category, "Graphs").unwrap();
-        save_as(&mut s.conn, &Filter::default(), "Alpha").unwrap();
+        save_as(&mut s.conn, &Selection::default(), "Alpha").unwrap();
 
         let list = load_saved(&s.conn).unwrap();
-        let names: Vec<_> = list.iter().map(|f| f.name.as_deref().unwrap()).collect();
+        let names: Vec<_> = list.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, ["Alpha", "Graphs", "zeta"]); // case-insensitive
         assert!(list.iter().all(|f| !f.is_default));
-        assert_eq!(ids(&list[1].category_ids), [s.cat_a]); // selections loaded
+        assert_eq!(ids(&list[1].selection.category_ids), [s.cat_a]); // selections loaded
     }
 
     #[test]
     fn delete_saved_and_never_the_default() {
         let mut s = setup();
-        let f = Filter {
+        let f = Selection {
             category_ids: [s.cat_a].into_iter().collect(),
             topic_ids: [s.topic_a].into_iter().collect(),
-            ..Filter::default()
+            ..Selection::default()
         };
         let id = save_as(&mut s.conn, &f, "To delete").unwrap();
         assert_eq!(s.count_links(), 2);

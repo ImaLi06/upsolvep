@@ -32,15 +32,6 @@ impl<T> Id<T> {
     }
 }
 
-/// Temporary: 0 means "not stored yet". Also the platform of a new problem
-/// when the catalog has none (the save is then rejected). Goes away once each
-/// entity has a fields type without an id (REFACTOR.md, R2.4–R2.7).
-impl<T> Default for Id<T> {
-    fn default() -> Self {
-        Id::new(0)
-    }
-}
-
 impl<T> Clone for Id<T> {
     fn clone(&self) -> Self {
         *self
