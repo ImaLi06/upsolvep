@@ -16,6 +16,7 @@ use ratatui::{DefaultTerminal, Frame};
 
 use crate::app::App;
 use crate::error::Result;
+use message::Message;
 use render::formula;
 use views::notes_view::{self, NotesView};
 use views::problems_view::{self, ProblemsView};
@@ -43,7 +44,7 @@ fn main_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
         let Some(key) = read_key()? else {
             continue; // resize or other event: just redraw
         };
-        app.message.clear(); // a message lasts until the next key
+        ui.message.clear(); // a message lasts until the next key
         if let Some(modal) = ui.handle_key(app, key) {
             ui.open(terminal, app, modal)?;
         }
@@ -99,13 +100,14 @@ struct Ui {
     screen: Screen,
     problems: ProblemsView,
     notes: NotesView,
+    message: Message,
 }
 
 impl Ui {
     fn draw(&mut self, frame: &mut Frame, app: &App) {
         match self.screen {
-            Screen::Problems => self.problems.draw(frame, app),
-            Screen::Notes => self.notes.draw(frame, app),
+            Screen::Problems => self.problems.draw(frame, app, &self.message),
+            Screen::Notes => self.notes.draw(frame, app, &self.message),
         }
     }
 
@@ -134,15 +136,18 @@ impl Ui {
             }
         }
         match self.screen {
-            Screen::Problems => self.problems.handle_key(app, key).map(Modal::Problems),
+            Screen::Problems => self
+                .problems
+                .handle_key(app, &mut self.message, key)
+                .map(Modal::Problems),
             Screen::Notes => self.notes.handle_key(app, key).map(Modal::Notes),
         }
     }
 
     fn open(&mut self, terminal: &mut DefaultTerminal, app: &mut App, modal: Modal) -> Result<()> {
         match modal {
-            Modal::Problems(m) => self.problems.open(terminal, app, m),
-            Modal::Notes(m) => self.notes.open(terminal, app, m),
+            Modal::Problems(m) => self.problems.open(terminal, app, &mut self.message, m),
+            Modal::Notes(m) => self.notes.open(terminal, app, &mut self.message, m),
         }
     }
 }

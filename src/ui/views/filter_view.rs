@@ -14,9 +14,11 @@ use ratatui::{DefaultTerminal, Frame};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Category, CategoryTick, Filter, Id, Selection, Topic, find};
-use crate::ui::message::{self, Action};
+use crate::ui::message::{self, Action, Message};
 use crate::ui::render::text::fit;
-use crate::ui::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, cursor_mark, fg};
+use crate::ui::theme::{
+    ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, cursor_mark, fg, message_style,
+};
 use crate::ui::views::popup;
 use crate::ui::views::problems_view::{ProblemsView, status_name};
 use crate::ui::widgets::frame::{hints, popup_frame};
@@ -42,42 +44,47 @@ enum Step {
 
 /// Run the popup over the main screen until Esc, then store the edits. If
 /// they cannot be stored it stays open; Esc again discards them.
-pub fn run(terminal: &mut DefaultTerminal, view: &mut ProblemsView, app: &mut App) -> Result<()> {
+pub fn run(
+    terminal: &mut DefaultTerminal,
+    view: &mut ProblemsView,
+    app: &mut App,
+    message: &mut Message,
+) -> Result<()> {
     let mut fv = FilterView::new(app);
     loop {
         terminal.draw(|f| {
-            view.draw(f, app);
-            fv.draw(f, app);
+            view.draw(f, app, message);
+            fv.draw(f, app, message);
         })?;
         let Some(key) = read_key()? else { continue };
-        app.message.clear();
-        match fv.handle_key(app, key) {
+        message.clear();
+        match fv.handle_key(app, message, key) {
             Step::Stay => {}
             Step::Close => {
-                if fv.close(app) {
+                if fv.close(app, message) {
                     break;
                 }
             }
             Step::SaveAs => {
                 let background = |f: &mut Frame| {
-                    view.draw(f, app);
-                    fv.draw(f, app);
+                    view.draw(f, app, message);
+                    fv.draw(f, app, message);
                 };
                 if let Some(name) = popup::prompt(terminal, background, "Save filter as", "Name")? {
                     let result = app.save_filter_as(&fv.work, &name);
-                    if message::report(app, Action::SaveFilter, result).is_some() {
-                        message::info(app, format!("Saved \"{name}\""));
+                    if message::report(message, Action::SaveFilter, result).is_some() {
+                        message.info(format!("Saved \"{name}\""));
                     }
                 }
             }
             Step::ConfirmDelete => {
                 let question = format!("Delete the filter \"{}\"?", fv.saved_name(app, fv.saved));
                 let background = |f: &mut Frame| {
-                    view.draw(f, app);
-                    fv.draw(f, app);
+                    view.draw(f, app, message);
+                    fv.draw(f, app, message);
                 };
                 if popup::confirm(terminal, background, "Delete filter", &question)? {
-                    fv.delete_selected(app);
+                    fv.delete_selected(app, message);
                 }
             }
         }
@@ -159,7 +166,7 @@ impl FilterView {
 
     /* ---- Keys ------------------------------------------------------ */
 
-    fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Step {
+    fn handle_key(&mut self, app: &mut App, message: &mut Message, key: KeyEvent) -> Step {
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
@@ -185,10 +192,10 @@ impl FilterView {
             KeyCode::Char('s') => self.work.status = self.work.status.next(),
             KeyCode::Char('n') => return Step::SaveAs,
             KeyCode::Char(' ') if !self.right => self.toggle_row(app),
-            KeyCode::Enter if self.right => self.activate_selected(app),
+            KeyCode::Enter if self.right => self.activate_selected(app, message),
             KeyCode::Char('x') if self.right => {
                 if self.saved == 0 {
-                    app.message = "The default filter cannot be deleted".into();
+                    message.error("The default filter cannot be deleted".into());
                 } else {
                     return Step::ConfirmDelete;
                 }
@@ -202,13 +209,13 @@ impl FilterView {
     /// changed). Returns whether it can close: on error it stays open with
     /// the edits and the message, and closing again right away discards
     /// them.
-    fn close(&mut self, app: &mut App) -> bool {
+    fn close(&mut self, app: &mut App, message: &mut Message) -> bool {
         if self.close_failed {
-            message::info(app, "The filter changes were discarded".into());
+            message.info("The filter changes were discarded".into());
             return true;
         }
         let result = app.apply_filter(&self.work);
-        let stored = message::report(app, Action::SaveFilter, result).is_some();
+        let stored = message::report(message, Action::SaveFilter, result).is_some();
         self.close_failed = !stored;
         stored
     }
@@ -237,27 +244,27 @@ impl FilterView {
         }
     }
 
-    fn activate_selected(&mut self, app: &mut App) {
+    fn activate_selected(&mut self, app: &mut App, message: &mut Message) {
         // Edits so far belong to the filter that was active: store them
         // first. If that fails, stay on it so the edits are not lost.
         let applied = app.apply_filter(&self.work);
-        if message::report(app, Action::SaveFilter, applied).is_none() {
+        if message::report(message, Action::SaveFilter, applied).is_none() {
             return;
         }
         let activated = app.activate_filter(Self::saved_id(app, self.saved));
-        if message::report_error(app, Action::LoadFilter, activated).is_some() {
+        if message::report_error(message, Action::LoadFilter, activated).is_some() {
             // Its problems were just loaded: a failed reload while storing
             // the edits no longer shows.
-            app.message.clear();
+            message.clear();
             self.reset_work(app);
         }
     }
 
-    fn delete_selected(&mut self, app: &mut App) {
+    fn delete_selected(&mut self, app: &mut App, message: &mut Message) {
         let id = Self::saved_id(app, self.saved);
         let was_active = id == app.filter.id;
         let result = app.delete_saved_filter(id);
-        if message::report(app, Action::DeleteFilter, result).is_none() {
+        if message::report(message, Action::DeleteFilter, result).is_none() {
             return;
         }
         if was_active {
@@ -268,7 +275,7 @@ impl FilterView {
 
     /* ---- Drawing --------------------------------------------------- */
 
-    fn draw(&mut self, frame: &mut Frame, app: &App) {
+    fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
         let screen = frame.area();
         if screen.width < 80 || screen.height < 14 {
             return; // the main screen already says "too small"
@@ -344,14 +351,14 @@ impl FilterView {
             ])
         };
         put(frame, x + 3, hint_y, w - 6, keys);
-        if !app.message.is_empty() {
-            let msg = fit(&app.message, usize::from(w - 6));
+        if let Some(kind) = message.kind() {
+            let msg = fit(message.text(), usize::from(w - 6));
             put(
                 frame,
                 x + 3,
                 hint_y - 1,
                 w - 6,
-                Line::styled(msg, bold(RED)),
+                Line::styled(msg, message_style(kind)),
             );
         }
     }
@@ -461,6 +468,7 @@ mod tests {
     use super::*;
     use crate::db;
     use crate::model::FilterStatus;
+    use crate::ui::message::Kind;
 
     fn app() -> App {
         App::new(db::open_in_memory().unwrap()).unwrap()
@@ -486,10 +494,11 @@ mod tests {
 
     #[test]
     fn edits_stay_on_the_copy_until_close() {
+        let mut message = Message::default();
         let mut app = app();
         let mut fv = FilterView::new(&app);
-        fv.handle_key(&mut app, key(KeyCode::Char(' '))); // tick the first category
-        fv.handle_key(&mut app, key(KeyCode::Char('s'))); // status: unsolved
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char(' '))); // tick the first category
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char('s'))); // status: unsolved
         let Row::Category(cat) = fv.rows[0] else {
             unreachable!()
         };
@@ -500,34 +509,42 @@ mod tests {
             "the active filter is untouched"
         );
 
-        assert_eq!(fv.handle_key(&mut app, key(KeyCode::Esc)), Step::Close);
-        assert!(fv.close(&mut app), "stored: it closes"); // what `run` does
+        assert_eq!(
+            fv.handle_key(&mut app, &mut message, key(KeyCode::Esc)),
+            Step::Close
+        );
+        assert!(fv.close(&mut app, &mut message), "stored: it closes"); // what `run` does
         assert!(app.filter.selection.category_ids.contains(cat));
         assert_eq!(app.filter.selection.status, FilterStatus::Unsolved);
-        assert!(app.message.is_empty());
+        assert!(message.is_empty());
     }
 
     /// A popup whose edits are rejected on write (a topic that does not
     /// exist), after one Esc: still open.
-    fn failed_close() -> (App, FilterView) {
+    fn failed_close() -> (App, Message, FilterView) {
+        let mut message = Message::default();
         let mut app = app();
         let mut fv = FilterView::new(&app);
         fv.work.topic_ids.insert(db::testing::unknown());
-        assert_eq!(fv.handle_key(&mut app, key(KeyCode::Esc)), Step::Close);
-        assert!(!fv.close(&mut app), "stays open");
-        (app, fv)
+        assert_eq!(
+            fv.handle_key(&mut app, &mut message, key(KeyCode::Esc)),
+            Step::Close
+        );
+        assert!(!fv.close(&mut app, &mut message), "stays open");
+        (app, message, fv)
     }
 
     #[test]
     fn close_that_cannot_store_keeps_the_popup_and_the_edits() {
-        let (app, mut fv) = failed_close();
+        let (app, message, mut fv) = failed_close();
         assert!(fv.work.topic_ids.contains(db::testing::unknown()));
         assert!(!app.filter.selection.has_ticks(), "nothing stored");
         assert_eq!(
-            app.message,
+            message.text(),
             "Cannot save the filter: the filter refers to something that no longer exists"
         );
-        let screen = render(&mut fv, &app);
+        assert_eq!(message.kind(), Some(Kind::Error));
+        let screen = render(&mut fv, &app, &message);
         assert!(screen.contains("esc discard"), "{screen}");
     }
 
@@ -540,68 +557,86 @@ mod tests {
             key(KeyCode::Char('f')),
             ctrl_c,
         ] {
-            let (mut app, mut fv) = failed_close();
-            app.message.clear(); // what `run` does on every key
-            assert_eq!(fv.handle_key(&mut app, close), Step::Close, "{close:?}");
-            assert!(fv.close(&mut app), "closes on {close:?}");
+            let (mut app, mut message, mut fv) = failed_close();
+            message.clear(); // what `run` does on every key
+            assert_eq!(
+                fv.handle_key(&mut app, &mut message, close),
+                Step::Close,
+                "{close:?}"
+            );
+            assert!(fv.close(&mut app, &mut message), "closes on {close:?}");
             assert!(!app.filter.selection.has_ticks(), "nothing stored");
-            assert_eq!(app.message, "The filter changes were discarded");
+            assert_eq!(message.text(), "The filter changes were discarded");
+            assert_eq!(message.kind(), Some(Kind::Info));
         }
     }
 
     #[test]
     fn close_keys_need_no_ctrl_or_alt() {
+        let mut message = Message::default();
         let mut app = app();
         let mut fv = FilterView::new(&app);
         let with = |c, m| KeyEvent::new(KeyCode::Char(c), m);
         for c in ['q', 'f'] {
-            assert_eq!(fv.handle_key(&mut app, key(KeyCode::Char(c))), Step::Close);
+            assert_eq!(
+                fv.handle_key(&mut app, &mut message, key(KeyCode::Char(c))),
+                Step::Close
+            );
             for m in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
-                assert_eq!(fv.handle_key(&mut app, with(c, m)), Step::Stay, "{m:?}-{c}");
+                assert_eq!(
+                    fv.handle_key(&mut app, &mut message, with(c, m)),
+                    Step::Stay,
+                    "{m:?}-{c}"
+                );
             }
         }
         let ctrl_c = with('c', KeyModifiers::CONTROL);
-        assert_eq!(fv.handle_key(&mut app, ctrl_c), Step::Close);
+        assert_eq!(fv.handle_key(&mut app, &mut message, ctrl_c), Step::Close);
     }
 
     #[test]
     fn ctrl_key_after_a_failed_close_tries_again() {
-        let (mut app, mut fv) = failed_close();
+        let (mut app, mut message, mut fv) = failed_close();
         let ctrl_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
-        assert_eq!(fv.handle_key(&mut app, ctrl_q), Step::Stay);
+        assert_eq!(fv.handle_key(&mut app, &mut message, ctrl_q), Step::Stay);
         assert!(!fv.close_failed);
     }
 
     #[test]
     fn another_key_after_a_failed_close_tries_again() {
-        let (mut app, mut fv) = failed_close();
-        fv.handle_key(&mut app, key(KeyCode::Char('j')));
-        assert!(render(&mut fv, &app).contains("esc close"));
-        app.message.clear();
-        assert!(!fv.close(&mut app), "tried to store again, and failed");
-        assert!(app.message.starts_with("Cannot save the filter"));
+        let (mut app, mut message, mut fv) = failed_close();
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char('j')));
+        assert!(render(&mut fv, &app, &message).contains("esc close"));
+        message.clear();
+        assert!(
+            !fv.close(&mut app, &mut message),
+            "tried to store again, and failed"
+        );
+        assert!(message.text().starts_with("Cannot save the filter"));
     }
 
     #[test]
     fn cursor_moves_in_the_focused_column() {
+        let mut message = Message::default();
         let mut app = app();
         let mut fv = FilterView::new(&app);
-        fv.handle_key(&mut app, key(KeyCode::Char('G')));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char('G')));
         assert_eq!(fv.row, fv.rows.len() - 1);
-        fv.handle_key(&mut app, key(KeyCode::Char('g')));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char('g')));
         assert_eq!(fv.row, 0);
 
-        fv.handle_key(&mut app, key(KeyCode::Tab)); // to the saved filters
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Tab)); // to the saved filters
         assert!(fv.right);
-        fv.handle_key(&mut app, key(KeyCode::Char('j'))); // only Default: stays
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char('j'))); // only Default: stays
         assert_eq!((fv.row, fv.saved), (0, 0));
         // Space does nothing on the right.
-        fv.handle_key(&mut app, key(KeyCode::Char(' ')));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char(' ')));
         assert!(!fv.work.has_ticks());
     }
 
     #[test]
     fn activate_stores_edits_then_switches() {
+        let mut message = Message::default();
         let mut app = app();
         let solved = Selection {
             status: FilterStatus::Solved,
@@ -609,11 +644,11 @@ mod tests {
         };
         app.save_filter_as(&solved, "Done").unwrap().fresh();
         let mut fv = FilterView::new(&app);
-        fv.handle_key(&mut app, key(KeyCode::Char(' '))); // edit the default
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char(' '))); // edit the default
 
-        fv.handle_key(&mut app, key(KeyCode::Char('l')));
-        fv.handle_key(&mut app, key(KeyCode::Down)); // "Done"
-        fv.handle_key(&mut app, key(KeyCode::Enter));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char('l')));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Down)); // "Done"
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Enter));
 
         assert_eq!(app.filter.name, "Done");
         assert_eq!(fv.work.status, FilterStatus::Solved, "now editing Done");
@@ -625,6 +660,7 @@ mod tests {
     /// A saved filter listed in the app but not stored (deleted behind its
     /// back), and a popup with the cursor on it in the right column.
     fn app_with_missing_filter() -> (App, FilterView) {
+        let mut message = Message::default();
         let mut app = app();
         app.saved_filters.push(Filter {
             id: db::testing::unknown(),
@@ -633,13 +669,14 @@ mod tests {
             selection: Selection::default(),
         });
         let mut fv = FilterView::new(&app);
-        fv.handle_key(&mut app, key(KeyCode::Tab));
-        fv.handle_key(&mut app, key(KeyCode::Down));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Tab));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Down));
         (app, fv)
     }
 
     #[test]
     fn activate_keeps_edits_that_cannot_be_stored() {
+        let mut message = Message::default();
         let mut app = app();
         app.save_filter_as(&Selection::default(), "Mine")
             .unwrap()
@@ -647,90 +684,98 @@ mod tests {
         let mut fv = FilterView::new(&app);
         fv.work.topic_ids.insert(db::testing::unknown()); // rejected on write
         let edited = fv.work.clone();
-        fv.handle_key(&mut app, key(KeyCode::Tab));
-        fv.handle_key(&mut app, key(KeyCode::Down)); // "Mine"
-        fv.handle_key(&mut app, key(KeyCode::Enter));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Tab));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Down)); // "Mine"
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Enter));
 
         assert!(app.filter.is_default, "still on the default");
         assert_eq!(fv.work, edited, "the edits are kept");
         assert_eq!(
-            app.message,
+            message.text(),
             "Cannot save the filter: the filter refers to something that no longer exists"
         );
     }
 
     #[test]
     fn activate_of_a_missing_filter_keeps_the_copy() {
+        let mut message = Message::default();
         let (mut app, mut fv) = app_with_missing_filter();
         fv.work.status = FilterStatus::Solved; // stored on the default first
-        fv.handle_key(&mut app, key(KeyCode::Enter));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Enter));
         assert!(app.filter.is_default);
         assert_eq!(fv.work.status, FilterStatus::Solved);
         assert_eq!(
-            app.message,
+            message.text(),
             "Cannot load the filter: the filter no longer exists"
         );
     }
 
     #[test]
     fn delete_of_a_missing_filter_says_so() {
+        let mut message = Message::default();
         let (mut app, mut fv) = app_with_missing_filter();
-        fv.delete_selected(&mut app); // what `run` does after "y"
+        fv.delete_selected(&mut app, &mut message); // what `run` does after "y"
         assert_eq!(fv.saved, 1, "the cursor stays");
         assert_eq!(
-            app.message,
+            message.text(),
             "Cannot delete the filter: the filter no longer exists"
         );
     }
 
     #[test]
     fn delete_of_the_active_filter_that_cannot_switch_keeps_everything() {
+        let mut message = Message::default();
         let mut app = app();
         app.save_filter_as(&Selection::default(), "Mine")
             .unwrap()
             .fresh();
         let mut fv = FilterView::new(&app);
-        fv.handle_key(&mut app, key(KeyCode::Tab));
-        fv.handle_key(&mut app, key(KeyCode::Down));
-        fv.handle_key(&mut app, key(KeyCode::Enter)); // activate "Mine"
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Tab));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Down));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Enter)); // activate "Mine"
         fv.work.status = FilterStatus::Solved; // an edit not stored yet
         app.default_filter_id = db::testing::unknown(); // the default cannot load
 
-        fv.delete_selected(&mut app); // what `run` does after "y"
+        fv.delete_selected(&mut app, &mut message); // what `run` does after "y"
         assert_eq!(app.filter.name, "Mine", "still active");
         assert_eq!(fv.saved, 1, "the cursor stays");
         assert_eq!(fv.work.status, FilterStatus::Solved, "the edit is kept");
-        assert!(app.message.starts_with("Cannot delete the filter: "));
+        assert!(message.text().starts_with("Cannot delete the filter: "));
     }
 
     #[test]
     fn x_deletes_saved_filters_but_never_the_default() {
+        let mut message = Message::default();
         let mut app = app();
         app.save_filter_as(&Selection::default(), "Tmp")
             .unwrap()
             .fresh();
         let mut fv = FilterView::new(&app);
-        fv.handle_key(&mut app, key(KeyCode::Tab));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Tab));
 
-        assert_eq!(fv.handle_key(&mut app, key(KeyCode::Char('x'))), Step::Stay);
-        assert_eq!(app.message, "The default filter cannot be deleted");
-
-        fv.handle_key(&mut app, key(KeyCode::Char('j')));
-        fv.handle_key(&mut app, key(KeyCode::Enter)); // activate "Tmp"
         assert_eq!(
-            fv.handle_key(&mut app, key(KeyCode::Char('x'))),
+            fv.handle_key(&mut app, &mut message, key(KeyCode::Char('x'))),
+            Step::Stay
+        );
+        assert_eq!(message.text(), "The default filter cannot be deleted");
+        assert_eq!(message.kind(), Some(Kind::Error));
+
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char('j')));
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Enter)); // activate "Tmp"
+        assert_eq!(
+            fv.handle_key(&mut app, &mut message, key(KeyCode::Char('x'))),
             Step::ConfirmDelete
         );
-        fv.delete_selected(&mut app); // what `run` does after "y"
+        fv.delete_selected(&mut app, &mut message); // what `run` does after "y"
         assert!(app.saved_filters.is_empty());
         assert_eq!(app.filter.id, app.default_filter_id, "back to the default");
         assert_eq!(fv.saved, 0);
     }
 
     /// Text of a 90x24 screen with the popup drawn on it.
-    fn render(fv: &mut FilterView, app: &App) -> String {
+    fn render(fv: &mut FilterView, app: &App, message: &Message) -> String {
         let mut terminal = Terminal::new(TestBackend::new(90, 24)).unwrap();
-        terminal.draw(|f| fv.draw(f, app)).unwrap();
+        terminal.draw(|f| fv.draw(f, app, message)).unwrap();
         let buf = terminal.backend().buffer();
         let screen: Vec<String> = (0..24)
             .map(|y| (0..90).map(|x| buf[(x, y)].symbol()).collect())
@@ -741,11 +786,12 @@ mod tests {
 
     #[test]
     fn draws_status_tree_and_saved_filters() {
+        let message = Message::default();
         let app = app();
         let mut fv = FilterView::new(&app);
         fv.work.toggle_topic(&app.topics, &app.topics[0]); // category becomes [-]
 
-        let text = render(&mut fv, &app);
+        let text = render(&mut fv, &app, &message);
 
         assert!(text.contains("╭─ Filter: Default "));
         assert!(text.contains("Status  ‹ all ›"));

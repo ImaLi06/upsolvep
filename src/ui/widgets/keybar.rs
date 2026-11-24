@@ -1,29 +1,31 @@
 //! The bottom bar of shortcuts: "a add   e edit   q quit", with the
-//! message (an error) at the right.
+//! message (an error or information) at the right.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
+use crate::ui::message::Message;
 use crate::ui::render::text::{fit, width};
-use crate::ui::theme::{ACCENT, DIM, RED, bold, fg};
+use crate::ui::theme::{ACCENT, DIM, bold, fg, message_style};
 
-/// Draw the hints, and `message` (if not empty) right-aligned in red,
-/// never over the hints.
-pub fn draw(frame: &mut Frame, area: Rect, hints: &[(&str, &str)], message: &str) {
+/// Draw the hints, and `message` (if not empty) right-aligned, never over
+/// the hints.
+pub fn draw(frame: &mut Frame, area: Rect, hints: &[(&str, &str)], message: &Message) {
     let cols = usize::from(area.width);
     let (line, end) = keybar(hints, cols);
     frame.render_widget(line, area);
 
-    if !message.is_empty() {
-        let x = cols.saturating_sub(width(message) + 2).max(end);
-        let msg = fit(message, cols.saturating_sub(x + 1));
+    if let Some(kind) = message.kind() {
+        let text = message.text();
+        let x = cols.saturating_sub(width(text) + 2).max(end);
+        let msg = fit(text, cols.saturating_sub(x + 1));
         let msg_area = Rect {
             x: area.x + x as u16,
             width: area.width.saturating_sub(x as u16),
             ..area
         };
-        frame.render_widget(Line::styled(msg, bold(RED)), msg_area);
+        frame.render_widget(Line::styled(msg, message_style(kind)), msg_area);
     }
 }
 
@@ -64,5 +66,29 @@ mod tests {
 
         let (line, _) = keybar(&hints, 10);
         assert_eq!(text(&line), "  a add   ");
+    }
+
+    #[test]
+    fn errors_are_red_and_information_is_not() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        use crate::ui::theme::RED;
+
+        let colour_of = |message: &Message| {
+            let mut terminal = Terminal::new(TestBackend::new(40, 1)).unwrap();
+            terminal
+                .draw(|f| draw(f, f.area(), &[("q", "quit")], message))
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            let x = (0..40).find(|&x| buf[(x, 0)].symbol() == "S").unwrap();
+            buf[(x, 0)].fg
+        };
+        let mut message = Message::default();
+        message.error("Stop".into());
+        assert_eq!(colour_of(&message), RED);
+        message.clear();
+        message.info("Saved".into());
+        assert_ne!(colour_of(&message), RED);
     }
 }

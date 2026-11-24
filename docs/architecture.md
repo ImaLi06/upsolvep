@@ -86,7 +86,7 @@ upsolvep/
         ├── mod.rs           run(): terminal setup, main loop, read_key(); Screen, Ui
         ├── theme.rs         colours, styles, rounded_box, platform colours, ▸ mark
         ├── time.rs          timestamps as local dates (jiff)
-        ├── message.rs       an action's error or failed reload as message text
+        ├── message.rs       Message (error or info line); an action's error or failed reload as its text
         ├── external.rs      editing a text in the user's $EDITOR
         ├── views/           screens, forms and popups
         │   ├── problems_view.rs problems screen: list, details, the problem's notes, keys
@@ -320,7 +320,6 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
 | `problems`, `cursor`                    | problems matching the active filter; selected row |
 | `problem_names`                         | name of every problem by id, also the hidden ones (notes show their linked problems) |
 | `notes`, `note_cursor`                  | every note, most recently edited first; selected row |
-| `message`                               | error / info line for the user, written only by `ui`; empty = none (moves to `ui` in R5.2) |
 | `quit`                                  | set by `q` or `Ctrl-C`                     |
 
 Actions are split by topic into `problems.rs`, `filters.rs` and `notes.rs` (separate
@@ -384,8 +383,13 @@ the UI.
 - **Input:** `read_key()` blocks for the next event and returns only key
   presses; anything else (a resize) returns `None` and the loop just draws
   again.
-- **Main loop:** draw → read a key → clear `message` (a message lasts one
+- **Main loop:** draw → read a key → clear the message (a message lasts one
   key) → `Ui::handle_key` → repeat until `app.quit`.
+- **Message line:** `Ui` holds a `ui::message::Message`, an error or
+  information, and passes it to every view: `&Message` to draw it,
+  `&mut Message` to the keys and modals that report something. Errors are
+  bold and red; information uses the terminal's text colour and never
+  replaces an error (`Message::info` does nothing then).
 - **Screens:** `Ui` holds the active `Screen` (Problems, Notes) and the view
   of each one; a hidden screen keeps its state. `Ui::handle_key` first takes
   the keys every screen shares (`1` / `2` jump to a screen, `Tab` /
@@ -524,7 +528,7 @@ over a background (a note can be long).
 | `popup.rs`         | Yes / no; save / discard / keep editing; one line of text |
 | `frame.rs`         | Centred rounded box over a cleared area; key hints for a popup's bottom row |
 | `text_input.rs`    | One-line field: edits by character, scrolls horizontally, reverse-video cursor |
-| `keybar.rs`        | "key label" hints, the ones that don't fit left out; the message on the right in red |
+| `keybar.rs`        | "key label" hints, the ones that don't fit left out; the message on the right (errors in red) |
 
 ## Keys
 

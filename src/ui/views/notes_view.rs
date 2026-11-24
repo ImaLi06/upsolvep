@@ -18,7 +18,7 @@ use ratatui::{DefaultTerminal, Frame};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Id, Note, find};
-use crate::ui::message::{self, Action};
+use crate::ui::message::{self, Action, Message};
 use crate::ui::render::markdown::{self, Rendered};
 use crate::ui::render::text::{fit, wrap_spans};
 use crate::ui::theme::{ACCENT, CURSOR, DIM, RED, SELECTED_BG, bold, fg, rounded_box};
@@ -64,7 +64,7 @@ pub struct NotesView {
 }
 
 impl NotesView {
-    pub fn draw(&mut self, frame: &mut Frame, app: &App) {
+    pub fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
         let area = frame.area();
         if area.width < MIN_COLS || area.height < MIN_ROWS {
             let msg = format!("Terminal too small (min {MIN_COLS}x{MIN_ROWS})");
@@ -95,7 +95,7 @@ impl NotesView {
         } else {
             self.draw_list(frame, body, app);
         }
-        keybar::draw(frame, bar, &self.hints(app), &app.message);
+        keybar::draw(frame, bar, &self.hints(app), message);
     }
 
     /// Reading a note (there must be one to read).
@@ -280,6 +280,7 @@ impl NotesView {
         &mut self,
         terminal: &mut DefaultTerminal,
         app: &mut App,
+        message: &mut Message,
         modal: Modal,
     ) -> Result<()> {
         match modal {
@@ -288,21 +289,25 @@ impl NotesView {
                     return Ok(());
                 };
                 let question = format!("Delete \"{}\"?", n.fields.title);
-                let yes =
-                    popup::confirm(terminal, |f| self.draw(f, app), "Delete note", &question)?;
+                let yes = popup::confirm(
+                    terminal,
+                    |f| self.draw(f, app, message),
+                    "Delete note",
+                    &question,
+                )?;
                 if yes {
                     let result = app.delete_selected_note();
-                    message::report(app, Action::DeleteNote, result);
+                    message::report(message, Action::DeleteNote, result);
                 }
             }
             Modal::NewNote => {
-                note_editor::run(terminal, app, None)?;
+                note_editor::run(terminal, app, message, None)?;
             }
             Modal::EditNote => {
                 // A copy: the editor changes it, the list stays as it is.
                 let existing = app.selected_note().cloned();
                 if existing.is_some() {
-                    note_editor::run(terminal, app, existing)?;
+                    note_editor::run(terminal, app, message, existing)?;
                 }
             }
         }
@@ -418,9 +423,11 @@ mod tests {
         app
     }
 
-    fn render(view: &mut NotesView, app: &App, cols: u16, rows: u16) -> String {
+    fn render(view: &mut NotesView, app: &App, message: &Message, cols: u16, rows: u16) -> String {
         let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
-        terminal.draw(|frame| view.draw(frame, app)).unwrap();
+        terminal
+            .draw(|frame| view.draw(frame, app, message))
+            .unwrap();
         let buffer = terminal.backend().buffer();
         (0..rows)
             .map(|y| {
@@ -438,8 +445,9 @@ mod tests {
 
     #[test]
     fn wide_shows_list_and_note_side_by_side() {
+        let message = Message::default();
         let app = app();
-        let screen = render(&mut NotesView::default(), &app, 100, 16);
+        let screen = render(&mut NotesView::default(), &app, &message, 100, 16);
         println!("{screen}"); // visible with `cargo test -- --nocapture`
 
         assert!(screen.contains("2 Notes") && screen.contains("2 notes"));
@@ -459,16 +467,18 @@ mod tests {
 
     #[test]
     fn note_without_links_shows_dashes() {
+        let message = Message::default();
         let mut app = app();
         app.note_cursor = 1; // "Empty"
-        let screen = render(&mut NotesView::default(), &app, 100, 16);
+        let screen = render(&mut NotesView::default(), &app, &message, 100, 16);
         assert!(screen.contains("Topics    —") && screen.contains("Problems  —"));
     }
 
     #[test]
     fn empty_state() {
+        let message = Message::default();
         let app = App::new(db::open_in_memory().unwrap()).unwrap();
-        let screen = render(&mut NotesView::default(), &app, 100, 16);
+        let screen = render(&mut NotesView::default(), &app, &message, 100, 16);
         assert!(screen.contains("No notes yet.") && screen.contains("Press a to write one."));
         assert!(screen.contains("0 notes"));
         assert!(screen.contains("a new") && !screen.contains("d delete"));
@@ -476,16 +486,17 @@ mod tests {
 
     #[test]
     fn narrow_shows_one_pane_at_a_time() {
+        let message = Message::default();
         let mut app = app();
         let mut view = NotesView::default();
 
-        let list = render(&mut view, &app, 60, 16);
+        let list = render(&mut view, &app, &message, 60, 16);
         println!("{list}");
         assert!(list.contains("╭─ Notes ") && !list.contains("╭─ Note "));
         assert!(list.contains("enter open"));
 
         assert_eq!(view.handle_key(&mut app, key(KeyCode::Enter)), None);
-        let note = render(&mut view, &app, 60, 16);
+        let note = render(&mut view, &app, &message, 60, 16);
         println!("{note}");
         assert!(note.contains("╭─ Note ") && !note.contains("╭─ Notes "));
         assert!(note.contains("Problems  Static Range Minimum Queries"));
@@ -495,18 +506,19 @@ mod tests {
         // q goes back to the list; it does not quit.
         view.handle_key(&mut app, key(KeyCode::Char('q')));
         assert!(!app.quit);
-        assert!(render(&mut view, &app, 60, 16).contains("╭─ Notes "));
+        assert!(render(&mut view, &app, &message, 60, 16).contains("╭─ Notes "));
 
         view.handle_key(&mut app, key(KeyCode::Enter));
         view.handle_key(&mut app, key(KeyCode::Esc));
-        assert!(render(&mut view, &app, 60, 16).contains("╭─ Notes "));
+        assert!(render(&mut view, &app, &message, 60, 16).contains("╭─ Notes "));
     }
 
     #[test]
     fn a_writes_e_edits_enter_opens() {
+        let message = Message::default();
         let mut app = app();
         let mut view = NotesView::default();
-        render(&mut view, &app, 100, 16); // wide
+        render(&mut view, &app, &message, 100, 16); // wide
         let k = |c| key(KeyCode::Char(c));
         assert_eq!(view.handle_key(&mut app, k('a')), Some(Modal::NewNote));
         assert_eq!(view.handle_key(&mut app, k('e')), Some(Modal::EditNote));
@@ -526,9 +538,10 @@ mod tests {
 
     #[test]
     fn keys_move_delete_and_quit() {
+        let message = Message::default();
         let mut app = app();
         let mut view = NotesView::default();
-        render(&mut view, &app, 100, 16);
+        render(&mut view, &app, &message, 100, 16);
 
         view.handle_key(&mut app, key(KeyCode::Char('j')));
         assert_eq!(app.selected_note().unwrap().fields.title, "Empty");
@@ -573,9 +586,10 @@ mod tests {
 
     #[test]
     fn enter_reads_the_note_and_scrolls_it() {
+        let message = Message::default();
         let mut app = app_with_long_note();
         let mut view = NotesView::default();
-        let screen = render(&mut view, &app, 100, 20);
+        let screen = render(&mut view, &app, &message, 100, 20);
         println!("{screen}");
         // Title, dates, blank, topics, problems, blank, then 40 lines; the
         // pane has 20 - header - key bar - borders - top padding = 15 rows.
@@ -595,7 +609,7 @@ mod tests {
         let cursor = app.note_cursor;
         view.handle_key(&mut app, key(KeyCode::Char('j')));
         assert_eq!(app.note_cursor, cursor, "j scrolls, the cursor stays");
-        let screen = render(&mut view, &app, 100, 20);
+        let screen = render(&mut view, &app, &message, 100, 20);
         println!("{screen}");
         assert!(screen.contains(" rows 2–16 of 46 ") && screen.contains("line 10"));
         assert!(screen.contains("j/k scroll") && screen.contains("esc back"));
@@ -604,14 +618,14 @@ mod tests {
         assert_eq!(view.scroll, 46 - 15);
         view.handle_key(&mut app, key(KeyCode::Char('j'))); // at the end
         assert_eq!(view.scroll, 46 - 15);
-        assert!(render(&mut view, &app, 100, 20).contains("line 40"));
+        assert!(render(&mut view, &app, &message, 100, 20).contains("line 40"));
         view.handle_key(&mut app, key(KeyCode::PageUp));
         assert_eq!(view.scroll, 46 - 15 - 14);
 
         // Back to the list: the note shows from the top again, and q quits.
         view.handle_key(&mut app, key(KeyCode::Esc));
         assert!(!view.reading && !app.quit);
-        assert!(render(&mut view, &app, 100, 20).contains(" rows 1–15 of 46 "));
+        assert!(render(&mut view, &app, &message, 100, 20).contains(" rows 1–15 of 46 "));
         view.handle_key(&mut app, key(KeyCode::Enter));
         assert_eq!(view.scroll, 0, "each time from the top");
         view.handle_key(&mut app, key(KeyCode::Char('q')));
@@ -620,35 +634,43 @@ mod tests {
 
     #[test]
     fn narrow_reading_scrolls_too() {
+        let message = Message::default();
         let mut app = app_with_long_note();
         let mut view = NotesView::default();
-        render(&mut view, &app, 60, 20);
+        render(&mut view, &app, &message, 60, 20);
         view.handle_key(&mut app, key(KeyCode::Char('l')));
-        render(&mut view, &app, 60, 20); // the note is measured when drawn
+        render(&mut view, &app, &message, 60, 20); // the note is measured when drawn
         view.handle_key(&mut app, key(KeyCode::Char(' ')));
-        let screen = render(&mut view, &app, 60, 20);
+        let screen = render(&mut view, &app, &message, 60, 20);
         println!("{screen}");
         assert!(screen.contains(" rows 15–29 of 46 "));
         view.handle_key(&mut app, key(KeyCode::Char('h')));
-        assert!(render(&mut view, &app, 60, 20).contains("╭─ Notes "));
+        assert!(render(&mut view, &app, &message, 60, 20).contains("╭─ Notes "));
     }
 
     #[test]
     fn another_note_starts_at_the_top() {
+        let message = Message::default();
         let mut app = app_with_long_note();
         let mut view = NotesView::default();
-        render(&mut view, &app, 100, 20);
+        render(&mut view, &app, &message, 100, 20);
         view.handle_key(&mut app, key(KeyCode::Enter));
         view.handle_key(&mut app, key(KeyCode::Char('G')));
         // As after deleting it: the cursor lands on another note.
         app.note_cursor = (app.note_cursor + 1) % app.notes.len();
-        render(&mut view, &app, 100, 20);
+        render(&mut view, &app, &message, 100, 20);
         assert_eq!(view.scroll, 0);
     }
 
     #[test]
     fn too_small_terminal() {
-        let screen = render(&mut NotesView::default(), &app(), 39, 10);
+        let screen = render(
+            &mut NotesView::default(),
+            &app(),
+            &Message::default(),
+            39,
+            10,
+        );
         assert!(screen.starts_with("Terminal too small (min 40x8)"));
     }
 }

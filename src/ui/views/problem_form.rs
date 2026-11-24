@@ -14,9 +14,9 @@ use ratatui::{DefaultTerminal, Frame};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Contest, ContestFields, Id, IdSet, Platform, Problem, ProblemFields, find};
-use crate::ui::message::{self, Action};
+use crate::ui::message::{self, Action, Message};
 use crate::ui::render::text::fit;
-use crate::ui::theme::{ACCENT, DIM, GREEN, RED, bold, fg};
+use crate::ui::theme::{ACCENT, DIM, GREEN, RED, bold, fg, message_style};
 use crate::ui::views::problems_view::{ProblemsView, platform_style};
 use crate::ui::widgets::frame::{hints, popup_box};
 use crate::ui::widgets::picker::{self, PickerItem};
@@ -117,20 +117,21 @@ pub fn run(
     terminal: &mut DefaultTerminal,
     view: &mut ProblemsView,
     app: &mut App,
+    message: &mut Message,
     existing: Option<Problem>,
 ) -> Result<bool> {
     let mut form = ProblemForm::new(app, existing);
     loop {
         terminal.draw(|f| {
-            view.draw(f, app); // the main screen stays underneath
-            form.draw(f, app);
+            view.draw(f, app, message); // the main screen stays underneath
+            form.draw(f, app, message);
         })?;
         let Some(key) = read_key()? else { continue };
-        app.message.clear();
-        match form.handle_key(app, key) {
+        message.clear();
+        match form.handle_key(app, message, key) {
             Step::Stay => {}
             Step::Close { saved } => return Ok(saved),
-            Step::Pick(what) => form.pick(terminal, view, app, what)?,
+            Step::Pick(what) => form.pick(terminal, view, app, message, what)?,
         }
     }
 }
@@ -160,14 +161,14 @@ impl ProblemForm {
         }
     }
 
-    fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Step {
+    fn handle_key(&mut self, app: &mut App, message: &mut Message, key: KeyEvent) -> Step {
         if is_cancel(key) {
             return Step::Close { saved: false };
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('s') if ctrl => {
-                if self.save(app) {
+                if self.save(app, message) {
                     return Step::Close { saved: true };
                 }
             }
@@ -206,20 +207,20 @@ impl ProblemForm {
 
     /// Store the problem. On error the message says why and the form keeps
     /// the input.
-    fn save(&mut self, app: &mut App) -> bool {
+    fn save(&mut self, app: &mut App, message: &mut Message) -> bool {
         self.p.name = self.name.text();
         self.p.url = self.url.text();
         if self.p.name.is_empty() {
-            app.message = "The name cannot be empty".into();
+            message.error("The name cannot be empty".into());
             self.field = Field::Name;
             return false;
         }
         let result = app.save_problem(self.id, &self.p);
-        let Some(saved) = message::report(app, Action::SaveProblem, result) else {
+        let Some(saved) = message::report(message, Action::SaveProblem, result) else {
             return false;
         };
         if saved.hidden {
-            message::info(app, "Saved, but the active filter hides it".into());
+            message.info("Saved, but the active filter hides it".into());
         }
         true
     }
@@ -248,6 +249,7 @@ impl ProblemForm {
         terminal: &mut DefaultTerminal,
         view: &mut ProblemsView,
         app: &mut App,
+        message: &mut Message,
         what: Pick,
     ) -> Result<()> {
         match what {
@@ -264,8 +266,8 @@ impl ProblemForm {
                     .collect();
                 let initial = self.platform_index(app);
                 let background = |f: &mut Frame| {
-                    view.draw(f, app);
-                    self.draw(f, app);
+                    view.draw(f, app, message);
+                    self.draw(f, app, message);
                 };
                 let chosen = picker::single(terminal, background, "Platform", &items, initial)?;
                 if let Some(id) = chosen.and_then(|i| items[i].id) {
@@ -296,8 +298,8 @@ impl ProblemForm {
                     .and_then(|id| app.contests.iter().position(|c| c.id == id))
                     .map_or(0, |i| i + 2);
                 let background = |f: &mut Frame| {
-                    view.draw(f, app);
-                    self.draw(f, app);
+                    view.draw(f, app, message);
+                    self.draw(f, app, message);
                 };
                 match picker::single(terminal, background, "Contest", &items, initial)? {
                     None => {}
@@ -306,11 +308,11 @@ impl ProblemForm {
                         // The contest form changes the app (it creates the
                         // contest), so its background gets the app as an
                         // argument instead of keeping a borrow of it.
-                        let background = |f: &mut Frame, app: &App| {
-                            view.draw(f, app);
-                            self.draw(f, app);
+                        let background = |f: &mut Frame, app: &App, message: &Message| {
+                            view.draw(f, app, message);
+                            self.draw(f, app, message);
                         };
-                        if let Some(id) = new_contest(terminal, background, app)? {
+                        if let Some(id) = new_contest(terminal, background, app, message)? {
                             self.p.contest_id = Some(id);
                         }
                     }
@@ -325,8 +327,8 @@ impl ProblemForm {
                 // lent to the picker at the same time.
                 let checked = self.p.topic_ids.clone();
                 let background = |f: &mut Frame| {
-                    view.draw(f, app);
-                    self.draw(f, app);
+                    view.draw(f, app, message);
+                    self.draw(f, app, message);
                 };
                 if let Some(ids) = picker::multi(terminal, background, "Topics", &items, &checked)?
                 {
@@ -337,7 +339,7 @@ impl ProblemForm {
         Ok(())
     }
 
-    fn draw(&mut self, frame: &mut Frame, app: &App) {
+    fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
         let screen = frame.area();
         if screen.width < 80 || screen.height < 14 {
             return; // the main screen already says "too small"
@@ -399,9 +401,9 @@ impl ProblemForm {
             height: 1,
             ..inner
         };
-        if !app.message.is_empty() {
-            let msg = fit(&app.message, usize::from(inner.width));
-            frame.render_widget(Line::styled(msg, bold(RED)), bottom(5));
+        if let Some(kind) = message.kind() {
+            let msg = fit(message.text(), usize::from(inner.width));
+            frame.render_widget(Line::styled(msg, message_style(kind)), bottom(5));
         }
         let keys = hints(&[
             ("tab", "next", ACCENT),
@@ -469,18 +471,19 @@ const C_URL: usize = 2;
 /// cancelled.
 fn new_contest(
     terminal: &mut DefaultTerminal,
-    mut background: impl FnMut(&mut Frame, &App),
+    mut background: impl FnMut(&mut Frame, &App, &Message),
     app: &mut App,
+    message: &mut Message,
 ) -> Result<Option<Id<Contest>>> {
     let mut form = ContestForm::default();
     loop {
         terminal.draw(|f| {
-            background(f, app);
-            form.draw(f, app);
+            background(f, app, message);
+            form.draw(f, message);
         })?;
         let Some(key) = read_key()? else { continue };
-        app.message.clear();
-        if let ContestStep::Done(created) = form.handle_key(app, key) {
+        message.clear();
+        if let ContestStep::Done(created) = form.handle_key(app, message, key) {
             return Ok(created);
         }
     }
@@ -500,15 +503,15 @@ struct ContestForm {
 }
 
 impl ContestForm {
-    fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> ContestStep {
+    fn handle_key(&mut self, app: &mut App, message: &mut Message, key: KeyEvent) -> ContestStep {
         if is_cancel(key) {
             return ContestStep::Done(None);
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let last = self.field == C_URL;
         match key.code {
-            KeyCode::Char('s') if ctrl => return self.save(app),
-            KeyCode::Enter if last => return self.save(app),
+            KeyCode::Char('s') if ctrl => return self.save(app, message),
+            KeyCode::Enter if last => return self.save(app, message),
             KeyCode::Tab | KeyCode::Down | KeyCode::Enter => self.field = (self.field + 1) % 3,
             KeyCode::BackTab | KeyCode::Up => self.field = (self.field + 2) % 3,
             _ => {
@@ -518,15 +521,15 @@ impl ContestForm {
         ContestStep::Stay
     }
 
-    fn save(&mut self, app: &mut App) -> ContestStep {
+    fn save(&mut self, app: &mut App, message: &mut Message) -> ContestStep {
         let name = self.fields[C_NAME].text();
         if name.is_empty() {
-            app.message = "The contest name cannot be empty".into();
+            message.error("The contest name cannot be empty".into());
             self.field = C_NAME;
             return ContestStep::Stay;
         }
         let Some(year) = parse_year(&self.fields[C_YEAR].text()) else {
-            app.message = "The year must be a number like 2024".into();
+            message.error("The year must be a number like 2024".into());
             self.field = C_YEAR;
             return ContestStep::Stay;
         };
@@ -537,13 +540,13 @@ impl ContestForm {
             url: (!url.is_empty()).then_some(url), // empty: no official page
         };
         let result = app.create_contest(&contest);
-        match message::report(app, Action::CreateContest, result) {
+        match message::report(message, Action::CreateContest, result) {
             Some(id) => ContestStep::Done(Some(id)),
             None => ContestStep::Stay, // the message says why
         }
     }
 
-    fn draw(&mut self, frame: &mut Frame, app: &App) {
+    fn draw(&mut self, frame: &mut Frame, message: &Message) {
         let inner = popup_box(frame, 10, 56, ACCENT, "New contest");
         for (i, label) in CONTEST_LABELS.into_iter().enumerate() {
             let focused = i == self.field;
@@ -570,9 +573,9 @@ impl ContestForm {
             height: 1,
             ..inner
         };
-        if !app.message.is_empty() {
-            let msg = fit(&app.message, usize::from(inner.width));
-            frame.render_widget(Line::styled(msg, bold(RED)), row(5));
+        if let Some(kind) = message.kind() {
+            let msg = fit(message.text(), usize::from(inner.width));
+            frame.render_widget(Line::styled(msg, message_style(kind)), row(5));
         }
         let keys = "tab next   ^s / enter save   esc cancel";
         frame.render_widget(Line::styled(keys, fg(DIM)), row(6));
@@ -591,6 +594,7 @@ mod tests {
 
     use super::*;
     use crate::db;
+    use crate::ui::message::Kind;
 
     fn app() -> App {
         App::new(db::open_in_memory().unwrap()).unwrap()
@@ -604,9 +608,12 @@ mod tests {
         KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL)
     }
 
-    fn type_text(form: &mut ProblemForm, app: &mut App, s: &str) {
+    fn type_text(form: &mut ProblemForm, app: &mut App, message: &mut Message, s: &str) {
         for c in s.chars() {
-            assert_eq!(form.handle_key(app, key(KeyCode::Char(c))), Step::Stay);
+            assert_eq!(
+                form.handle_key(app, message, key(KeyCode::Char(c))),
+                Step::Stay
+            );
         }
     }
 
@@ -619,17 +626,21 @@ mod tests {
 
     #[test]
     fn new_problem_typed_and_saved() {
+        let mut message = Message::default();
         let mut app = app();
         let mut form = ProblemForm::new(&app, None);
         assert_eq!(form.p.platform_id, app.platforms[0].id);
 
-        type_text(&mut form, &mut app, "Two sums"); // 's' is typed, not saved
-        assert_eq!(form.handle_key(&mut app, key(KeyCode::Enter)), Step::Stay);
+        type_text(&mut form, &mut app, &mut message, "Two sums"); // 's' is typed, not saved
+        assert_eq!(
+            form.handle_key(&mut app, &mut message, key(KeyCode::Enter)),
+            Step::Stay
+        );
         assert_eq!(form.field, Field::Url);
-        type_text(&mut form, &mut app, "https://x.y/1");
+        type_text(&mut form, &mut app, &mut message, "https://x.y/1");
 
         assert_eq!(
-            form.handle_key(&mut app, ctrl_s()),
+            form.handle_key(&mut app, &mut message, ctrl_s()),
             Step::Close { saved: true }
         );
         let saved = app.selected().unwrap();
@@ -655,30 +666,36 @@ mod tests {
 
     #[test]
     fn empty_name_is_not_saved() {
+        let mut message = Message::default();
         let mut app = app();
         let mut form = ProblemForm::new(&app, None);
         form.field = Field::Status;
-        assert_eq!(form.handle_key(&mut app, ctrl_s()), Step::Stay);
-        assert_eq!(app.message, "The name cannot be empty");
+        assert_eq!(
+            form.handle_key(&mut app, &mut message, ctrl_s()),
+            Step::Stay
+        );
+        assert_eq!(message.text(), "The name cannot be empty");
+        assert_eq!(message.kind(), Some(Kind::Error));
         assert_eq!(form.field, Field::Name, "focus goes to the name");
         assert!(app.problems.is_empty());
     }
 
     #[test]
     fn edit_keeps_the_id() {
+        let mut message = Message::default();
         let mut app = app();
         let mut form = ProblemForm::new(&app, None);
-        type_text(&mut form, &mut app, "Old");
-        form.handle_key(&mut app, ctrl_s());
+        type_text(&mut form, &mut app, &mut message, "Old");
+        form.handle_key(&mut app, &mut message, ctrl_s());
         let existing = app.selected().cloned();
         let id = existing.as_ref().unwrap().id;
 
         let mut form = ProblemForm::new(&app, existing);
-        type_text(&mut form, &mut app, " name");
+        type_text(&mut form, &mut app, &mut message, " name");
         form.field = Field::Status;
-        form.handle_key(&mut app, key(KeyCode::Char(' ')));
+        form.handle_key(&mut app, &mut message, key(KeyCode::Char(' ')));
         assert_eq!(
-            form.handle_key(&mut app, ctrl_s()),
+            form.handle_key(&mut app, &mut message, ctrl_s()),
             Step::Close { saved: true }
         );
 
@@ -692,16 +709,20 @@ mod tests {
 
     #[test]
     fn failed_save_keeps_the_form_and_says_why() {
+        let mut message = Message::default();
         let mut app = app();
         let gone = Problem {
             id: db::testing::unknown(),
             fields: ProblemFields::named("Gone", app.platforms[0].id),
         };
         let mut form = ProblemForm::new(&app, Some(gone));
-        type_text(&mut form, &mut app, " edited");
-        assert_eq!(form.handle_key(&mut app, ctrl_s()), Step::Stay);
+        type_text(&mut form, &mut app, &mut message, " edited");
         assert_eq!(
-            app.message,
+            form.handle_key(&mut app, &mut message, ctrl_s()),
+            Step::Stay
+        );
+        assert_eq!(
+            message.text(),
             "Cannot save the problem: the problem no longer exists"
         );
         assert_eq!(form.name.text(), "Gone edited", "the input is kept");
@@ -709,67 +730,87 @@ mod tests {
 
     #[test]
     fn saved_but_hidden_says_so() {
+        let mut message = Message::default();
         let mut app = app();
         app.cycle_status().unwrap().fresh(); // unsolved only
         let mut form = ProblemForm::new(&app, None);
-        type_text(&mut form, &mut app, "Done");
+        type_text(&mut form, &mut app, &mut message, "Done");
         form.field = Field::Status;
-        form.handle_key(&mut app, key(KeyCode::Char(' '))); // solved
+        form.handle_key(&mut app, &mut message, key(KeyCode::Char(' '))); // solved
         assert_eq!(
-            form.handle_key(&mut app, ctrl_s()),
+            form.handle_key(&mut app, &mut message, ctrl_s()),
             Step::Close { saved: true }
         );
-        assert_eq!(app.message, "Saved, but the active filter hides it");
+        assert_eq!(message.text(), "Saved, but the active filter hides it");
+        assert_eq!(message.kind(), Some(Kind::Info));
     }
 
     #[test]
     fn platform_cycles_and_pickers_are_requested() {
+        let mut message = Message::default();
         let mut app = app();
         let n = app.platforms.len();
         let mut form = ProblemForm::new(&app, None);
         form.field = Field::Platform;
 
-        form.handle_key(&mut app, key(KeyCode::Char('h'))); // first -> last
+        form.handle_key(&mut app, &mut message, key(KeyCode::Char('h'))); // first -> last
         assert_eq!(form.p.platform_id, app.platforms[n - 1].id);
-        form.handle_key(&mut app, key(KeyCode::Right)); // last -> first
+        form.handle_key(&mut app, &mut message, key(KeyCode::Right)); // last -> first
         assert_eq!(form.p.platform_id, app.platforms[0].id);
 
         let enter = key(KeyCode::Enter);
-        assert_eq!(form.handle_key(&mut app, enter), Step::Pick(Pick::Platform));
+        assert_eq!(
+            form.handle_key(&mut app, &mut message, enter),
+            Step::Pick(Pick::Platform)
+        );
         form.field = Field::Contest;
-        assert_eq!(form.handle_key(&mut app, enter), Step::Pick(Pick::Contest));
+        assert_eq!(
+            form.handle_key(&mut app, &mut message, enter),
+            Step::Pick(Pick::Contest)
+        );
         form.field = Field::Topics;
         assert_eq!(
-            form.handle_key(&mut app, key(KeyCode::Char(' '))),
+            form.handle_key(&mut app, &mut message, key(KeyCode::Char(' '))),
             Step::Pick(Pick::Topics)
         );
         assert_eq!(
-            form.handle_key(&mut app, key(KeyCode::Esc)),
+            form.handle_key(&mut app, &mut message, key(KeyCode::Esc)),
             Step::Close { saved: false }
         );
     }
 
     #[test]
     fn contest_form_validates_and_creates() {
+        let mut message = Message::default();
         let mut app = app();
         let mut form = ContestForm::default();
-        assert_eq!(form.handle_key(&mut app, ctrl_s()), ContestStep::Stay);
-        assert_eq!(app.message, "The contest name cannot be empty");
+        assert_eq!(
+            form.handle_key(&mut app, &mut message, ctrl_s()),
+            ContestStep::Stay
+        );
+        assert_eq!(message.text(), "The contest name cannot be empty");
+        assert_eq!(message.kind(), Some(Kind::Error));
 
         for c in "ICPC".chars() {
-            form.handle_key(&mut app, key(KeyCode::Char(c)));
+            form.handle_key(&mut app, &mut message, key(KeyCode::Char(c)));
         }
-        form.handle_key(&mut app, key(KeyCode::Enter)); // next: year
+        form.handle_key(&mut app, &mut message, key(KeyCode::Enter)); // next: year
         for c in "20x4".chars() {
-            form.handle_key(&mut app, key(KeyCode::Char(c)));
+            form.handle_key(&mut app, &mut message, key(KeyCode::Char(c)));
         }
-        assert_eq!(form.handle_key(&mut app, ctrl_s()), ContestStep::Stay);
-        assert_eq!(app.message, "The year must be a number like 2024");
+        assert_eq!(
+            form.handle_key(&mut app, &mut message, ctrl_s()),
+            ContestStep::Stay
+        );
+        assert_eq!(message.text(), "The year must be a number like 2024");
+        assert_eq!(message.kind(), Some(Kind::Error));
         assert_eq!(form.field, C_YEAR);
 
         form.fields[C_YEAR] = TextInput::new("2024");
         form.field = C_URL;
-        let ContestStep::Done(Some(id)) = form.handle_key(&mut app, key(KeyCode::Enter)) else {
+        let ContestStep::Done(Some(id)) =
+            form.handle_key(&mut app, &mut message, key(KeyCode::Enter))
+        else {
             panic!("Enter on the last field saves");
         };
         let created = find(&app.contests, id).unwrap();
@@ -785,11 +826,11 @@ mod tests {
         // The same name and year again: the form stays open and says why.
         form.field = C_URL;
         assert_eq!(
-            form.handle_key(&mut app, key(KeyCode::Enter)),
+            form.handle_key(&mut app, &mut message, key(KeyCode::Enter)),
             ContestStep::Stay
         );
         assert_eq!(
-            app.message,
+            message.text(),
             "Cannot create the contest: a contest with that name and year already exists"
         );
         assert_eq!(app.contests.len(), 1);
@@ -804,9 +845,9 @@ mod tests {
     }
 
     /// Draw `form` on a fake 100x24 terminal and return its text.
-    fn draw(form: &mut ProblemForm, app: &App) -> String {
+    fn draw(form: &mut ProblemForm, app: &App, message: &Message) -> String {
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-        terminal.draw(|f| form.draw(f, app)).unwrap();
+        terminal.draw(|f| form.draw(f, app, message)).unwrap();
         let buf = terminal.backend().buffer();
         let screen: Vec<String> = (0..24)
             .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect())
@@ -818,22 +859,24 @@ mod tests {
 
     #[test]
     fn edit_form_says_edit() {
+        let message = Message::default();
         let mut app = app();
         let platform = app.platforms[0].id;
         app.save_problem(None, &ProblemFields::named("A", platform))
             .unwrap()
             .fresh();
         let mut form = ProblemForm::new(&app, app.selected().cloned());
-        assert!(draw(&mut form, &app).contains("╭─ Edit problem "));
+        assert!(draw(&mut form, &app, &message).contains("╭─ Edit problem "));
     }
 
     #[test]
     fn draws_fields_hints_and_message() {
-        let mut app = app();
-        app.message = "The name cannot be empty".into();
+        let app = app();
+        let mut message = Message::default();
+        message.error("The name cannot be empty".into());
         let mut form = ProblemForm::new(&app, None);
         form.field = Field::Platform;
-        let text = draw(&mut form, &app);
+        let text = draw(&mut form, &app, &message);
 
         assert!(text.contains("╭─ New problem "));
         assert!(text.contains("› Platform  ‹ AOJ ›"));

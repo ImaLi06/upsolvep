@@ -20,7 +20,7 @@ use crate::app::App;
 use crate::error::Result;
 use crate::model::{FilterStatus, Id, Note, Platform, Problem, Topic, find};
 use crate::ui::Screen;
-use crate::ui::message::{self, Action};
+use crate::ui::message::{self, Action, Message};
 use crate::ui::render::text::{fit, width, wrap_columns};
 use crate::ui::theme::{ACCENT, CURSOR, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, rounded_box};
 use crate::ui::views::{filter_view, note_popup, popup, problem_form};
@@ -84,7 +84,7 @@ pub struct ProblemsView {
 }
 
 impl ProblemsView {
-    pub fn draw(&mut self, frame: &mut Frame, app: &App) {
+    pub fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
         let area = frame.area();
         if area.width < MIN_COLS || area.height < MIN_ROWS {
             let msg = format!("Terminal too small (min {MIN_COLS}x{MIN_ROWS})");
@@ -113,7 +113,7 @@ impl ProblemsView {
         } else {
             draw_details(frame, right, app);
         }
-        self.draw_keybar(frame, bar, app);
+        self.draw_keybar(frame, bar, app, message);
     }
 
     /// The notes of the selected problem. Focused: accent border and the
@@ -227,7 +227,12 @@ impl ProblemsView {
 
     /// Apply a key: either directly through `app`, or by returning the
     /// modal to open (see `open`).
-    pub fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Option<Modal> {
+    pub fn handle_key(
+        &mut self,
+        app: &mut App,
+        message: &mut Message,
+        key: KeyEvent,
+    ) -> Option<Modal> {
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -253,11 +258,11 @@ impl ProblemsView {
             KeyCode::Char('G') | KeyCode::End => app.move_cursor(len),
             KeyCode::Char(' ') => {
                 let result = app.toggle_solved();
-                message::report(app, Action::UpdateProblem, result);
+                message::report(message, Action::UpdateProblem, result);
             }
             KeyCode::Char('s') => {
                 let result = app.cycle_status();
-                message::report(app, Action::SaveFilter, result);
+                message::report(message, Action::SaveFilter, result);
             }
             KeyCode::Char('q') => app.quit = true,
             KeyCode::Char('d') if app.selected().is_some() => return Some(Modal::ConfirmDelete),
@@ -269,7 +274,7 @@ impl ProblemsView {
             KeyCode::Char('f') => return Some(Modal::Filter),
             KeyCode::Char('n') if app.selected().is_some() => {
                 if selected_notes(app).is_empty() {
-                    app.message = "This problem has no notes".into();
+                    message.info("This problem has no notes".into());
                 } else if self.notes_panel {
                     self.focus = Focus::Notes;
                     self.notes.select(Some(0));
@@ -311,6 +316,7 @@ impl ProblemsView {
         &mut self,
         terminal: &mut DefaultTerminal,
         app: &mut App,
+        message: &mut Message,
         modal: Modal,
     ) -> Result<()> {
         match modal {
@@ -320,28 +326,32 @@ impl ProblemsView {
                 };
                 let question = format!("Delete \"{}\"?", p.fields.name);
                 // The closure borrows app only while the popup draws.
-                let yes =
-                    popup::confirm(terminal, |f| self.draw(f, app), "Delete problem", &question)?;
+                let yes = popup::confirm(
+                    terminal,
+                    |f| self.draw(f, app, message),
+                    "Delete problem",
+                    &question,
+                )?;
                 if yes {
                     let result = app.delete_selected();
-                    message::report(app, Action::DeleteProblem, result);
+                    message::report(message, Action::DeleteProblem, result);
                 }
             }
             Modal::AddProblem => {
-                problem_form::run(terminal, self, app, None)?;
+                problem_form::run(terminal, self, app, message, None)?;
             }
             Modal::EditProblem => {
                 // A copy: the form edits it, the list stays as it is.
                 let existing = app.selected().cloned();
                 if existing.is_some() {
-                    problem_form::run(terminal, self, app, existing)?;
+                    problem_form::run(terminal, self, app, message, existing)?;
                 }
             }
-            Modal::Filter => filter_view::run(terminal, self, app)?,
+            Modal::Filter => filter_view::run(terminal, self, app, message)?,
             Modal::ViewNote(id) => {
                 let app: &App = app; // only read from here on
                 if let Some(n) = app.notes.iter().find(|n| n.id == id) {
-                    note_popup::show(terminal, |f| self.draw(f, app), app, n)?;
+                    note_popup::show(terminal, |f| self.draw(f, app, message), app, n)?;
                 }
             }
             Modal::ChooseNote => {
@@ -359,22 +369,22 @@ impl ProblemsView {
                                 ..Default::default()
                             })
                             .collect();
-                        let background = |f: &mut Frame| self.draw(f, app);
+                        let background = |f: &mut Frame| self.draw(f, app, message);
                         picker::single(terminal, background, "Notes", &items, 0)?
                     }
                 };
                 if let Some(i) = chosen {
-                    note_popup::show(terminal, |f| self.draw(f, app), app, notes[i])?;
+                    note_popup::show(terminal, |f| self.draw(f, app, message), app, notes[i])?;
                 }
             }
         }
         Ok(())
     }
 
-    fn draw_keybar(&self, frame: &mut Frame, area: Rect, app: &App) {
+    fn draw_keybar(&self, frame: &mut Frame, area: Rect, app: &App, message: &Message) {
         if self.focus == Focus::Notes {
             let hints = [("enter", "read"), ("j/k", "move"), ("esc", "back")];
-            keybar::draw(frame, area, &hints, &app.message);
+            keybar::draw(frame, area, &hints, message);
             return;
         }
         // Short labels: everything must fit in 80 columns (j/k is obvious).
@@ -387,7 +397,7 @@ impl ProblemsView {
             ("d", "delete"),
             ("q", "quit"),
         ];
-        keybar::draw(frame, area, &hints, &app.message);
+        keybar::draw(frame, area, &hints, message);
     }
 }
 
@@ -532,6 +542,7 @@ mod tests {
     use super::*;
     use crate::db;
     use crate::model::{NoteFields, ProblemFields};
+    use crate::ui::message::Kind;
 
     /// An app with three problems, listed as "Graph walk", "Two Sum"
     /// (solved, two topics) and "Zeta"; the cursor on the first.
@@ -557,9 +568,17 @@ mod tests {
     }
 
     /// Draw one frame on a fake 100x16 terminal and return its text.
-    fn render(view: &mut ProblemsView, app: &App, cols: u16, rows: u16) -> String {
+    fn render(
+        view: &mut ProblemsView,
+        app: &App,
+        message: &Message,
+        cols: u16,
+        rows: u16,
+    ) -> String {
         let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
-        terminal.draw(|frame| view.draw(frame, app)).unwrap();
+        terminal
+            .draw(|frame| view.draw(frame, app, message))
+            .unwrap();
         let buffer = terminal.backend().buffer();
         (0..rows)
             .map(|y| {
@@ -571,16 +590,18 @@ mod tests {
             .join("\n")
     }
 
-    fn press(view: &mut ProblemsView, app: &mut App, code: KeyCode) {
-        app.message.clear();
-        view.handle_key(app, KeyEvent::from(code));
+    /// What the main loop does with a key: clear the message, then apply it.
+    fn press(view: &mut ProblemsView, app: &mut App, message: &mut Message, code: KeyCode) {
+        message.clear();
+        view.handle_key(app, message, KeyEvent::from(code));
     }
 
     #[test]
     fn draws_list_details_and_keybar() {
+        let message = Message::default();
         let mut app = app();
         app.cursor = 1; // sorted by name: Graph walk, Two Sum, Zeta
-        let screen = render(&mut ProblemsView::default(), &app, 100, 16);
+        let screen = render(&mut ProblemsView::default(), &app, &message, 100, 16);
         println!("{screen}"); // visible with `cargo test -- --nocapture`
 
         assert!(screen.contains("◆ upsolvep"));
@@ -594,13 +615,14 @@ mod tests {
 
     #[test]
     fn long_url_is_shown_whole_over_several_lines() {
+        let message = Message::default();
         let mut app = app();
         let url = format!("https://example.com/{}/end", "x".repeat(70));
         let mut p = app.selected().unwrap().clone();
         p.fields.url = url.clone();
         app.save_problem(Some(p.id), &p.fields).unwrap().fresh();
 
-        let screen = render(&mut ProblemsView::default(), &app, 100, 16);
+        let screen = render(&mut ProblemsView::default(), &app, &message, 100, 16);
         println!("{screen}");
         // Details text is 34 columns wide here: the URL takes 3 lines, and
         // joining what is inside the box gives it back unchanged.
@@ -619,75 +641,100 @@ mod tests {
 
     #[test]
     fn too_small_terminal() {
-        let screen = render(&mut ProblemsView::default(), &app(), 60, 10);
+        let screen = render(
+            &mut ProblemsView::default(),
+            &app(),
+            &Message::default(),
+            60,
+            10,
+        );
         assert!(screen.starts_with("Terminal too small (min 80x14)"));
     }
 
     #[test]
     fn keys_move_toggle_and_quit() {
+        let mut message = Message::default();
         let mut app = app();
         let mut view = ProblemsView::default();
-        render(&mut view, &app, 100, 16); // sets list_rows for PageDown
+        render(&mut view, &app, &message, 100, 16); // sets list_rows for PageDown
 
-        press(&mut view, &mut app, KeyCode::Char('G'));
+        press(&mut view, &mut app, &mut message, KeyCode::Char('G'));
         assert_eq!(app.selected().unwrap().fields.name, "Zeta");
-        press(&mut view, &mut app, KeyCode::Char('k'));
+        press(&mut view, &mut app, &mut message, KeyCode::Char('k'));
         assert_eq!(app.selected().unwrap().fields.name, "Two Sum");
         assert!(app.selected().unwrap().fields.solved);
 
-        press(&mut view, &mut app, KeyCode::Char(' '));
+        press(&mut view, &mut app, &mut message, KeyCode::Char(' '));
         assert!(!app.selected().unwrap().fields.solved);
 
-        press(&mut view, &mut app, KeyCode::Char('s'));
+        press(&mut view, &mut app, &mut message, KeyCode::Char('s'));
         assert_eq!(app.filter.selection.status, FilterStatus::Unsolved);
 
         // Ctrl-Q is not q.
         let ctrl_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
-        assert_eq!(view.handle_key(&mut app, ctrl_q), None);
+        assert_eq!(view.handle_key(&mut app, &mut message, ctrl_q), None);
         assert!(!app.quit);
-        press(&mut view, &mut app, KeyCode::Char('q'));
+        press(&mut view, &mut app, &mut message, KeyCode::Char('q'));
         assert!(app.quit);
     }
 
     #[test]
     fn d_asks_to_confirm_only_with_a_selection() {
+        let mut message = Message::default();
         let mut app = app();
         let mut view = ProblemsView::default();
         let d = KeyEvent::from(KeyCode::Char('d'));
-        assert_eq!(view.handle_key(&mut app, d), Some(Modal::ConfirmDelete));
+        assert_eq!(
+            view.handle_key(&mut app, &mut message, d),
+            Some(Modal::ConfirmDelete)
+        );
         assert_eq!(app.problems.len(), 3, "nothing deleted before the answer");
 
         let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
-        assert_eq!(view.handle_key(&mut empty, d), None);
+        assert_eq!(view.handle_key(&mut empty, &mut message, d), None);
     }
 
     #[test]
     fn a_adds_and_e_edits_only_with_a_selection() {
+        let mut message = Message::default();
         let mut app = app();
         let mut view = ProblemsView::default();
         let k = |c| KeyEvent::from(KeyCode::Char(c));
-        assert_eq!(view.handle_key(&mut app, k('a')), Some(Modal::AddProblem));
-        assert_eq!(view.handle_key(&mut app, k('e')), Some(Modal::EditProblem));
+        assert_eq!(
+            view.handle_key(&mut app, &mut message, k('a')),
+            Some(Modal::AddProblem)
+        );
+        assert_eq!(
+            view.handle_key(&mut app, &mut message, k('e')),
+            Some(Modal::EditProblem)
+        );
         let enter = KeyEvent::from(KeyCode::Enter);
-        assert_eq!(view.handle_key(&mut app, enter), Some(Modal::EditProblem));
+        assert_eq!(
+            view.handle_key(&mut app, &mut message, enter),
+            Some(Modal::EditProblem)
+        );
 
         let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
-        assert_eq!(view.handle_key(&mut empty, k('a')), Some(Modal::AddProblem));
-        assert_eq!(view.handle_key(&mut empty, k('e')), None);
+        assert_eq!(
+            view.handle_key(&mut empty, &mut message, k('a')),
+            Some(Modal::AddProblem)
+        );
+        assert_eq!(view.handle_key(&mut empty, &mut message, k('e')), None);
     }
 
     #[test]
     fn message_shown_in_red_at_the_right() {
-        let mut app = app();
-        app.message = "Cannot save: oops".into();
-        let screen = render(&mut ProblemsView::default(), &app, 100, 16);
+        let mut message = Message::default();
+        let app = app();
+        message.error("Cannot save: oops".into());
+        let screen = render(&mut ProblemsView::default(), &app, &message, 100, 16);
         let last = screen.lines().last().unwrap();
         assert!(last.starts_with("  a add"));
         assert!(last.trim_end().ends_with("Cannot save: oops"));
 
         // A message too long for the room left by the hints is cut.
-        app.message = "x".repeat(60);
-        let screen = render(&mut ProblemsView::default(), &app, 100, 16);
+        message.error("x".repeat(60));
+        let screen = render(&mut ProblemsView::default(), &app, &message, 100, 16);
         let last = screen.lines().last().unwrap();
         assert!(last.contains("q quit") && last.contains("x…"));
     }
@@ -714,9 +761,10 @@ mod tests {
 
     #[test]
     fn notes_panel_under_the_details() {
+        let message = Message::default();
         let app = app_with_notes();
         let mut view = ProblemsView::default();
-        let screen = render(&mut view, &app, 100, 24);
+        let screen = render(&mut view, &app, &message, 100, 24);
         println!("{screen}");
         assert!(screen.contains("╭─ Notes (2) "));
         assert!(
@@ -727,26 +775,27 @@ mod tests {
         assert!(screen.contains(" n focus ╯"), "how to get in");
 
         // Short terminal: no panel.
-        let screen = render(&mut view, &app, 100, 19);
+        let screen = render(&mut view, &app, &message, 100, 19);
         assert!(!screen.contains("Notes (2)"));
     }
 
     #[test]
     fn n_moves_into_the_panel_and_back() {
+        let mut message = Message::default();
         let mut app = app_with_notes();
         let mut view = ProblemsView::default();
-        render(&mut view, &app, 100, 24);
+        render(&mut view, &app, &message, 100, 24);
 
-        press(&mut view, &mut app, KeyCode::Char('n'));
+        press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
         assert_eq!(view.focus, Focus::Notes);
-        let screen = render(&mut view, &app, 100, 24);
+        let screen = render(&mut view, &app, &message, 100, 24);
         println!("{screen}");
         assert!(screen.contains("│▸ BFS"));
         assert!(screen.contains("enter read   j/k move   esc back"));
 
         // j/k move in the panel, not in the problem list.
-        press(&mut view, &mut app, KeyCode::Char('j'));
-        press(&mut view, &mut app, KeyCode::Char('j')); // already the last
+        press(&mut view, &mut app, &mut message, KeyCode::Char('j'));
+        press(&mut view, &mut app, &mut message, KeyCode::Char('j')); // already the last
         assert_eq!(app.cursor, 0);
         let dfs = app
             .notes
@@ -755,73 +804,84 @@ mod tests {
             .unwrap()
             .id;
         let enter = KeyEvent::from(KeyCode::Enter);
-        assert_eq!(view.handle_key(&mut app, enter), Some(Modal::ViewNote(dfs)));
+        assert_eq!(
+            view.handle_key(&mut app, &mut message, enter),
+            Some(Modal::ViewNote(dfs))
+        );
 
         // q backs out of the panel; it does not quit.
-        press(&mut view, &mut app, KeyCode::Char('q'));
+        press(&mut view, &mut app, &mut message, KeyCode::Char('q'));
         assert_eq!(view.focus, Focus::List);
         assert!(!app.quit);
-        press(&mut view, &mut app, KeyCode::Char('n'));
-        press(&mut view, &mut app, KeyCode::Esc);
+        press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
+        press(&mut view, &mut app, &mut message, KeyCode::Esc);
         assert_eq!(view.focus, Focus::List);
     }
 
     #[test]
     fn n_without_notes_or_without_panel() {
+        let mut message = Message::default();
         let mut app = app_with_notes();
         let mut view = ProblemsView::default();
-        render(&mut view, &app, 100, 24);
+        render(&mut view, &app, &message, 100, 24);
 
         app.cursor = 1; // Two Sum: no notes
         let n = KeyEvent::from(KeyCode::Char('n'));
-        assert_eq!(view.handle_key(&mut app, n), None);
+        assert_eq!(view.handle_key(&mut app, &mut message, n), None);
         assert_eq!(view.focus, Focus::List);
-        assert_eq!(app.message, "This problem has no notes");
+        assert_eq!(message.text(), "This problem has no notes");
+        assert_eq!(message.kind(), Some(Kind::Info));
 
         // Panel hidden: n asks for the notes directly.
         app.cursor = 0;
-        render(&mut view, &app, 100, 16);
-        assert_eq!(view.handle_key(&mut app, n), Some(Modal::ChooseNote));
+        render(&mut view, &app, &message, 100, 16);
+        assert_eq!(
+            view.handle_key(&mut app, &mut message, n),
+            Some(Modal::ChooseNote)
+        );
         assert_eq!(view.focus, Focus::List);
     }
 
     #[test]
     fn focus_returns_when_the_notes_are_gone() {
+        let mut message = Message::default();
         let mut app = app_with_notes();
         let mut view = ProblemsView::default();
-        render(&mut view, &app, 100, 24);
-        press(&mut view, &mut app, KeyCode::Char('n'));
+        render(&mut view, &app, &message, 100, 24);
+        press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
         while !app.notes.is_empty() {
             app.delete_selected_note().unwrap().fresh(); // as on the notes screen
         }
-        press(&mut view, &mut app, KeyCode::Char('j'));
+        press(&mut view, &mut app, &mut message, KeyCode::Char('j'));
         assert_eq!(view.focus, Focus::List);
         assert_eq!(app.cursor, 1, "j moved the problem list");
     }
 
     #[test]
     fn s_reports_a_filter_that_cannot_be_saved() {
+        let mut message = Message::default();
         let mut app = app();
         // The active filter is gone: storing its status fails.
         app.filter.id = db::testing::unknown();
         let mut view = ProblemsView::default();
-        press(&mut view, &mut app, KeyCode::Char('s'));
+        press(&mut view, &mut app, &mut message, KeyCode::Char('s'));
         assert_eq!(app.filter.selection.status, FilterStatus::All);
         assert_eq!(
-            app.message,
+            message.text(),
             "Cannot save the filter: the filter no longer exists"
         );
     }
 
     #[test]
     fn space_reports_a_problem_that_cannot_be_updated() {
+        let mut message = Message::default();
         let mut app = app();
         // Listed, but not stored (deleted behind the app's back).
         app.problems[0].id = db::testing::unknown();
         let mut view = ProblemsView::default();
-        press(&mut view, &mut app, KeyCode::Char(' '));
+        press(&mut view, &mut app, &mut message, KeyCode::Char(' '));
         assert_eq!(
-            app.message,
+            message.text(),
             "Cannot update the problem: the problem no longer exists"
         );
     }

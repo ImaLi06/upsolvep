@@ -82,8 +82,6 @@ pub struct App {
     /// Selected row in `notes`.
     pub note_cursor: usize,
 
-    /// Error / info shown to the user, written only by `ui`; empty = none.
-    pub message: String,
     pub quit: bool,
 }
 
@@ -105,7 +103,6 @@ impl App {
             problem_names: db::problem::load_names(&conn)?,
             notes: db::note::load(&conn)?,
             note_cursor: 0,
-            message: String::new(),
             quit: false,
             conn,
         })
@@ -178,7 +175,7 @@ mod tests {
         assert!(app.filter.is_default);
         assert_eq!(app.default_filter_id, app.filter.id);
         assert!(app.problems.is_empty() && app.selected().is_none());
-        assert!(app.message.is_empty() && !app.quit);
+        assert!(!app.quit);
     }
 
     #[test]

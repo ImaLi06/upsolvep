@@ -7,6 +7,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType};
 
 use crate::model::Rgb;
+use crate::ui::message::Kind;
 
 /* Theme colours: xterm-256 palette indices. */
 pub const ACCENT: Color = Color::Indexed(75);
@@ -32,6 +33,15 @@ pub fn fg(color: Color) -> Style {
 
 pub fn bold(color: Color) -> Style {
     Style::new().fg(color).add_modifier(Modifier::BOLD)
+}
+
+/// How the message line looks: an error bold and red, information in the
+/// terminal's own text colour (bold tells them apart without colours).
+pub fn message_style(kind: Kind) -> Style {
+    match kind {
+        Kind::Error => bold(RED),
+        Kind::Info => Style::new(),
+    }
 }
 
 /// A rounded box with a title on its top border: "╭─ Problems ───╮".
