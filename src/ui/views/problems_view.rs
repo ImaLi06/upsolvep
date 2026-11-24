@@ -19,13 +19,13 @@ use ratatui::{DefaultTerminal, Frame};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{FilterStatus, Id, Note, Platform, Problem, Topic, find};
-use crate::ui::Screen;
 use crate::ui::message::{self, Action, Message};
 use crate::ui::render::text::{fit, width, wrap_columns};
 use crate::ui::theme::{ACCENT, CURSOR, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, rounded_box};
 use crate::ui::views::{filter_view, note_popup, popup, problem_form};
 use crate::ui::widgets::picker::{self, PickerItem};
 use crate::ui::widgets::{header, keybar};
+use crate::ui::{Outcome, Screen};
 
 const MIN_COLS: u16 = 80;
 const MIN_ROWS: u16 = 14;
@@ -225,19 +225,19 @@ impl ProblemsView {
         frame.render_stateful_widget(table, inner, &mut self.table);
     }
 
-    /// Apply a key: either directly through `app`, or by returning the
-    /// modal to open (see `open`).
+    /// Apply a key through `app`, or return what the loop should do: open
+    /// a modal (see `open`) or quit.
     pub fn handle_key(
         &mut self,
         app: &mut App,
         message: &mut Message,
         key: KeyEvent,
-    ) -> Option<Modal> {
+    ) -> Outcome<Modal> {
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
-            return None; // no Ctrl / Alt shortcuts on this screen (Ctrl-C: see Ui)
+            return Outcome::Stay; // no Ctrl / Alt shortcuts on this screen (Ctrl-C: see Ui)
         }
         // The notes may have gone (deleted on the notes screen).
         if self.focus == Focus::Notes && selected_notes(app).is_empty() {
@@ -264,14 +264,16 @@ impl ProblemsView {
                 let result = app.cycle_status();
                 message::report(message, Action::SaveFilter, result);
             }
-            KeyCode::Char('q') => app.quit = true,
-            KeyCode::Char('d') if app.selected().is_some() => return Some(Modal::ConfirmDelete),
-            KeyCode::Char('a') => return Some(Modal::AddProblem),
+            KeyCode::Char('q') => return Outcome::Quit,
+            KeyCode::Char('d') if app.selected().is_some() => {
+                return Outcome::Open(Modal::ConfirmDelete);
+            }
+            KeyCode::Char('a') => return Outcome::Open(Modal::AddProblem),
             KeyCode::Char('e') | KeyCode::Enter if app.selected().is_some() => {
-                return Some(Modal::EditProblem);
+                return Outcome::Open(Modal::EditProblem);
             }
             // TEMPORARY: the filter popup comes in step 5d.
-            KeyCode::Char('f') => return Some(Modal::Filter),
+            KeyCode::Char('f') => return Outcome::Open(Modal::Filter),
             KeyCode::Char('n') if app.selected().is_some() => {
                 if selected_notes(app).is_empty() {
                     message.info("This problem has no notes".into());
@@ -279,16 +281,16 @@ impl ProblemsView {
                     self.focus = Focus::Notes;
                     self.notes.select(Some(0));
                 } else {
-                    return Some(Modal::ChooseNote);
+                    return Outcome::Open(Modal::ChooseNote);
                 }
             }
             _ => {}
         }
-        None
+        Outcome::Stay
     }
 
     /// Keys while the notes panel has the focus.
-    fn notes_key(&mut self, app: &App, key: KeyEvent) -> Option<Modal> {
+    fn notes_key(&mut self, app: &App, key: KeyEvent) -> Outcome<Modal> {
         let notes = selected_notes(app);
         let last = notes.len() - 1; // not empty: see handle_key
         let row = self.notes.selected().unwrap_or(0).min(last);
@@ -299,7 +301,7 @@ impl ProblemsView {
             KeyCode::Char('g') | KeyCode::Home => self.notes.select(Some(0)),
             KeyCode::Char('G') | KeyCode::End => self.notes.select(Some(last)),
             KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right => {
-                return Some(Modal::ViewNote(notes[row].id));
+                return Outcome::Open(Modal::ViewNote(notes[row].id));
             }
             // Back to the problem list. q backs out too: it never quits
             // from inside a panel.
@@ -308,7 +310,7 @@ impl ProblemsView {
             }
             _ => {}
         }
-        None
+        Outcome::Stay
     }
 
     /// Run a modal over this screen until it is answered.
@@ -672,10 +674,12 @@ mod tests {
 
         // Ctrl-Q is not q.
         let ctrl_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
-        assert_eq!(view.handle_key(&mut app, &mut message, ctrl_q), None);
-        assert!(!app.quit);
-        press(&mut view, &mut app, &mut message, KeyCode::Char('q'));
-        assert!(app.quit);
+        assert_eq!(
+            view.handle_key(&mut app, &mut message, ctrl_q),
+            Outcome::Stay
+        );
+        let q = KeyEvent::from(KeyCode::Char('q'));
+        assert_eq!(view.handle_key(&mut app, &mut message, q), Outcome::Quit);
     }
 
     #[test]
@@ -686,12 +690,12 @@ mod tests {
         let d = KeyEvent::from(KeyCode::Char('d'));
         assert_eq!(
             view.handle_key(&mut app, &mut message, d),
-            Some(Modal::ConfirmDelete)
+            Outcome::Open(Modal::ConfirmDelete)
         );
         assert_eq!(app.problems.len(), 3, "nothing deleted before the answer");
 
         let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
-        assert_eq!(view.handle_key(&mut empty, &mut message, d), None);
+        assert_eq!(view.handle_key(&mut empty, &mut message, d), Outcome::Stay);
     }
 
     #[test]
@@ -702,24 +706,27 @@ mod tests {
         let k = |c| KeyEvent::from(KeyCode::Char(c));
         assert_eq!(
             view.handle_key(&mut app, &mut message, k('a')),
-            Some(Modal::AddProblem)
+            Outcome::Open(Modal::AddProblem)
         );
         assert_eq!(
             view.handle_key(&mut app, &mut message, k('e')),
-            Some(Modal::EditProblem)
+            Outcome::Open(Modal::EditProblem)
         );
         let enter = KeyEvent::from(KeyCode::Enter);
         assert_eq!(
             view.handle_key(&mut app, &mut message, enter),
-            Some(Modal::EditProblem)
+            Outcome::Open(Modal::EditProblem)
         );
 
         let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
         assert_eq!(
             view.handle_key(&mut empty, &mut message, k('a')),
-            Some(Modal::AddProblem)
+            Outcome::Open(Modal::AddProblem)
         );
-        assert_eq!(view.handle_key(&mut empty, &mut message, k('e')), None);
+        assert_eq!(
+            view.handle_key(&mut empty, &mut message, k('e')),
+            Outcome::Stay
+        );
     }
 
     #[test]
@@ -806,13 +813,13 @@ mod tests {
         let enter = KeyEvent::from(KeyCode::Enter);
         assert_eq!(
             view.handle_key(&mut app, &mut message, enter),
-            Some(Modal::ViewNote(dfs))
+            Outcome::Open(Modal::ViewNote(dfs))
         );
 
         // q backs out of the panel; it does not quit.
-        press(&mut view, &mut app, &mut message, KeyCode::Char('q'));
+        let q = KeyEvent::from(KeyCode::Char('q'));
+        assert_eq!(view.handle_key(&mut app, &mut message, q), Outcome::Stay);
         assert_eq!(view.focus, Focus::List);
-        assert!(!app.quit);
         press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
         press(&mut view, &mut app, &mut message, KeyCode::Esc);
         assert_eq!(view.focus, Focus::List);
@@ -827,7 +834,7 @@ mod tests {
 
         app.cursor = 1; // Two Sum: no notes
         let n = KeyEvent::from(KeyCode::Char('n'));
-        assert_eq!(view.handle_key(&mut app, &mut message, n), None);
+        assert_eq!(view.handle_key(&mut app, &mut message, n), Outcome::Stay);
         assert_eq!(view.focus, Focus::List);
         assert_eq!(message.text(), "This problem has no notes");
         assert_eq!(message.kind(), Some(Kind::Info));
@@ -837,7 +844,7 @@ mod tests {
         render(&mut view, &app, &message, 100, 16);
         assert_eq!(
             view.handle_key(&mut app, &mut message, n),
-            Some(Modal::ChooseNote)
+            Outcome::Open(Modal::ChooseNote)
         );
         assert_eq!(view.focus, Focus::List);
     }

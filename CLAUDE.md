@@ -117,7 +117,7 @@ shared and belong to no layer. Details (module map, rendering, keys) are in
   input, key bar); `render/` markdown, LaTeX, formulas, text width.
 - Immediate mode: every frame redraws everything from `App`; views keep only
   screen state (scroll, focus, the edited copy).
-- `handle_key` returns an outcome (`Option<Modal>`, `Step`, `Outcome`); it never
+- `handle_key` returns an outcome (`Outcome<Modal>`, `Step`); it never
   opens a popup or touches the terminal. The loop that owns the terminal acts
   on it, so all key handling is testable without one.
 - Modals run their own loop and redraw what is underneath first, through a

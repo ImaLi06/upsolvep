@@ -37,7 +37,7 @@ pub fn run(app: &mut App) -> Result<()> {
 
 fn main_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
     let mut ui = Ui::default();
-    while !app.quit {
+    loop {
         // Every frame redraws everything from the state; ratatui sends the
         // terminal only what changed.
         terminal.draw(|frame| ui.draw(frame, app))?;
@@ -45,11 +45,12 @@ fn main_loop(terminal: &mut DefaultTerminal, app: &mut App) -> Result<()> {
             continue; // resize or other event: just redraw
         };
         ui.message.clear(); // a message lasts until the next key
-        if let Some(modal) = ui.handle_key(app, key) {
-            ui.open(terminal, app, modal)?;
+        match ui.handle_key(app, key) {
+            Outcome::Stay => {}
+            Outcome::Open(modal) => ui.open(terminal, app, modal)?,
+            Outcome::Quit => return Ok(()),
         }
     }
-    Ok(())
 }
 
 /// The top-level screens, one tab each in the header.
@@ -86,6 +87,26 @@ impl Screen {
     }
 }
 
+/// What a key on a screen asks for: nothing more, a modal `M` to open (the
+/// loop that owns the terminal opens it), or to quit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome<M> {
+    Stay,
+    Open(M),
+    Quit,
+}
+
+impl<M> Outcome<M> {
+    /// The same outcome, with the modal turned into another type.
+    fn map<N>(self, f: impl FnOnce(M) -> N) -> Outcome<N> {
+        match self {
+            Outcome::Stay => Outcome::Stay,
+            Outcome::Open(modal) => Outcome::Open(f(modal)),
+            Outcome::Quit => Outcome::Quit,
+        }
+    }
+}
+
 /// A modal of one of the screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Modal {
@@ -113,10 +134,9 @@ impl Ui {
 
     /// Keys every screen shares (Ctrl-C, switching screens), then the
     /// active screen's keys.
-    fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Option<Modal> {
+    fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Outcome<Modal> {
         if is_ctrl_c(key) {
-            app.quit = true;
-            return None;
+            return Outcome::Quit;
         }
         if !key
             .modifiers
@@ -127,12 +147,12 @@ impl Ui {
                 .find(|s| key.code == KeyCode::Char(s.key()));
             if let Some(s) = jump {
                 self.screen = s;
-                return None;
+                return Outcome::Stay;
             }
             if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
                 // Two screens: forwards and backwards are the same.
                 self.screen = self.screen.next();
-                return None;
+                return Outcome::Stay;
             }
         }
         match self.screen {
@@ -211,13 +231,25 @@ mod tests {
         let a = KeyEvent::from(KeyCode::Char('a'));
         assert_eq!(
             ui.handle_key(&mut app, a),
-            Some(Modal::Problems(problems_view::Modal::AddProblem))
+            Outcome::Open(Modal::Problems(problems_view::Modal::AddProblem))
         );
         ui.screen = Screen::Notes;
         assert_eq!(
             ui.handle_key(&mut app, a),
-            Some(Modal::Notes(notes_view::Modal::NewNote))
+            Outcome::Open(Modal::Notes(notes_view::Modal::NewNote))
         );
+    }
+
+    #[test]
+    fn q_quits_from_any_screen_but_esc_does_not() {
+        for screen in Screen::ALL {
+            let (mut app, mut ui) = (app(), Ui::default());
+            ui.screen = screen;
+            let q = KeyEvent::from(KeyCode::Char('q'));
+            assert_eq!(ui.handle_key(&mut app, q), Outcome::Quit, "{screen:?}");
+            let esc = KeyEvent::from(KeyCode::Esc);
+            assert_eq!(ui.handle_key(&mut app, esc), Outcome::Stay, "{screen:?}");
+        }
     }
 
     #[test]
@@ -226,8 +258,7 @@ mod tests {
             let (mut app, mut ui) = (app(), Ui::default());
             ui.screen = screen;
             let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-            assert_eq!(ui.handle_key(&mut app, ctrl_c), None);
-            assert!(app.quit);
+            assert_eq!(ui.handle_key(&mut app, ctrl_c), Outcome::Quit);
         }
     }
 

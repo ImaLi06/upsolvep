@@ -320,7 +320,6 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
 | `problems`, `cursor`                    | problems matching the active filter; selected row |
 | `problem_names`                         | name of every problem by id, also the hidden ones (notes show their linked problems) |
 | `notes`, `note_cursor`                  | every note, most recently edited first; selected row |
-| `quit`                                  | set by `q` or `Ctrl-C`                     |
 
 Actions are split by topic into `problems.rs`, `filters.rs` and `notes.rs` (separate
 `impl App` blocks; as child modules of `app` they can use the private
@@ -384,7 +383,8 @@ the UI.
   presses; anything else (a resize) returns `None` and the loop just draws
   again.
 - **Main loop:** draw → read a key → clear the message (a message lasts one
-  key) → `Ui::handle_key` → repeat until `app.quit`.
+  key) → `Ui::handle_key`, which returns an `Outcome`: `Stay`, `Open(modal)`
+  (the loop opens it) or `Quit` (`q` or `Ctrl-C`; the loop ends).
 - **Message line:** `Ui` holds a `ui::message::Message`, an error or
   information, and passes it to every view: `&Message` to draw it,
   `&mut Message` to the keys and modals that report something. Errors are
@@ -486,8 +486,8 @@ over a background (a note can be long).
   a resize keeps every layer right.
 - **Keys don't open popups directly.** `handle_key` methods return what
   should happen, and the loop that owns the terminal does it:
-  - `ProblemsView::handle_key` → `Option<Modal>`
-    (`ConfirmDelete`, `AddProblem`, `EditProblem`, `Filter`, `ViewNote(id)`,
+  - `ProblemsView::handle_key` → `Outcome<Modal>`: `Stay`, `Quit` (`q`),
+    or `Open` a modal (`ConfirmDelete`, `AddProblem`, `EditProblem`, `Filter`, `ViewNote(id)`,
     `ChooseNote`), opened by
     `ProblemsView::open`; `NotesView` likewise (`ConfirmDelete`, `NewNote`,
     `EditNote`). `Ui` wraps them in its own `Modal` and sends each back to

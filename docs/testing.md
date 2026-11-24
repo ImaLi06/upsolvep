@@ -148,16 +148,17 @@ assert!(screen.contains("Default · all · 3 shown · 1 solved"));
 
 Keys are tested without a terminal because no `handle_key` opens anything by
 itself: it changes state and returns what should happen next
-(`Option<Modal>` on the main screen, `Step` in forms and the filter popup,
-`Outcome` in pickers).
+(`Outcome<Modal>` on the screens: `Stay`, `Open(modal)` or `Quit`; `Step`
+in forms and the filter popup,
+`picker::Outcome` in pickers).
 
 ```rust
 let d = KeyEvent::from(KeyCode::Char('d'));
-assert_eq!(view.handle_key(&mut app, d), Some(Modal::ConfirmDelete));
+assert_eq!(view.handle_key(&mut app, &mut message, d), Outcome::Open(Modal::ConfirmDelete));
 assert_eq!(app.problems.len(), 3, "nothing deleted before the answer");
 
 let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
-assert_eq!(form.handle_key(&mut app, ctrl_s), Step::Close { saved: true });
+assert_eq!(form.handle_key(&mut app, &mut message, ctrl_s), Step::Close { saved: true });
 ```
 
 When a step needs an answer from a popup, the test calls what the loop would

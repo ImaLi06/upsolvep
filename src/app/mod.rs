@@ -81,8 +81,6 @@ pub struct App {
     pub notes: Vec<Note>,
     /// Selected row in `notes`.
     pub note_cursor: usize,
-
-    pub quit: bool,
 }
 
 impl App {
@@ -103,7 +101,6 @@ impl App {
             problem_names: db::problem::load_names(&conn)?,
             notes: db::note::load(&conn)?,
             note_cursor: 0,
-            quit: false,
             conn,
         })
     }
@@ -175,7 +172,6 @@ mod tests {
         assert!(app.filter.is_default);
         assert_eq!(app.default_filter_id, app.filter.id);
         assert!(app.problems.is_empty() && app.selected().is_none());
-        assert!(!app.quit);
     }
 
     #[test]

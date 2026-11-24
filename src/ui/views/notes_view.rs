@@ -24,7 +24,7 @@ use crate::ui::render::text::{fit, wrap_spans};
 use crate::ui::theme::{ACCENT, CURSOR, DIM, RED, SELECTED_BG, bold, fg, rounded_box};
 use crate::ui::views::{note_editor, popup};
 use crate::ui::widgets::{header, keybar};
-use crate::ui::{Screen, time};
+use crate::ui::{Outcome, Screen, time};
 
 const MIN_COLS: u16 = 40;
 const MIN_ROWS: u16 = 8;
@@ -171,18 +171,18 @@ impl NotesView {
         hints
     }
 
-    /// Apply a key: either directly through `app`, or by returning the
-    /// modal to open (see `open`).
-    pub fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Option<Modal> {
+    /// Apply a key through `app`, or return what the loop should do: open
+    /// a modal (see `open`) or quit.
+    pub fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Outcome<Modal> {
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
-            return None; // no Ctrl / Alt shortcuts on this screen
+            return Outcome::Stay; // no Ctrl / Alt shortcuts on this screen
         }
         let reading = self.is_reading(app);
         if reading && self.scroll_key(key.code) {
-            return None;
+            return Outcome::Stay;
         }
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
         let len = app.notes.len() as isize;
@@ -194,18 +194,18 @@ impl NotesView {
             KeyCode::PageUp => app.move_note_cursor(-page),
             KeyCode::Char('g') | KeyCode::Home => app.move_note_cursor(-len),
             KeyCode::Char('G') | KeyCode::End => app.move_note_cursor(len),
-            KeyCode::Char('a') => return Some(Modal::NewNote),
+            KeyCode::Char('a') => return Outcome::Open(Modal::NewNote),
             KeyCode::Char('e') if app.selected_note().is_some() => {
-                return Some(Modal::EditNote);
+                return Outcome::Open(Modal::EditNote);
             }
             KeyCode::Char('d') if app.selected_note().is_some() => {
-                return Some(Modal::ConfirmDelete);
+                return Outcome::Open(Modal::ConfirmDelete);
             }
             // Back to the list. Esc never quits.
             KeyCode::Esc | KeyCode::Char('q' | 'h') | KeyCode::Left if reading => {
                 self.reading = false;
             }
-            KeyCode::Char('q') => app.quit = true,
+            KeyCode::Char('q') => return Outcome::Quit,
             KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right
                 if !reading && app.selected_note().is_some() =>
             {
@@ -214,7 +214,7 @@ impl NotesView {
             }
             _ => {}
         }
-        None
+        Outcome::Stay
     }
 
     /// While reading: scroll the note. Returns false for keys that do not
@@ -495,7 +495,10 @@ mod tests {
         assert!(list.contains("╭─ Notes ") && !list.contains("╭─ Note "));
         assert!(list.contains("enter open"));
 
-        assert_eq!(view.handle_key(&mut app, key(KeyCode::Enter)), None);
+        assert_eq!(
+            view.handle_key(&mut app, key(KeyCode::Enter)),
+            Outcome::Stay
+        );
         let note = render(&mut view, &app, &message, 60, 16);
         println!("{note}");
         assert!(note.contains("╭─ Note ") && !note.contains("╭─ Notes "));
@@ -504,8 +507,8 @@ mod tests {
         assert!(!note.contains("q quit"));
 
         // q goes back to the list; it does not quit.
-        view.handle_key(&mut app, key(KeyCode::Char('q')));
-        assert!(!app.quit);
+        let q = key(KeyCode::Char('q'));
+        assert_eq!(view.handle_key(&mut app, q), Outcome::Stay);
         assert!(render(&mut view, &app, &message, 60, 16).contains("╭─ Notes "));
 
         view.handle_key(&mut app, key(KeyCode::Enter));
@@ -520,20 +523,32 @@ mod tests {
         let mut view = NotesView::default();
         render(&mut view, &app, &message, 100, 16); // wide
         let k = |c| key(KeyCode::Char(c));
-        assert_eq!(view.handle_key(&mut app, k('a')), Some(Modal::NewNote));
-        assert_eq!(view.handle_key(&mut app, k('e')), Some(Modal::EditNote));
+        assert_eq!(
+            view.handle_key(&mut app, k('a')),
+            Outcome::Open(Modal::NewNote)
+        );
+        assert_eq!(
+            view.handle_key(&mut app, k('e')),
+            Outcome::Open(Modal::EditNote)
+        );
         let enter = key(KeyCode::Enter);
-        assert_eq!(view.handle_key(&mut app, enter), None);
+        assert_eq!(view.handle_key(&mut app, enter), Outcome::Stay);
         assert!(view.reading);
         // Inside the note, e still edits; Enter does nothing more.
-        assert_eq!(view.handle_key(&mut app, k('e')), Some(Modal::EditNote));
-        assert_eq!(view.handle_key(&mut app, enter), None);
+        assert_eq!(
+            view.handle_key(&mut app, k('e')),
+            Outcome::Open(Modal::EditNote)
+        );
+        assert_eq!(view.handle_key(&mut app, enter), Outcome::Stay);
         assert!(view.reading);
 
         let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
-        assert_eq!(view.handle_key(&mut empty, k('a')), Some(Modal::NewNote));
-        assert_eq!(view.handle_key(&mut empty, k('e')), None);
-        assert_eq!(view.handle_key(&mut empty, enter), None);
+        assert_eq!(
+            view.handle_key(&mut empty, k('a')),
+            Outcome::Open(Modal::NewNote)
+        );
+        assert_eq!(view.handle_key(&mut empty, k('e')), Outcome::Stay);
+        assert_eq!(view.handle_key(&mut empty, enter), Outcome::Stay);
     }
 
     #[test]
@@ -549,17 +564,19 @@ mod tests {
         assert_eq!(app.note_cursor, 0);
 
         let d = key(KeyCode::Char('d'));
-        assert_eq!(view.handle_key(&mut app, d), Some(Modal::ConfirmDelete));
+        assert_eq!(
+            view.handle_key(&mut app, d),
+            Outcome::Open(Modal::ConfirmDelete)
+        );
         assert_eq!(app.notes.len(), 2, "nothing deleted before the answer");
 
         // Esc never quits; q does on the list.
-        view.handle_key(&mut app, key(KeyCode::Esc));
-        assert!(!app.quit);
-        view.handle_key(&mut app, key(KeyCode::Char('q')));
-        assert!(app.quit);
+        assert_eq!(view.handle_key(&mut app, key(KeyCode::Esc)), Outcome::Stay);
+        let q = key(KeyCode::Char('q'));
+        assert_eq!(view.handle_key(&mut app, q), Outcome::Quit);
 
         let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
-        assert_eq!(view.handle_key(&mut empty, d), None);
+        assert_eq!(view.handle_key(&mut empty, d), Outcome::Stay);
     }
 
     /// `app()` plus a note of 40 body lines, selected.
@@ -622,14 +639,16 @@ mod tests {
         view.handle_key(&mut app, key(KeyCode::PageUp));
         assert_eq!(view.scroll, 46 - 15 - 14);
 
-        // Back to the list: the note shows from the top again, and q quits.
-        view.handle_key(&mut app, key(KeyCode::Esc));
-        assert!(!view.reading && !app.quit);
+        // Back to the list: the note shows from the top again.
+        assert_eq!(view.handle_key(&mut app, key(KeyCode::Esc)), Outcome::Stay);
+        assert!(!view.reading);
         assert!(render(&mut view, &app, &message, 100, 20).contains(" rows 1–15 of 46 "));
         view.handle_key(&mut app, key(KeyCode::Enter));
         assert_eq!(view.scroll, 0, "each time from the top");
-        view.handle_key(&mut app, key(KeyCode::Char('q')));
-        assert!(!view.reading && !app.quit);
+        // q backs out of reading instead of quitting.
+        let q = key(KeyCode::Char('q'));
+        assert_eq!(view.handle_key(&mut app, q), Outcome::Stay);
+        assert!(!view.reading);
     }
 
     #[test]
