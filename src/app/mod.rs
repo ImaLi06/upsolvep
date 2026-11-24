@@ -166,4 +166,130 @@ mod tests {
         app.move_cursor(-10);
         assert_eq!(app.cursor, 0);
     }
+
+    /// Names of the listed problems, in list order.
+    fn names(app: &App) -> Vec<&str> {
+        app.problems.iter().map(|p| p.name.as_str()).collect()
+    }
+
+    /// An app listing the problems named in `list` (sorted by name), cursor
+    /// on row 0.
+    fn app_with(list: &[&str]) -> App {
+        let mut app = app();
+        for name in list {
+            assert!(app.save_problem(&problem(&app, name)));
+        }
+        app.cursor = 0;
+        app
+    }
+
+    #[test]
+    fn new_loads_stored_data() {
+        let mut conn = db::open_in_memory().unwrap();
+        let platform_id = db::catalog::platforms(&conn).unwrap()[0].id;
+        let p = Problem {
+            name: "A".into(),
+            url: "https://example.com".into(),
+            platform_id,
+            ..Problem::default()
+        };
+        let problem_id = db::problem::create(&mut conn, &p).unwrap();
+        let note = Note {
+            title: "N".into(),
+            ..Note::default()
+        };
+        let note_id = db::note::create(&mut conn, &note).unwrap();
+        let filter = db::filter::get_default(&conn).unwrap();
+        let filter_id = db::filter::save_as(&mut conn, &filter, "Mine").unwrap();
+
+        let app = App::new(conn).unwrap();
+        assert_eq!(app.problems.len(), 1);
+        assert_eq!(app.problems[0].id, problem_id);
+        assert_eq!(app.problem_names[&problem_id], "A");
+        assert_eq!(app.notes.len(), 1);
+        assert_eq!(app.notes[0].id, note_id);
+        assert_eq!(app.saved_filters.len(), 1);
+        assert_eq!(app.saved_filters[0].id, filter_id);
+        assert_eq!((app.cursor, app.note_cursor), (0, 0));
+    }
+
+    #[test]
+    fn problem_names_include_hidden_problems() {
+        let mut app = app();
+        let mut unsolved = app.filter.clone();
+        unsolved.status = crate::model::FilterStatus::Unsolved;
+        app.apply_filter(&unsolved);
+        // Saved while the filter hides it, so the names are rebuilt after.
+        let solved = Problem {
+            solved: true,
+            ..problem(&app, "A")
+        };
+        assert!(app.save_problem(&solved));
+        assert!(app.problems.is_empty());
+        assert_eq!(
+            app.problem_names.values().collect::<Vec<_>>(),
+            ["A"],
+            "the hidden problem is named"
+        );
+    }
+
+    #[test]
+    fn reload_keeps_cursor_on_same_problem() {
+        let mut app = app_with(&["B", "C"]);
+        app.cursor = 1; // C
+        let id = app.selected_id();
+        let a = problem(&app, "A"); // sorts first: C moves to row 2
+        db::problem::create(&mut app.conn, &a).unwrap();
+        app.reload(id);
+        assert_eq!(names(&app), ["A", "B", "C"]);
+        assert_eq!(app.selected().unwrap().name, "C");
+    }
+
+    #[test]
+    fn reload_keeps_row_when_problem_is_gone() {
+        let mut app = app_with(&["A", "B", "C"]);
+        app.cursor = 1; // B
+        let id = app.selected_id();
+        db::problem::delete(&app.conn, id.unwrap()).unwrap();
+        app.reload(id);
+        assert_eq!(app.cursor, 1);
+        assert_eq!(app.selected().unwrap().name, "C");
+    }
+
+    #[test]
+    fn reload_clamps_cursor_to_shorter_list() {
+        let mut app = app_with(&["A", "B", "C"]);
+        app.cursor = 2; // C, the last row
+        let id = app.selected_id();
+        db::problem::delete(&app.conn, id.unwrap()).unwrap();
+        app.reload(id);
+        assert_eq!(app.cursor, 1);
+        assert_eq!(app.selected().unwrap().name, "B");
+    }
+
+    #[test]
+    fn reload_of_empty_list_puts_cursor_at_zero() {
+        let mut app = app_with(&["A", "B"]);
+        app.cursor = 1;
+        for p in app.problems.clone() {
+            db::problem::delete(&app.conn, p.id).unwrap();
+        }
+        app.reload(None);
+        assert!(app.problems.is_empty());
+        assert_eq!(app.cursor, 0);
+        assert!(app.selected().is_none());
+    }
+
+    #[test]
+    fn failed_reload_keeps_old_list_and_reports() {
+        let mut app = app_with(&["A", "B"]);
+        app.cursor = 1;
+        // Break the next load: the problem table is gone.
+        app.conn.execute_batch("DROP TABLE problem").unwrap();
+        app.reload(None);
+        assert_eq!(names(&app), ["A", "B"]);
+        assert_eq!(app.cursor, 1);
+        // The wording changes in R4; only check that it is reported.
+        assert!(app.message.starts_with("Cannot load problems"));
+    }
 }
