@@ -38,7 +38,7 @@ use super::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
 use super::{Screen, external, header, is_cancel, keybar, markdown, read_key};
 use crate::app::App;
 use crate::error::Result;
-use crate::model::{Id, IdSet, Note, Problem, Topic, find};
+use crate::model::{Id, IdSet, Note, NoteFields, Problem, Topic, find};
 
 const MIN_COLS: u16 = 40;
 const MIN_ROWS: u16 = 10;
@@ -120,9 +120,11 @@ enum Step {
 }
 
 struct NoteEditor {
-    /// The note as it was opened: what is saved over (id) and what the
-    /// fields are compared with to find changes.
-    original: Note,
+    /// The note being edited; `None` for a new one.
+    id: Option<Id<Note>>,
+    /// The fields as they were opened, compared with the edited ones to find
+    /// changes.
+    original: NoteFields,
     title: TextInput,
     topic_ids: IdSet<Topic>,
     problem_ids: IdSet<Problem>,
@@ -140,15 +142,19 @@ struct NoteEditor {
 
 impl NoteEditor {
     fn new(existing: Option<Note>) -> Self {
-        let original = existing.unwrap_or_default();
+        let (id, original) = match existing {
+            Some(n) => (Some(n.id), n.fields),
+            None => (None, NoteFields::default()),
+        };
         let body = body_area(&original.body);
         // A new note starts on the title; an existing one on the body.
-        let focus = if original.id == Id::default() {
+        let focus = if id.is_none() {
             Focus::Title
         } else {
             Focus::Body
         };
         NoteEditor {
+            id,
             title: TextInput::new(&original.title),
             topic_ids: original.topic_ids.clone(),
             problem_ids: original.problem_ids.clone(),
@@ -197,25 +203,24 @@ impl NoteEditor {
             || self.body_text() != self.original.body
     }
 
-    /// The note to store: the original with the edited fields.
-    fn note(&self) -> Note {
-        Note {
+    /// The fields to store, as edited.
+    fn fields(&self) -> NoteFields {
+        NoteFields {
             title: self.title.text().trim().to_string(),
             body: self.body_text(),
             topic_ids: self.topic_ids.clone(),
             problem_ids: self.problem_ids.clone(),
-            ..self.original.clone()
         }
     }
 
     fn save(&mut self, app: &mut App) -> bool {
-        let n = self.note();
-        if n.title.is_empty() {
+        let fields = self.fields();
+        if fields.title.is_empty() {
             app.message = "The title cannot be empty".into();
             self.focus = Focus::Title;
             return false;
         }
-        app.save_note(&n)
+        app.save_note(self.id, &fields)
     }
 
     fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Step {
@@ -326,7 +331,7 @@ impl NoteEditor {
         ])
         .areas(area);
 
-        let new = self.original.id == Id::default();
+        let new = self.id.is_none();
         let summary = if self.changed() { "unsaved" } else { "" };
         header::draw(frame, top, Screen::Notes, summary);
 
@@ -583,8 +588,8 @@ mod tests {
             Step::Close { saved: true }
         );
         let n = app.selected_note().unwrap();
-        assert_eq!(n.title, "Segment tree");
-        assert_eq!(n.body, "# Lazy\npush down");
+        assert_eq!(n.fields.title, "Segment tree");
+        assert_eq!(n.fields.body, "# Lazy\npush down");
     }
 
     #[test]
@@ -620,12 +625,12 @@ mod tests {
     #[test]
     fn edit_an_existing_note() {
         let mut app = app();
-        let n = Note {
+        let n = NoteFields {
             title: "Graphs".into(),
             body: "BFS\nDFS".into(),
-            ..Note::default()
+            ..NoteFields::default()
         };
-        assert!(app.save_note(&n));
+        assert!(app.save_note(None, &n));
         let stored = app.selected_note().unwrap().clone();
 
         let mut ed = NoteEditor::new(Some(stored.clone()));
@@ -642,19 +647,17 @@ mod tests {
 
         let got = app.selected_note().unwrap();
         assert_eq!(got.id, stored.id);
-        assert_eq!(got.body, "BFS!\nDFS", "the cursor starts on the first line");
+        assert_eq!(
+            got.fields.body, "BFS!\nDFS",
+            "the cursor starts on the first line"
+        );
         assert_eq!(app.notes.len(), 1);
     }
 
     #[test]
     fn moving_between_title_and_body() {
         let mut app = app();
-        let mut ed = NoteEditor::new(Some(Note {
-            id: Id::new(1),
-            title: "T".into(),
-            body: "a\nb".into(),
-            ..Note::default()
-        }));
+        let mut ed = NoteEditor::new(Some(Note::fake("T", "a\nb")));
         // Tab in the body indents instead of leaving it.
         ed.handle_key(&mut app, key(KeyCode::Tab));
         assert_eq!(ed.focus, Focus::Body);
@@ -682,12 +685,7 @@ mod tests {
     #[test]
     fn keeps_the_body_exactly() {
         // A final newline and blank lines survive a round trip.
-        let ed = NoteEditor::new(Some(Note {
-            id: Id::new(1),
-            title: "T".into(),
-            body: "a\n\nb\n".into(),
-            ..Note::default()
-        }));
+        let ed = NoteEditor::new(Some(Note::fake("T", "a\n\nb\n")));
         assert_eq!(ed.body_text(), "a\n\nb\n");
         assert!(!ed.changed());
     }
@@ -721,12 +719,7 @@ mod tests {
     #[test]
     fn long_lines_wrap() {
         let app = app();
-        let mut ed = NoteEditor::new(Some(Note {
-            id: Id::new(1),
-            title: "T".into(),
-            body: "word ".repeat(20),
-            ..Note::default()
-        }));
+        let mut ed = NoteEditor::new(Some(Note::fake("T", &"word ".repeat(20))));
         let screen = render(&mut ed, &app, 40, 12);
         println!("{screen}");
         let rows = screen.lines().filter(|l| l.contains("word")).count();
@@ -763,8 +756,11 @@ mod tests {
         );
 
         let n = app.selected_note().unwrap().clone();
-        assert_eq!(n.topic_ids.iter().collect::<Vec<_>>(), [topic_id]);
-        assert_eq!(n.problem_ids.iter().collect::<Vec<_>>(), [problem_id]);
+        assert_eq!(n.fields.topic_ids.iter().collect::<Vec<_>>(), [topic_id]);
+        assert_eq!(
+            n.fields.problem_ids.iter().collect::<Vec<_>>(),
+            [problem_id]
+        );
 
         // Reopened: no changes until a link changes.
         let mut ed = NoteEditor::new(Some(n));
@@ -828,12 +824,7 @@ mod tests {
     #[test]
     fn wide_shows_a_live_preview() {
         let mut app = app();
-        let mut ed = NoteEditor::new(Some(Note {
-            id: Id::new(1),
-            title: "T".into(),
-            body: "## Lazy\n- push down".into(),
-            ..Note::default()
-        }));
+        let mut ed = NoteEditor::new(Some(Note::fake("T", "## Lazy\n- push down")));
         let screen = render(&mut ed, &app, 130, 14);
         println!("{screen}");
         assert!(screen.contains("- push down"), "the text being edited");
@@ -854,12 +845,7 @@ mod tests {
     #[test]
     fn narrow_switches_between_body_and_preview() {
         let mut app = app();
-        let mut ed = NoteEditor::new(Some(Note {
-            id: Id::new(1),
-            title: "T".into(),
-            body: "- push down".into(),
-            ..Note::default()
-        }));
+        let mut ed = NoteEditor::new(Some(Note::fake("T", "- push down")));
         let screen = render(&mut ed, &app, 60, 14);
         assert!(screen.contains("- push down") && !screen.contains("• push down"));
 
@@ -880,12 +866,7 @@ mod tests {
     fn side_preview_follows_the_cursor() {
         let app = app();
         let body: Vec<String> = (1..=60).map(|i| format!("line {i}")).collect();
-        let mut ed = NoteEditor::new(Some(Note {
-            id: Id::new(1),
-            title: "T".into(),
-            body: body.join("\n"),
-            ..Note::default()
-        }));
+        let mut ed = NoteEditor::new(Some(Note::fake("T", &body.join("\n"))));
         let screen = render(&mut ed, &app, 130, 20);
         assert!(!screen.contains("line 60"));
         ed.body.move_cursor(ratatui_textarea::CursorMove::Bottom);
@@ -908,12 +889,7 @@ mod tests {
     #[test]
     fn the_edited_body_replaces_the_old_one() {
         let mut app = app();
-        let mut ed = NoteEditor::new(Some(Note {
-            id: Id::new(1),
-            title: "T".into(),
-            body: "one\ntwo\nthree".into(),
-            ..Note::default()
-        }));
+        let mut ed = NoteEditor::new(Some(Note::fake("T", "one\ntwo\nthree")));
         ed.handle_key(&mut app, key(KeyCode::Down));
         ed.handle_key(&mut app, key(KeyCode::Down)); // on "three"
 

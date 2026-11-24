@@ -146,21 +146,13 @@ mod tests {
 
     fn long_note() -> Note {
         let body: Vec<String> = (1..=40).map(|i| format!("line {i}")).collect();
-        Note {
-            title: "Segment tree".into(),
-            body: body.join("\n"),
-            ..Note::default()
-        }
+        Note::fake("Segment tree", &body.join("\n"))
     }
 
     #[test]
     fn shows_the_note_with_hints() {
         let app = App::new(db::open_in_memory().unwrap()).unwrap();
-        let note = Note {
-            title: "Segment tree".into(),
-            body: "Push the pending update down.".into(),
-            ..Note::default()
-        };
+        let note = Note::fake("Segment tree", "Push the pending update down.");
         let screen = render(&mut NotePopup::default(), &app, &note, 24);
         println!("{screen}");
         assert!(screen.contains("╭─ Note "));

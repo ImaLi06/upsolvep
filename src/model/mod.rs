@@ -19,7 +19,7 @@ pub use contest::{Contest, ContestFields};
 pub use filter::{CategoryTick, Filter, FilterStatus};
 pub use id::Id;
 pub use id_set::IdSet;
-pub use note::Note;
+pub use note::{Note, NoteFields};
 pub use problem::{Problem, ProblemFields};
 
 /// Anything identified by a database id.

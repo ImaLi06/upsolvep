@@ -134,7 +134,7 @@ impl NotesView {
                 title_style = title_style.add_modifier(Modifier::BOLD);
             }
             Row::new([
-                Cell::from(fit(&n.title, title_cols)).style(title_style),
+                Cell::from(fit(&n.fields.title, title_cols)).style(title_style),
                 Cell::from(time::date(n.updated_at)).style(fg(DIM)),
             ])
         });
@@ -284,7 +284,7 @@ impl NotesView {
                 let Some(n) = app.selected_note() else {
                     return Ok(());
                 };
-                let question = format!("Delete \"{}\"?", n.title);
+                let question = format!("Delete \"{}\"?", n.fields.title);
                 let yes =
                     popup::confirm(terminal, |f| self.draw(f, app), "Delete note", &question)?;
                 if yes {
@@ -311,16 +311,19 @@ impl NotesView {
 pub(super) fn note_lines(app: &App, n: &Note, width: usize) -> Rendered {
     let plain =
         |text: String, style: Style| wrap_spans(&[Span::styled(text, style)], width, &[], &[]);
-    let mut lines = plain(n.title.clone(), Style::new().add_modifier(Modifier::BOLD));
+    let mut lines = plain(
+        n.fields.title.clone(),
+        Style::new().add_modifier(Modifier::BOLD),
+    );
     lines.extend(plain(dates(n), fg(DIM)));
     lines.push(Line::raw(""));
     lines.extend(links_lines("Topics", topic_names(app, n), width));
     lines.extend(links_lines("Problems", problem_names(app, n), width));
-    if n.body.trim().is_empty() {
+    if n.fields.body.trim().is_empty() {
         return Rendered::below(lines, Rendered::default());
     }
     lines.push(Line::raw(""));
-    Rendered::below(lines, markdown::render(&n.body, width))
+    Rendered::below(lines, markdown::render(&n.fields.body, width))
 }
 
 /// "edited 2026-11-17 14:32 · created 2026-11-10", or only "created ..."
@@ -350,7 +353,8 @@ fn links_lines(label: &str, names: Vec<String>, width: usize) -> Vec<Line<'stati
 }
 
 fn topic_names(app: &App, n: &Note) -> Vec<String> {
-    n.topic_ids
+    n.fields
+        .topic_ids
         .iter()
         .filter_map(|id| find(&app.topics, id))
         .map(|t| t.name.clone())
@@ -358,7 +362,8 @@ fn topic_names(app: &App, n: &Note) -> Vec<String> {
 }
 
 fn problem_names(app: &App, n: &Note) -> Vec<String> {
-    n.problem_ids
+    n.fields
+        .problem_ids
         .iter()
         .filter_map(|id| app.problem_names.get(&id).cloned())
         .collect()
@@ -371,7 +376,7 @@ mod tests {
 
     use super::*;
     use crate::db;
-    use crate::model::ProblemFields;
+    use crate::model::{NoteFields, ProblemFields};
 
     /// An app with one problem and two notes, listed "Segment tree" (body,
     /// a topic and the problem) then "Empty"; the cursor on the first.
@@ -385,17 +390,22 @@ mod tests {
         let problem_id = app.selected().unwrap().id;
         let topic = app.topics[0].clone();
 
-        assert!(app.save_note(&Note {
-            title: "Empty".into(),
-            ..Note::default()
-        }));
-        assert!(app.save_note(&Note {
-            title: "Segment tree".into(),
-            body: "# Lazy propagation\nPush the pending update down.".into(),
-            topic_ids: [topic.id].into_iter().collect(),
-            problem_ids: [problem_id].into_iter().collect(),
-            ..Note::default()
-        }));
+        assert!(app.save_note(
+            None,
+            &NoteFields {
+                title: "Empty".into(),
+                ..NoteFields::default()
+            }
+        ));
+        assert!(app.save_note(
+            None,
+            &NoteFields {
+                title: "Segment tree".into(),
+                body: "# Lazy propagation\nPush the pending update down.".into(),
+                topic_ids: [topic.id].into_iter().collect(),
+                problem_ids: [problem_id].into_iter().collect(),
+            }
+        ));
         app.note_cursor = 0;
         app
     }
@@ -513,7 +523,7 @@ mod tests {
         render(&mut view, &app, 100, 16);
 
         view.handle_key(&mut app, key(KeyCode::Char('j')));
-        assert_eq!(app.selected_note().unwrap().title, "Empty");
+        assert_eq!(app.selected_note().unwrap().fields.title, "Empty");
         view.handle_key(&mut app, key(KeyCode::Char('g')));
         assert_eq!(app.note_cursor, 0);
 
@@ -535,12 +545,19 @@ mod tests {
     fn app_with_long_note() -> App {
         let mut app = app();
         let body: Vec<String> = (1..=40).map(|i| format!("line {i}")).collect();
-        assert!(app.save_note(&Note {
-            title: "Long".into(),
-            body: body.join("\n"),
-            ..Note::default()
-        }));
-        app.note_cursor = app.notes.iter().position(|n| n.title == "Long").unwrap();
+        assert!(app.save_note(
+            None,
+            &NoteFields {
+                title: "Long".into(),
+                body: body.join("\n"),
+                ..NoteFields::default()
+            }
+        ));
+        app.note_cursor = app
+            .notes
+            .iter()
+            .position(|n| n.fields.title == "Long")
+            .unwrap();
         app
     }
 
@@ -561,7 +578,7 @@ mod tests {
 
         // On the list, j moves to the next note and nothing scrolls.
         view.handle_key(&mut app, key(KeyCode::Char('j')));
-        assert_ne!(app.selected_note().unwrap().title, "Long");
+        assert_ne!(app.selected_note().unwrap().fields.title, "Long");
         view.handle_key(&mut app, key(KeyCode::Char('k')));
 
         view.handle_key(&mut app, key(KeyCode::Enter));

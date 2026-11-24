@@ -15,7 +15,7 @@ use rusqlite::{Connection, Row, params};
 
 use super::links::Links;
 use crate::error::{Entity, Error, Result};
-use crate::model::{Id, Note, Problem, Topic};
+use crate::model::{Id, IdSet, Note, NoteFields, Problem, Topic};
 
 const TOPICS: Links<Note, Topic> = Links {
     insert_sql: "INSERT INTO note_topic (note_id, topic_id) VALUES (?1, ?2)",
@@ -38,11 +38,14 @@ const COLUMNS: &str = "id, title, body, created_at, updated_at";
 fn read_row(row: &Row) -> rusqlite::Result<Note> {
     Ok(Note {
         id: row.get(0)?,
-        title: row.get(1)?,
-        body: row.get(2)?,
         created_at: timestamp(row, 3)?,
         updated_at: timestamp(row, 4)?,
-        ..Note::default()
+        fields: NoteFields {
+            title: row.get(1)?,
+            body: row.get(2)?,
+            topic_ids: IdSet::new(),
+            problem_ids: IdSet::new(),
+        },
     })
 }
 
@@ -59,14 +62,14 @@ fn timestamp(row: &Row, i: usize) -> rusqlite::Result<Timestamp> {
 
 /// Fill in the links of a note read with `read_row`.
 fn load_links(conn: &Connection, n: &mut Note) -> Result<()> {
-    n.topic_ids = TOPICS.load(conn, n.id)?;
-    n.problem_ids = PROBLEMS.load(conn, n.id)?;
+    n.fields.topic_ids = TOPICS.load(conn, n.id)?;
+    n.fields.problem_ids = PROBLEMS.load(conn, n.id)?;
     Ok(())
 }
 
-/// Insert `n` and its links, all or nothing. Its id and timestamps are
-/// ignored (both timestamps become "now"); returns the new id.
-pub fn create(conn: &mut Connection, n: &Note) -> Result<Id<Note>> {
+/// Insert a note with fields `n` and its links, all or nothing. Both
+/// timestamps become "now". Returns the new id.
+pub fn create(conn: &mut Connection, n: &NoteFields) -> Result<Id<Note>> {
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO note (title, body, created_at, updated_at)
@@ -99,14 +102,17 @@ pub fn load(conn: &Connection) -> Result<Vec<Note>> {
     Ok(notes)
 }
 
-/// Overwrite note `n.id` with the title, body and links of `n`, all or
+/// Overwrite note `id` with the title, body and links of `n`, all or
 /// nothing. `updated_at` becomes "now"; `created_at` is kept.
-pub fn update(conn: &mut Connection, n: &Note) -> Result<()> {
+///
+/// Takes the id and the fields, not a whole `Note`: its timestamps are set
+/// by the database, so the caller has nothing to say about them.
+pub fn update(conn: &mut Connection, id: Id<Note>, n: &NoteFields) -> Result<()> {
     let tx = conn.transaction()?;
     let changed = tx
         .execute(
             "UPDATE note SET title = ?1, body = ?2, updated_at = unixepoch() WHERE id = ?3",
-            params![n.title, n.body, n.id],
+            params![n.title, n.body, id],
         )
         .map_err(Error::on(Entity::Note))?;
     if changed == 0 {
@@ -115,10 +121,10 @@ pub fn update(conn: &mut Connection, n: &Note) -> Result<()> {
         });
     }
     TOPICS
-        .replace(&tx, n.id, &n.topic_ids)
+        .replace(&tx, id, &n.topic_ids)
         .map_err(Error::on(Entity::Note))?;
     PROBLEMS
-        .replace(&tx, n.id, &n.problem_ids)
+        .replace(&tx, id, &n.problem_ids)
         .map_err(Error::on(Entity::Note))?;
     tx.commit()?;
     Ok(())
@@ -182,13 +188,12 @@ mod tests {
 
     impl Setup {
         /// A note linked to topics b, a (in that order) and to the problem.
-        fn linked_note(&self, title: &str) -> Note {
-            Note {
+        fn linked_note(&self, title: &str) -> NoteFields {
+            NoteFields {
                 title: title.into(),
                 body: "Range sum: $\\sum_{i=l}^{r} a_i$".into(),
                 topic_ids: [self.topic_b, self.topic_a].into_iter().collect(),
                 problem_ids: [self.problem].into_iter().collect(),
-                ..Note::default()
             }
         }
 
@@ -220,10 +225,17 @@ mod tests {
 
         let got = get(&s.conn, id).unwrap();
         assert_eq!(got.id, id);
-        assert_eq!(got.title, "Segment tree");
-        assert_eq!(got.body, n.body, "Markdown and LaTeX stored as typed");
-        assert_eq!(ids(&got.topic_ids), [s.topic_b, s.topic_a], "order kept");
-        assert_eq!(ids(&got.problem_ids), [s.problem]);
+        assert_eq!(got.fields.title, "Segment tree");
+        assert_eq!(
+            got.fields.body, n.body,
+            "Markdown and LaTeX stored as typed"
+        );
+        assert_eq!(
+            ids(&got.fields.topic_ids),
+            [s.topic_b, s.topic_a],
+            "order kept"
+        );
+        assert_eq!(ids(&got.fields.problem_ids), [s.problem]);
         assert_eq!(got.created_at, got.updated_at);
         assert!(
             (s.now() - got.created_at.as_second()).abs() <= 1,
@@ -234,13 +246,17 @@ mod tests {
     #[test]
     fn a_note_needs_no_links() {
         let mut s = setup();
-        let n = Note {
+        let n = NoteFields {
             title: "Loose idea".into(),
-            ..Note::default()
+            ..NoteFields::default()
         };
         let id = create(&mut s.conn, &n).unwrap();
         let got = get(&s.conn, id).unwrap();
-        assert!(got.body.is_empty() && got.topic_ids.is_empty() && got.problem_ids.is_empty());
+        assert!(
+            got.fields.body.is_empty()
+                && got.fields.topic_ids.is_empty()
+                && got.fields.problem_ids.is_empty()
+        );
     }
 
     #[test]
@@ -293,19 +309,19 @@ mod tests {
             .unwrap();
 
         let mut n = get(&s.conn, id).unwrap();
-        n.title = "New".into();
-        n.body = "# Lazy propagation".into();
-        n.topic_ids.remove(s.topic_b);
-        n.problem_ids = IdSet::new();
-        update(&mut s.conn, &n).unwrap();
+        n.fields.title = "New".into();
+        n.fields.body = "# Lazy propagation".into();
+        n.fields.topic_ids.remove(s.topic_b);
+        n.fields.problem_ids = IdSet::new();
+        update(&mut s.conn, id, &n.fields).unwrap();
 
         let got = get(&s.conn, id).unwrap();
         assert_eq!(
-            (got.title.as_str(), got.body.as_str()),
+            (got.fields.title.as_str(), got.fields.body.as_str()),
             ("New", "# Lazy propagation")
         );
-        assert_eq!(ids(&got.topic_ids), [s.topic_a]);
-        assert!(got.problem_ids.is_empty());
+        assert_eq!(ids(&got.fields.topic_ids), [s.topic_a]);
+        assert!(got.fields.problem_ids.is_empty());
         assert_eq!(got.created_at.as_second(), 1000, "created_at is kept");
         assert!(got.updated_at.as_second() > 1000, "updated_at is now");
     }
@@ -313,14 +329,13 @@ mod tests {
     #[test]
     fn update_missing_and_update_is_atomic() {
         let mut s = setup();
-        let ghost = Note {
-            id: unknown(),
+        let ghost = NoteFields {
             title: "Ghost".into(),
             topic_ids: [s.topic_a].into_iter().collect(),
-            ..Note::default()
+            ..NoteFields::default()
         };
         assert!(matches!(
-            update(&mut s.conn, &ghost),
+            update(&mut s.conn, unknown(), &ghost),
             Err(Error::NotFound {
                 entity: Entity::Note
             })
@@ -329,9 +344,9 @@ mod tests {
 
         let id = s.create_linked("Original");
         let mut n = get(&s.conn, id).unwrap();
-        n.title = "Changed".into();
-        n.problem_ids.insert(unknown());
-        let err = update(&mut s.conn, &n).unwrap_err();
+        n.fields.title = "Changed".into();
+        n.fields.problem_ids.insert(unknown());
+        let err = update(&mut s.conn, id, &n.fields).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -344,8 +359,8 @@ mod tests {
         );
 
         let got = get(&s.conn, id).unwrap();
-        assert_eq!(got.title, "Original");
-        assert_eq!(ids(&got.problem_ids), [s.problem]);
+        assert_eq!(got.fields.title, "Original");
+        assert_eq!(ids(&got.fields.problem_ids), [s.problem]);
         assert!(s.conn.is_autocommit());
     }
 
@@ -383,17 +398,17 @@ mod tests {
             .unwrap();
 
         let got = get(&s.conn, id).unwrap();
-        assert_eq!(got.title, "Survivor", "the note is still there");
-        assert!(got.problem_ids.is_empty(), "only the link went away");
-        assert_eq!(ids(&got.topic_ids), [s.topic_a]);
+        assert_eq!(got.fields.title, "Survivor", "the note is still there");
+        assert!(got.fields.problem_ids.is_empty(), "only the link went away");
+        assert_eq!(ids(&got.fields.topic_ids), [s.topic_a]);
     }
 
     #[test]
     fn load_most_recent_first() {
         let mut s = setup();
-        let note = |title: &str| Note {
+        let note = |title: &str| NoteFields {
             title: title.into(),
-            ..Note::default()
+            ..NoteFields::default()
         };
         let old = create(&mut s.conn, &note("Old")).unwrap();
         let new = create(&mut s.conn, &note("New")).unwrap();
@@ -408,9 +423,9 @@ mod tests {
         }
 
         let list = load(&s.conn).unwrap();
-        let titles: Vec<_> = list.iter().map(|n| n.title.as_str()).collect();
+        let titles: Vec<_> = list.iter().map(|n| n.fields.title.as_str()).collect();
         assert_eq!(titles, ["New", "Mid", "Old"]);
-        assert_eq!(list[1].topic_ids.len(), 2, "links are loaded");
+        assert_eq!(list[1].fields.topic_ids.len(), 2, "links are loaded");
         assert!(load(&open_in_memory().unwrap()).unwrap().is_empty());
     }
 

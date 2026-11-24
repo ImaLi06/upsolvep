@@ -147,7 +147,7 @@ impl ProblemsView {
         let cols = usize::from(inner.width).saturating_sub(2);
         let items: Vec<ListItem> = notes
             .iter()
-            .map(|n| ListItem::new(format!(" {}", fit(&n.title, cols))))
+            .map(|n| ListItem::new(format!(" {}", fit(&n.fields.title, cols))))
             .collect();
         let list = List::new(items)
             .highlight_style(Style::new().bg(SELECTED_BG).add_modifier(Modifier::BOLD))
@@ -344,7 +344,7 @@ impl ProblemsView {
                         let items: Vec<PickerItem<Note>> = notes
                             .iter()
                             .map(|n| PickerItem {
-                                label: n.title.clone(),
+                                label: n.fields.title.clone(),
                                 id: Some(n.id),
                                 ..Default::default()
                             })
@@ -521,7 +521,7 @@ mod tests {
 
     use super::*;
     use crate::db;
-    use crate::model::{Note, ProblemFields};
+    use crate::model::{NoteFields, ProblemFields};
 
     /// An app with three problems, listed as "Graph walk", "Two Sum"
     /// (solved, two topics) and "Zeta"; the cursor on the first.
@@ -692,12 +692,12 @@ mod tests {
             ("DFS", vec![graph_walk]),
             ("BFS", vec![graph_walk]),
         ] {
-            let n = Note {
+            let n = NoteFields {
                 title: title.into(),
                 problem_ids: ids.into_iter().collect(),
-                ..Note::default()
+                ..NoteFields::default()
             };
-            assert!(app.save_note(&n));
+            assert!(app.save_note(None, &n));
         }
         app
     }
@@ -738,7 +738,12 @@ mod tests {
         press(&mut view, &mut app, KeyCode::Char('j'));
         press(&mut view, &mut app, KeyCode::Char('j')); // already the last
         assert_eq!(app.cursor, 0);
-        let dfs = app.notes.iter().find(|n| n.title == "DFS").unwrap().id;
+        let dfs = app
+            .notes
+            .iter()
+            .find(|n| n.fields.title == "DFS")
+            .unwrap()
+            .id;
         let enter = KeyEvent::from(KeyCode::Enter);
         assert_eq!(view.handle_key(&mut app, enter), Some(Modal::ViewNote(dfs)));
 

@@ -123,7 +123,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::ProblemFields;
+    use crate::model::{NoteFields, ProblemFields};
 
     /// An app on a fresh in-memory database.
     pub(super) fn app() -> App {
@@ -191,9 +191,9 @@ mod tests {
         let platform_id = db::catalog::platforms(&conn).unwrap()[0].id;
         let p = ProblemFields::named("A", platform_id);
         let problem_id = db::problem::create(&mut conn, &p).unwrap();
-        let note = Note {
+        let note = NoteFields {
             title: "N".into(),
-            ..Note::default()
+            ..NoteFields::default()
         };
         let note_id = db::note::create(&mut conn, &note).unwrap();
         let filter = db::filter::get_default(&conn).unwrap();
