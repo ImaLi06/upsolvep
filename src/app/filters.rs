@@ -3,7 +3,7 @@
 use super::{App, Done};
 use crate::db;
 use crate::error::Result;
-use crate::model::{Filter, Id, Selection};
+use crate::model::{Filter, Id, Problem, Selection};
 
 impl App {
     /// Status of the active filter: all -> unsolved -> solved -> all.
@@ -50,12 +50,23 @@ impl App {
         if id == self.filter.id {
             return Ok(());
         }
+        let (filter, problems) = self.load_filter(id)?;
+        self.show_filter(filter, problems);
+        Ok(())
+    }
+
+    /// Filter `id` and its problems, read without changing anything.
+    fn load_filter(&self, id: Id<Filter>) -> Result<(Filter, Vec<Problem>)> {
         let filter = db::filter::get(&self.conn, id)?;
         let problems = db::problem::load(&self.conn, &filter.selection)?;
+        Ok((filter, problems))
+    }
+
+    /// Make `filter` the active one and list `problems`, its problems.
+    fn show_filter(&mut self, filter: Filter, problems: Vec<Problem>) {
         let keep_id = self.selected_id();
         self.filter = filter;
         self.set_problems(problems, keep_id);
-        Ok(())
     }
 
     /// Save selection `s` as a new saved filter called `name` and return
@@ -75,25 +86,30 @@ impl App {
     }
 
     /// Delete saved filter `id`. If it was active, the default becomes
-    /// active again. If the default cannot be loaded, the deleted filter
-    /// stays active and `stale` says why; saving its selection then returns
-    /// `NotFound` until another filter is activated.
+    /// active again.
     ///
     /// # Errors
     ///
     /// - `Error::DefaultFilter` if `id` is the default filter.
     /// - `Error::NotFound` if no filter has id `id`.
-    /// - `Error::Db` for any other database failure.
+    /// - `Error::Db` if it is active and the default filter or its problems
+    ///   cannot be loaded (then it is not deleted), or for any other
+    ///   database failure.
     ///
     /// On error nothing changes.
     pub fn delete_saved_filter(&mut self, id: Id<Filter>) -> Result<Done> {
-        db::filter::delete(&self.conn, id)?;
-        let back_to_default = if self.filter.id == id {
-            self.activate_filter(self.default_filter_id)
+        // Load what replaces it before deleting: the active filter must
+        // never be one that no longer exists.
+        let replacement = if self.filter.id == id && !self.filter.is_default {
+            Some(self.load_filter(self.default_filter_id)?)
         } else {
-            Ok(())
+            None
         };
-        Ok(Done::new((), [back_to_default, self.reload_saved()]))
+        db::filter::delete(&self.conn, id)?;
+        if let Some((filter, problems)) = replacement {
+            self.show_filter(filter, problems);
+        }
+        Ok(Done::new((), [self.reload_saved()]))
     }
 
     /// Reload the list of saved filters (after one is created or deleted).
@@ -266,18 +282,38 @@ mod tests {
     }
 
     #[test]
-    fn deleting_active_filter_reports_a_failed_switch() {
+    fn deleting_active_filter_keeps_it_if_the_default_cannot_load() {
         let mut app = app();
         let id = app
             .save_filter_as(&Selection::default(), "Mine")
             .unwrap()
             .value;
+        app.save_problem(None, &problem(&app, "A")).unwrap().fresh();
         app.activate_filter(id).unwrap();
+        let (filter, problems) = (app.filter.clone(), app.problems.clone());
         app.conn.execute_batch("DROP TABLE problem").unwrap();
 
-        let done = app.delete_saved_filter(id).unwrap();
-        assert!(matches!(done.stale, Some(Error::Db(_))));
-        // Deleted, and the saved list was still reloaded.
+        let err = app.delete_saved_filter(id).unwrap_err();
+        assert!(matches!(err, Error::Db(_)), "{err:?}");
+        assert_eq!(app.filter, filter, "still active");
+        assert_eq!(app.problems, problems);
+        assert_eq!(app.saved_filters.len(), 1);
+        assert!(db::filter::get(&app.conn, id).is_ok(), "not deleted");
+        assert!(app.conn.is_autocommit());
+    }
+
+    #[test]
+    fn deleting_an_inactive_filter_keeps_the_active_one() {
+        let mut app = app();
+        let id = app
+            .save_filter_as(&Selection::default(), "Mine")
+            .unwrap()
+            .value;
+        app.cycle_status().unwrap().fresh(); // the default is active, edited
+        let active = app.filter.clone();
+
+        app.delete_saved_filter(id).unwrap().fresh();
+        assert_eq!(app.filter, active);
         assert!(app.saved_filters.is_empty());
     }
 }

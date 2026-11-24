@@ -684,6 +684,26 @@ mod tests {
     }
 
     #[test]
+    fn delete_of_the_active_filter_that_cannot_switch_keeps_everything() {
+        let mut app = app();
+        app.save_filter_as(&Selection::default(), "Mine")
+            .unwrap()
+            .fresh();
+        let mut fv = FilterView::new(&app);
+        fv.handle_key(&mut app, key(KeyCode::Tab));
+        fv.handle_key(&mut app, key(KeyCode::Down));
+        fv.handle_key(&mut app, key(KeyCode::Enter)); // activate "Mine"
+        fv.work.status = FilterStatus::Solved; // an edit not stored yet
+        app.default_filter_id = db::testing::unknown(); // the default cannot load
+
+        fv.delete_selected(&mut app); // what `run` does after "y"
+        assert_eq!(app.filter.name, "Mine", "still active");
+        assert_eq!(fv.saved, 1, "the cursor stays");
+        assert_eq!(fv.work.status, FilterStatus::Solved, "the edit is kept");
+        assert!(app.message.starts_with("Cannot delete the filter: "));
+    }
+
+    #[test]
     fn x_deletes_saved_filters_but_never_the_default() {
         let mut app = app();
         app.save_filter_as(&Selection::default(), "Tmp")

@@ -24,9 +24,8 @@ use crate::model::{Category, Contest, Filter, Id, Note, Platform, Problem, Topic
 /// What an action that wrote to the database returns: its `value`, and the
 /// error of a reload that failed after the write.
 ///
-/// The write is kept either way. With `stale` set, part of the state still
-/// shows the data from before it (a list, or the active filter: see
-/// [`App::delete_saved_filter`]); the UI must report it, not hide it.
+/// The write is kept either way. With `stale` set, a list still shows the
+/// data from before it; the UI must report it, not hide it.
 #[derive(Debug)]
 #[must_use]
 pub struct Done<T = ()> {

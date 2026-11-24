@@ -351,6 +351,9 @@ aside and replace the state only after the write succeeded.
 `activate_filter` writes nothing: it loads the filter and its problems, and
 replaces both only if both loaded. `apply_filter` writes nothing if the
 selection did not change.
+`delete_saved_filter` on the active filter loads the default and its
+problems first, and deletes nothing if they cannot be loaded, so the
+active filter is never one that no longer exists.
 
 `App` knows nothing about the screen: the list's scroll position belongs to
 the UI.
