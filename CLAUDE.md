@@ -66,7 +66,9 @@ shared and belong to no layer. Details (module map, rendering, keys) are in
 - Ids are typed (`Id<T>`, `IdSet<T>`): an id of one entity never fits where
   another is expected.
 - What the user edits is separate from what is stored: a fields type (no id) for
-  create and forms, the stored type (id + fields) for loads and updates. No `id == 0`.
+  create and forms, the stored type (id + fields) for loads and updates; an update
+  takes only id + fields when the database sets the rest (a note's times). No
+  `id == 0`.
 - Storage details (column values, `ToSql` / `FromSql`, enum discriminants) live in
   `db/`, not here.
 - No validation that duplicates the schema (empty names, uniqueness): the schema
