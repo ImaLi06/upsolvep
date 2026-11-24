@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::app::App;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::model::{Contest, ContestFields, Id, IdSet, Platform, Problem, ProblemFields, find};
 use crate::ui::message::{self, Action, Message};
 use crate::ui::render::text::fit;
@@ -210,12 +210,11 @@ impl ProblemForm {
     fn save(&mut self, app: &mut App, message: &mut Message) -> bool {
         self.p.name = self.name.text();
         self.p.url = self.url.text();
-        if self.p.name.is_empty() {
-            message.error("The name cannot be empty".into());
-            self.field = Field::Name;
-            return false;
-        }
         let result = app.save_problem(self.id, &self.p);
+        // The schema rejects an empty name: show the field to fix.
+        if matches!(result, Err(Error::EmptyField { .. })) {
+            self.field = Field::Name;
+        }
         let Some(saved) = message::report(message, Action::SaveProblem, result) else {
             return false;
         };
@@ -523,11 +522,6 @@ impl ContestForm {
 
     fn save(&mut self, app: &mut App, message: &mut Message) -> ContestStep {
         let name = self.fields[C_NAME].text();
-        if name.is_empty() {
-            message.error("The contest name cannot be empty".into());
-            self.field = C_NAME;
-            return ContestStep::Stay;
-        }
         let Some(year) = parse_year(&self.fields[C_YEAR].text()) else {
             message.error("The year must be a number like 2024".into());
             self.field = C_YEAR;
@@ -540,6 +534,10 @@ impl ContestForm {
             url: (!url.is_empty()).then_some(url), // empty: no official page
         };
         let result = app.create_contest(&contest);
+        // The schema rejects an empty name: show the field to fix.
+        if matches!(result, Err(Error::EmptyField { .. })) {
+            self.field = C_NAME;
+        }
         match message::report(message, Action::CreateContest, result) {
             Some(id) => ContestStep::Done(Some(id)),
             None => ContestStep::Stay, // the message says why
@@ -674,7 +672,10 @@ mod tests {
             form.handle_key(&mut app, &mut message, ctrl_s()),
             Step::Stay
         );
-        assert_eq!(message.text(), "The name cannot be empty");
+        assert_eq!(
+            message.text(),
+            "Cannot save the problem: the problem name is empty"
+        );
         assert_eq!(message.kind(), Some(Kind::Error));
         assert_eq!(form.field, Field::Name, "focus goes to the name");
         assert!(app.problems.is_empty());
@@ -784,17 +785,25 @@ mod tests {
         let mut message = Message::default();
         let mut app = app();
         let mut form = ContestForm::default();
+        form.fields[C_YEAR] = TextInput::new("2024");
+        form.field = C_YEAR;
         assert_eq!(
             form.handle_key(&mut app, &mut message, ctrl_s()),
             ContestStep::Stay
         );
-        assert_eq!(message.text(), "The contest name cannot be empty");
+        assert_eq!(
+            message.text(),
+            "Cannot create the contest: the contest name is empty"
+        );
         assert_eq!(message.kind(), Some(Kind::Error));
+        assert_eq!(form.field, C_NAME, "focus goes to the name");
+        assert!(app.contests.is_empty());
 
         for c in "ICPC".chars() {
             form.handle_key(&mut app, &mut message, key(KeyCode::Char(c)));
         }
         form.handle_key(&mut app, &mut message, key(KeyCode::Enter)); // next: year
+        form.fields[C_YEAR] = TextInput::default();
         for c in "20x4".chars() {
             form.handle_key(&mut app, &mut message, key(KeyCode::Char(c)));
         }
@@ -873,7 +882,7 @@ mod tests {
     fn draws_fields_hints_and_message() {
         let app = app();
         let mut message = Message::default();
-        message.error("The name cannot be empty".into());
+        message.error("Some error".into());
         let mut form = ProblemForm::new(&app, None);
         form.field = Field::Platform;
         let text = draw(&mut form, &app, &message);
@@ -882,7 +891,7 @@ mod tests {
         assert!(text.contains("› Platform  ‹ AOJ ›"));
         assert!(text.contains("(←/→)"));
         assert!(text.contains("  Status    ○ unsolved"));
-        assert!(text.contains("The name cannot be empty"));
+        assert!(text.contains("Some error"));
         assert!(text.contains("tab next   enter pick   ^s save   esc cancel"));
     }
 }

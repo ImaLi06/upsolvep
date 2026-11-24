@@ -31,7 +31,7 @@ use ratatui::{DefaultTerminal, Frame};
 use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 
 use crate::app::App;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::model::{Id, IdSet, Note, NoteFields, Problem, Topic, find};
 use crate::ui::message::{self, Action, Message};
 use crate::ui::render::markdown;
@@ -224,13 +224,11 @@ impl NoteEditor {
     /// Store the note. On error the message says why and the editor keeps
     /// the text.
     fn save(&mut self, app: &mut App, message: &mut Message) -> bool {
-        let fields = self.fields();
-        if fields.title.is_empty() {
-            message.error("The title cannot be empty".into());
+        let result = app.save_note(self.id, &self.fields());
+        // The schema rejects an empty title: show the field to fix.
+        if matches!(result, Err(Error::EmptyField { .. })) {
             self.focus = Focus::Title;
-            return false;
         }
-        let result = app.save_note(self.id, &fields);
         message::report(message, Action::SaveNote, result).is_some()
     }
 
@@ -620,8 +618,12 @@ mod tests {
         type_text(&mut ed, &mut app, &mut message, "text");
 
         assert_eq!(ed.handle_key(&mut app, &mut message, ctrl('s')), Step::Stay);
-        assert_eq!(message.text(), "The title cannot be empty");
+        assert_eq!(
+            message.text(),
+            "Cannot save the note: the note title is empty"
+        );
         assert_eq!(ed.focus, Focus::Title, "back to the field to fix");
+        assert_eq!(ed.body_text(), "text", "the text is kept");
         assert!(app.notes.is_empty());
     }
 
