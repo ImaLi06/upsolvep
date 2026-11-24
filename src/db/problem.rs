@@ -69,7 +69,7 @@ pub fn create(conn: &mut Connection, p: &ProblemFields) -> Result<Id<Problem>> {
 /// # Errors
 ///
 /// `Error::Db` if the query fails.
-pub fn names(conn: &Connection) -> Result<HashMap<Id<Problem>, String>> {
+pub fn load_names(conn: &Connection) -> Result<HashMap<Id<Problem>, String>> {
     let mut st = conn.prepare("SELECT id, name FROM problem")?;
     let names = st
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -276,13 +276,13 @@ mod tests {
     #[test]
     fn names_of_every_problem() {
         let mut s = setup();
-        assert!(names(&s.conn).unwrap().is_empty());
+        assert!(load_names(&s.conn).unwrap().is_empty());
         let a = s.create_with_topics("A");
         let mut solved = s.problem("B");
         solved.solved = true;
         let b = create(&mut s.conn, &solved).unwrap();
 
-        let names = names(&s.conn).unwrap();
+        let names = load_names(&s.conn).unwrap();
         assert_eq!(names.len(), 2);
         assert_eq!(names[&a], "A");
         assert_eq!(names[&b], "B");

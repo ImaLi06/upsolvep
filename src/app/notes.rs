@@ -77,7 +77,7 @@ impl App {
     /// are kept and the message is set.
     pub(super) fn reload_notes(&mut self, keep_id: Option<Id<Note>>) {
         let fresh = db::note::load(&self.conn)
-            .and_then(|notes| Ok((notes, db::problem::names(&self.conn)?)));
+            .and_then(|notes| Ok((notes, db::problem::load_names(&self.conn)?)));
         match fresh {
             Ok((notes, names)) => (self.notes, self.problem_names) = (notes, names),
             Err(e) => return self.report("Cannot load notes", &e),

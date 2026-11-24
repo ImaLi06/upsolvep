@@ -71,7 +71,7 @@ impl App {
             problems: db::problem::load(&conn, &filter.selection)?,
             filter,
             cursor: 0,
-            problem_names: db::problem::names(&conn)?,
+            problem_names: db::problem::load_names(&conn)?,
             notes: db::note::load(&conn)?,
             note_cursor: 0,
             message: String::new(),
