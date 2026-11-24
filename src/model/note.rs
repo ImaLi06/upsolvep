@@ -1,5 +1,7 @@
 //! Notes, written by the user.
 
+use jiff::Timestamp;
+
 use super::{HasId, Id, IdSet, Problem, Topic};
 
 /// A note: a title and a Markdown body (with LaTeX formulas), optionally
@@ -13,10 +15,10 @@ pub struct Note {
     pub id: Id<Note>,
     pub title: String,
     pub body: String,
-    /// Unix time in seconds, set by the database (read-only for the app).
-    pub created_at: i64,
-    /// Unix time in seconds of the last save, set by the database.
-    pub updated_at: i64,
+    /// When it was created, set by the database (read-only for the app).
+    pub created_at: Timestamp,
+    /// When it was last saved, set by the database.
+    pub updated_at: Timestamp,
     /// Linked topics, in the order they were added.
     pub topic_ids: IdSet<Topic>,
     /// Linked problems, in the order they were added.

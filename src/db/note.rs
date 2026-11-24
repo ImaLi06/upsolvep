@@ -10,6 +10,7 @@
 
 use std::marker::PhantomData;
 
+use jiff::Timestamp;
 use rusqlite::{Connection, Row, params};
 
 use super::links::Links;
@@ -39,10 +40,21 @@ fn read_row(row: &Row) -> rusqlite::Result<Note> {
         id: row.get(0)?,
         title: row.get(1)?,
         body: row.get(2)?,
-        created_at: row.get(3)?,
-        updated_at: row.get(4)?,
+        created_at: timestamp(row, 3)?,
+        updated_at: timestamp(row, 4)?,
         ..Note::default()
     })
+}
+
+/// Column `i` (Unix seconds) as a `Timestamp`. A value out of jiff's range
+/// (years -9999 to 9999) is an error, not a wrong date: the same error as an
+/// out-of-range colour or filter status.
+///
+/// A function rather than `FromSql`: both the trait and `Timestamp` come from
+/// other crates, so Rust does not allow implementing one for the other here.
+fn timestamp(row: &Row, i: usize) -> rusqlite::Result<Timestamp> {
+    let secs: i64 = row.get(i)?;
+    Timestamp::from_second(secs).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(i, secs))
 }
 
 /// Fill in the links of a note read with `read_row`.
@@ -213,7 +225,10 @@ mod tests {
         assert_eq!(ids(&got.topic_ids), [s.topic_b, s.topic_a], "order kept");
         assert_eq!(ids(&got.problem_ids), [s.problem]);
         assert_eq!(got.created_at, got.updated_at);
-        assert!((s.now() - got.created_at).abs() <= 1, "timestamps are now");
+        assert!(
+            (s.now() - got.created_at.as_second()).abs() <= 1,
+            "timestamps are now"
+        );
     }
 
     #[test]
@@ -291,8 +306,8 @@ mod tests {
         );
         assert_eq!(ids(&got.topic_ids), [s.topic_a]);
         assert!(got.problem_ids.is_empty());
-        assert_eq!(got.created_at, 1000, "created_at is kept");
-        assert!(got.updated_at > 1000, "updated_at is now");
+        assert_eq!(got.created_at.as_second(), 1000, "created_at is kept");
+        assert!(got.updated_at.as_second() > 1000, "updated_at is now");
     }
 
     #[test]
@@ -397,5 +412,26 @@ mod tests {
         assert_eq!(titles, ["New", "Mid", "Old"]);
         assert_eq!(list[1].topic_ids.len(), 2, "links are loaded");
         assert!(load(&open_in_memory().unwrap()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn timestamp_out_of_range_is_an_error() {
+        // About 285 000 years from now: past what jiff can hold.
+        const FAR: i64 = 9_000_000_000_000;
+        for (column, index) in [("created_at", 3), ("updated_at", 4)] {
+            let mut s = setup();
+            s.create_linked("Far future");
+            s.conn
+                .execute(&format!("UPDATE note SET {column} = ?1"), [FAR])
+                .unwrap();
+            let err = load(&s.conn).unwrap_err();
+            assert!(
+                matches!(
+                    &err,
+                    Error::Db(rusqlite::Error::IntegralValueOutOfRange(i, FAR)) if *i == index
+                ),
+                "{column}: {err:?}"
+            );
+        }
     }
 }

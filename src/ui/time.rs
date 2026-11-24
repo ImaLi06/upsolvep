@@ -9,22 +9,18 @@ use jiff::tz::TimeZone;
 /// cannot be found.
 static LOCAL: LazyLock<TimeZone> = LazyLock::new(TimeZone::system);
 
-/// Unix time `secs` as a local date: "2026-11-17".
-pub fn date(secs: i64) -> String {
-    format(secs, &LOCAL, "%Y-%m-%d")
+/// `t` as a local date: "2026-11-17".
+pub fn date(t: Timestamp) -> String {
+    format(t, &LOCAL, "%Y-%m-%d")
 }
 
-/// Unix time `secs` as a local date and time: "2026-11-17 14:32".
-pub fn date_time(secs: i64) -> String {
-    format(secs, &LOCAL, "%Y-%m-%d %H:%M")
+/// `t` as a local date and time: "2026-11-17 14:32".
+pub fn date_time(t: Timestamp) -> String {
+    format(t, &LOCAL, "%Y-%m-%d %H:%M")
 }
 
-/// "?" for a time out of range (it never comes from the database).
-fn format(secs: i64, tz: &TimeZone, fmt: &str) -> String {
-    match Timestamp::from_second(secs) {
-        Ok(t) => t.to_zoned_datetime(tz.clone()).strftime(fmt).to_string(),
-        Err(_) => "?".into(),
-    }
+fn format(t: Timestamp, tz: &TimeZone, fmt: &str) -> String {
+    t.to_zoned_datetime(tz.clone()).strftime(fmt).to_string()
 }
 
 #[cfg(test)]
@@ -33,7 +29,7 @@ mod tests {
     use jiff::tz;
 
     /// 2026-11-17 03:30:00 UTC.
-    const T: i64 = 1_794_886_200;
+    const T: Timestamp = Timestamp::constant(1_794_886_200, 0);
 
     #[test]
     fn formats_in_the_given_zone() {
@@ -50,6 +46,5 @@ mod tests {
     fn fixed_width() {
         assert_eq!(date(T).len(), 10);
         assert_eq!(date_time(T).len(), 16);
-        assert_eq!(format(i64::MAX, &TimeZone::UTC, "%Y"), "?");
     }
 }

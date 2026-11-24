@@ -224,7 +224,8 @@ were added).
   a note deletes its links and nothing else.
 - `created_at` / `updated_at` are Unix seconds set by SQLite (`unixepoch()`):
   both on create, `updated_at` on every update. The list is ordered by
-  `updated_at`, most recent first.
+  `updated_at`, most recent first. `db/note.rs` reads them into
+  `jiff::Timestamp`; a stored value out of its range is an error.
 - An empty title is rejected by the schema; an empty body is fine.
 - On screen, dates are shown in the **local time zone** (`ui/time.rs`, with
   `jiff`): `YYYY-MM-DD` in the list, with the time in the note itself. The
@@ -510,7 +511,7 @@ does not quit).
 | `ratatui`       | Widgets, layout and rendering; its `crossterm` backend handles the terminal and keys (`ratatui::crossterm`) |
 | `dirs`          | The user's data directory on each system                       |
 | `unicode-width` | Column width of characters                                     |
-| `jiff`          | Timestamps as local dates and times (time zone from the system) |
+| `jiff`          | `Timestamp` for note times (also in `model`), shown as local dates and times (time zone from the system) |
 | `ratatui-textarea` | Multi-line text editing for the note body (same ratatui and crossterm versions) |
 | `pulldown-cmark` | Markdown parser (CommonMark plus tables, tasks, strikethrough and `$` math); without its default features, which build HTML |
 | `techxt`        | LaTeX formulas to Unicode text, inline and in 2D (display) |
