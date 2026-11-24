@@ -386,7 +386,7 @@ mod tests {
             url: "https://cses.fi/problemset/task/1647".into(),
             ..ProblemFields::named("Static Range Minimum Queries", app.platforms[0].id)
         };
-        assert!(app.save_problem(None, &p));
+        app.save_problem(None, &p).unwrap().fresh();
         let problem_id = app.selected().unwrap().id;
         let topic = app.topics[0].clone();
 

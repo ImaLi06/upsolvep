@@ -11,6 +11,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::{DefaultTerminal, Frame};
 
+use super::message::{self, Action};
 use super::picker::{self, PickerItem};
 use super::popup::{hints, popup_box};
 use super::problems_view::{ProblemsView, platform_style};
@@ -203,7 +204,8 @@ impl ProblemForm {
         Step::Stay
     }
 
-    /// Store the problem. On error the app's message says why.
+    /// Store the problem. On error the message says why and the form keeps
+    /// the input.
     fn save(&mut self, app: &mut App) -> bool {
         self.p.name = self.name.text();
         self.p.url = self.url.text();
@@ -212,7 +214,14 @@ impl ProblemForm {
             self.field = Field::Name;
             return false;
         }
-        app.save_problem(self.id, &self.p)
+        let result = app.save_problem(self.id, &self.p);
+        let Some(saved) = message::report(app, Action::SaveProblem, result) else {
+            return false;
+        };
+        if saved.hidden {
+            message::info(app, "Saved, but the active filter hides it".into());
+        }
+        true
     }
 
     /// Index of the current platform in the catalog (0 if not found).
@@ -527,9 +536,10 @@ impl ContestForm {
             year,
             url: (!url.is_empty()).then_some(url), // empty: no official page
         };
-        match app.create_contest(&contest) {
+        let result = app.create_contest(&contest);
+        match message::report(app, Action::CreateContest, result) {
             Some(id) => ContestStep::Done(Some(id)),
-            None => ContestStep::Stay, // the app's message says why
+            None => ContestStep::Stay, // the message says why
         }
     }
 
@@ -634,7 +644,9 @@ mod tests {
         let mut app = app();
         let last = app.platforms.last().unwrap().id;
         assert_ne!(last, app.platforms[0].id, "the seed has two platforms");
-        assert!(app.save_problem(None, &ProblemFields::named("A", last)));
+        app.save_problem(None, &ProblemFields::named("A", last))
+            .unwrap()
+            .fresh();
 
         let form = ProblemForm::new(&app, None);
         assert_eq!(form.p.platform_id, last);
@@ -676,6 +688,38 @@ mod tests {
             (p.id, p.fields.name.as_str(), p.fields.solved),
             (id, "Old name", true)
         );
+    }
+
+    #[test]
+    fn failed_save_keeps_the_form_and_says_why() {
+        let mut app = app();
+        let gone = Problem {
+            id: db::testing::unknown(),
+            fields: ProblemFields::named("Gone", app.platforms[0].id),
+        };
+        let mut form = ProblemForm::new(&app, Some(gone));
+        type_text(&mut form, &mut app, " edited");
+        assert_eq!(form.handle_key(&mut app, ctrl_s()), Step::Stay);
+        assert_eq!(
+            app.message,
+            "Cannot save the problem: the problem no longer exists"
+        );
+        assert_eq!(form.name.text(), "Gone edited", "the input is kept");
+    }
+
+    #[test]
+    fn saved_but_hidden_says_so() {
+        let mut app = app();
+        app.cycle_status().unwrap().fresh(); // unsolved only
+        let mut form = ProblemForm::new(&app, None);
+        type_text(&mut form, &mut app, "Done");
+        form.field = Field::Status;
+        form.handle_key(&mut app, key(KeyCode::Char(' '))); // solved
+        assert_eq!(
+            form.handle_key(&mut app, ctrl_s()),
+            Step::Close { saved: true }
+        );
+        assert_eq!(app.message, "Saved, but the active filter hides it");
     }
 
     #[test]
@@ -737,6 +781,18 @@ mod tests {
             ),
             ("ICPC", 2024, &None)
         );
+
+        // The same name and year again: the form stays open and says why.
+        form.field = C_URL;
+        assert_eq!(
+            form.handle_key(&mut app, key(KeyCode::Enter)),
+            ContestStep::Stay
+        );
+        assert_eq!(
+            app.message,
+            "Cannot create the contest: a contest with that name and year already exists"
+        );
+        assert_eq!(app.contests.len(), 1);
     }
 
     #[test]
@@ -764,7 +820,9 @@ mod tests {
     fn edit_form_says_edit() {
         let mut app = app();
         let platform = app.platforms[0].id;
-        assert!(app.save_problem(None, &ProblemFields::named("A", platform)));
+        app.save_problem(None, &ProblemFields::named("A", platform))
+            .unwrap()
+            .fresh();
         let mut form = ProblemForm::new(&app, app.selected().cloned());
         assert!(draw(&mut form, &app).contains("╭─ Edit problem "));
     }

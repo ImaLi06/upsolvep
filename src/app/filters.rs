@@ -145,8 +145,10 @@ mod tests {
         let topic = app.topics[0].id;
         let mut tagged = problem(&app, "Tagged");
         tagged.topic_ids.insert(topic);
-        assert!(app.save_problem(None, &tagged));
-        assert!(app.save_problem(None, &problem(&app, "Plain")));
+        app.save_problem(None, &tagged).unwrap().fresh();
+        app.save_problem(None, &problem(&app, "Plain"))
+            .unwrap()
+            .fresh();
 
         let mut edited = app.filter.selection.clone();
         edited.topic_ids.insert(topic);
@@ -184,7 +186,7 @@ mod tests {
     #[test]
     fn apply_filter_reports_a_failed_reload() {
         let mut app = app();
-        assert!(app.save_problem(None, &problem(&app, "A")));
+        app.save_problem(None, &problem(&app, "A")).unwrap().fresh();
         app.conn.execute_batch("DROP TABLE problem").unwrap();
 
         let done = app.cycle_status().unwrap();

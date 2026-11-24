@@ -6,9 +6,12 @@ use crate::error::{Error, Result};
 
 /// What the user tried to do: an error message starts with it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Temporary: only filter actions so far; problems and notes come in R4.3.
-#[allow(clippy::enum_variant_names)]
 pub enum Action {
+    SaveProblem,
+    /// Mark it solved or unsolved.
+    UpdateProblem,
+    DeleteProblem,
+    CreateContest,
     SaveFilter,
     LoadFilter,
     DeleteFilter,
@@ -18,6 +21,10 @@ impl Action {
     /// "Cannot <do it>", the start of the message when it fails.
     fn failed(self) -> &'static str {
         match self {
+            Action::SaveProblem => "Cannot save the problem",
+            Action::UpdateProblem => "Cannot update the problem",
+            Action::DeleteProblem => "Cannot delete the problem",
+            Action::CreateContest => "Cannot create the contest",
             Action::SaveFilter => "Cannot save the filter",
             Action::LoadFilter => "Cannot load the filter",
             Action::DeleteFilter => "Cannot delete the filter",
@@ -28,6 +35,10 @@ impl Action {
     /// failed.
     fn done(self) -> &'static str {
         match self {
+            Action::SaveProblem => "The problem was saved",
+            Action::UpdateProblem => "The problem was updated",
+            Action::DeleteProblem => "The problem was deleted",
+            Action::CreateContest => "The contest was created",
             Action::SaveFilter => "The filter was saved",
             Action::LoadFilter => "The filter was loaded",
             Action::DeleteFilter => "The filter was deleted",
@@ -150,5 +161,35 @@ mod tests {
         app.message.clear();
         info(&mut app, "Saved".into());
         assert_eq!(app.message, "Saved");
+    }
+
+    #[test]
+    fn delete_error_names_the_problem() {
+        let gone = crate::error::Error::NotFound {
+            entity: crate::error::Entity::Problem,
+        };
+        assert_eq!(
+            error_text(Action::DeleteProblem, &gone),
+            "Cannot delete the problem: the problem no longer exists"
+        );
+    }
+
+    #[test]
+    fn hidden_info_does_not_replace_a_failed_reload() {
+        // What the problem form does after a save: report, then info.
+        let mut app = app();
+        let done = Done {
+            value: (),
+            stale: Some(crate::error::Error::NotFound {
+                entity: crate::error::Entity::Note,
+            }),
+        };
+        assert!(report(&mut app, Action::SaveProblem, Ok(done)).is_some());
+        info(&mut app, "Saved, but the active filter hides it".into());
+        assert_eq!(
+            app.message,
+            "The problem was saved, but the screen could not be updated: \
+             the note no longer exists"
+        );
     }
 }

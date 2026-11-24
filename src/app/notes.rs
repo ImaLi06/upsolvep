@@ -218,9 +218,9 @@ mod tests {
     #[test]
     fn notes_of_a_problem() {
         let mut app = app();
-        assert!(app.save_problem(None, &problem(&app, "A")));
+        app.save_problem(None, &problem(&app, "A")).unwrap().fresh();
         let a = app.selected().unwrap().id;
-        assert!(app.save_problem(None, &problem(&app, "B")));
+        app.save_problem(None, &problem(&app, "B")).unwrap().fresh();
         let b = app.selected().unwrap().id;
         for (title, ids) in [("Only A", vec![a]), ("Both", vec![a, b]), ("None", vec![])] {
             let mut n = note(title);
@@ -241,7 +241,9 @@ mod tests {
     #[test]
     fn problem_changes_reach_the_notes() {
         let mut app = app();
-        assert!(app.save_problem(None, &problem(&app, "Two Sum")));
+        app.save_problem(None, &problem(&app, "Two Sum"))
+            .unwrap()
+            .fresh();
         let p = app.selected().unwrap().clone();
         let mut n = note("Hashing");
         n.problem_ids = [p.id].into_iter().collect();
@@ -251,11 +253,11 @@ mod tests {
         // Renamed: the note shows the new name.
         let mut renamed = p.fields.clone();
         renamed.name = "2Sum".into();
-        assert!(app.save_problem(Some(p.id), &renamed));
+        app.save_problem(Some(p.id), &renamed).unwrap().fresh();
         assert_eq!(app.problem_names[&p.id], "2Sum");
 
         // Deleted: the note stays, without the link.
-        app.delete_selected();
+        app.delete_selected().unwrap().fresh();
         assert_eq!(app.notes.len(), 1);
         assert!(app.notes[0].fields.problem_ids.is_empty());
         assert!(!app.problem_names.contains_key(&p.id));
@@ -264,7 +266,7 @@ mod tests {
     #[test]
     fn failed_reload_returns_error_and_keeps_old_lists() {
         let mut app = app();
-        assert!(app.save_problem(None, &problem(&app, "A")));
+        app.save_problem(None, &problem(&app, "A")).unwrap().fresh();
         for title in ["A", "B"] {
             assert!(app.save_note(None, &note(title)));
         }

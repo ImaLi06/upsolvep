@@ -2,9 +2,8 @@
 //!
 //! An action calls the repositories and reloads what changed. On error it
 //! returns the error and leaves the state as it was; `ui::message` words
-//! it for the user. (Problem and note actions still set the message
-//! themselves until R4.3 and R4.4.) Depends on `db` and `model`; never on
-//! `ui`.
+//! it for the user. (Note actions still set the message themselves until
+//! R4.4.) Depends on `db` and `model`; never on `ui`.
 //!
 //!   mod.rs       state, startup, cursor, reload
 //!   problems.rs  actions on problems
@@ -153,14 +152,6 @@ impl App {
         self.cursor = cursor_after_reload(kept, self.cursor, fresh.len());
         self.problems = fresh;
     }
-
-    /// Reload the problems, or report why they could not be loaded.
-    // Temporary: removed once every action returns its errors (R4.2–R4.4).
-    fn reload_or_report(&mut self, keep_id: Option<Id<Problem>>) {
-        if let Err(e) = self.reload(keep_id) {
-            self.report("Cannot load problems", &e);
-        }
-    }
 }
 
 /// Row of the cursor in a reloaded list of `len` rows: `kept` (the row of
@@ -204,7 +195,9 @@ mod tests {
         assert_eq!(app.cursor, 0);
 
         for name in ["A", "B", "C"] {
-            assert!(app.save_problem(None, &problem(&app, name)));
+            app.save_problem(None, &problem(&app, name))
+                .unwrap()
+                .fresh();
         }
         app.cursor = 0;
         app.move_cursor(10);
@@ -228,7 +221,9 @@ mod tests {
     fn app_with(list: &[&str]) -> App {
         let mut app = app();
         for name in list {
-            assert!(app.save_problem(None, &problem(&app, name)));
+            app.save_problem(None, &problem(&app, name))
+                .unwrap()
+                .fresh();
         }
         app.cursor = 0;
         app
@@ -270,7 +265,7 @@ mod tests {
             solved: true,
             ..problem(&app, "A")
         };
-        assert!(app.save_problem(None, &solved));
+        app.save_problem(None, &solved).unwrap().fresh();
         assert!(app.problems.is_empty());
         assert_eq!(
             app.problem_names.values().collect::<Vec<_>>(),

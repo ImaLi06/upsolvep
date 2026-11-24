@@ -249,7 +249,10 @@ impl ProblemsView {
             KeyCode::PageUp => app.move_cursor(-page),
             KeyCode::Char('g') | KeyCode::Home => app.move_cursor(-len),
             KeyCode::Char('G') | KeyCode::End => app.move_cursor(len),
-            KeyCode::Char(' ') => app.toggle_solved(),
+            KeyCode::Char(' ') => {
+                let result = app.toggle_solved();
+                message::report(app, Action::UpdateProblem, result);
+            }
             KeyCode::Char('s') => {
                 let result = app.cycle_status();
                 message::report(app, Action::SaveFilter, result);
@@ -318,7 +321,8 @@ impl ProblemsView {
                 let yes =
                     popup::confirm(terminal, |f| self.draw(f, app), "Delete problem", &question)?;
                 if yes {
-                    app.delete_selected();
+                    let result = app.delete_selected();
+                    message::report(app, Action::DeleteProblem, result);
                 }
             }
             Modal::AddProblem => {
@@ -544,7 +548,7 @@ mod tests {
                 topic_ids: topic_ids.into_iter().collect(),
                 ..ProblemFields::named(name, platform)
             };
-            assert!(app.save_problem(None, &p));
+            app.save_problem(None, &p).unwrap().fresh();
         }
         app.cursor = 0;
         app
@@ -592,7 +596,7 @@ mod tests {
         let url = format!("https://example.com/{}/end", "x".repeat(70));
         let mut p = app.selected().unwrap().clone();
         p.fields.url = url.clone();
-        assert!(app.save_problem(Some(p.id), &p.fields));
+        app.save_problem(Some(p.id), &p.fields).unwrap().fresh();
 
         let screen = render(&mut ProblemsView::default(), &app, 100, 16);
         println!("{screen}");
@@ -804,6 +808,19 @@ mod tests {
         assert_eq!(
             app.message,
             "Cannot save the filter: the filter no longer exists"
+        );
+    }
+
+    #[test]
+    fn space_reports_a_problem_that_cannot_be_updated() {
+        let mut app = app();
+        // Listed, but not stored (deleted behind the app's back).
+        app.problems[0].id = db::testing::unknown();
+        let mut view = ProblemsView::default();
+        press(&mut view, &mut app, KeyCode::Char(' '));
+        assert_eq!(
+            app.message,
+            "Cannot update the problem: the problem no longer exists"
         );
     }
 }

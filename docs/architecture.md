@@ -331,8 +331,10 @@ connection). Every action follows the same pattern:
    write is kept even if a reload fails, and `stale` holds that failure so
    the UI reports it. Every reload runs; `stale` is the first that failed.
 
-(The problem and note actions still return `bool` / `Option` and set
-`message` themselves; they move to this pattern in R4.3 and R4.4.)
+`save_problem` returns `Done<Saved>`: `Saved { id, hidden }` says whether
+the active filter hides the saved problem, so the UI can say so. (The note
+actions still return `bool` and set `message` themselves; they move to this
+pattern in R4.4.)
 
 Reloads load everything first and change the state only if it all loaded.
 `reload(keep_id)` keeps the cursor on that problem if it is still listed;
