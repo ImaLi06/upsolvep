@@ -68,6 +68,7 @@ mod tests {
     use super::*;
     use crate::db::open_in_memory;
     use crate::db::testing::{query_id, query_int, unknown};
+    use crate::error::{Entity, Error};
     use crate::model::{Problem, ProblemFields, Topic};
 
     /// The problem → topic links: a copy of `TOPICS` in `db/problem.rs`,
@@ -170,8 +171,22 @@ mod tests {
     fn insert_unknown_id_fails() {
         let s = setup();
         let unknown = unknown();
-        // Only checks that it fails: the error variants change in R1.
-        assert!(TOPICS.insert(&s.conn, s.owner_a, &ids(&[unknown])).is_err());
+        // A raw `Db` error: the caller names the entity with `Error::on`.
+        let err = TOPICS
+            .insert(&s.conn, s.owner_a, &ids(&[unknown]))
+            .unwrap_err();
+        assert!(matches!(err, Error::Db(_)), "{err:?}");
+        let err = Error::on(Entity::Problem)(err);
+        assert!(
+            matches!(
+                err,
+                Error::InvalidLink {
+                    entity: Entity::Problem,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
         assert_eq!(count(&s.conn), 0);
     }
 
