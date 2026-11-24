@@ -165,6 +165,17 @@ startup**, in the same transaction as the schema:
 a table later needs a migration step (e.g. numbered by `PRAGMA user_version`),
 which does not exist yet.
 
+Some names predate the SQL naming rules. They stay until migrations exist,
+since renaming them on existing databases needs a migration step:
+
+- `saved_filter_category` and `saved_filter_topic` name their foreign key
+  `filter_id`, not `saved_filter_id`.
+- Indexes drop the `_id` of their column: `topic_category`, not
+  `topic_category_id`.
+
+`saved_filter_one_default` is not an exception: a partial unique index is
+named after the rule it enforces, not a column.
+
 ## Model
 
 - **Typed ids**: an id is an `Id<T>` (`Id<Problem>`, `Id<Topic>`, ...), so
@@ -257,6 +268,8 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
     `.map_err(Error::on(Entity::Problem))?`; `src/error.rs` is the only
     place that reads SQLite's codes. The SQLite error stays as the source.
   - `Error::DefaultFilter`: an attempt to delete the default filter.
+  - Each function lists the variants it can return in an `# Errors` section
+    of its doc comment.
 - `create` / `save_as` return the new id; they do not modify their argument.
 - Writes that touch more than one table (a row and its junction rows) run in
   one transaction and take `&mut Connection` (required by

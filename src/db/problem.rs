@@ -40,6 +40,12 @@ fn read_row(row: &Row) -> rusqlite::Result<Problem> {
 
 /// Insert a problem with fields `p` and its topics, all or nothing. Returns
 /// the new id.
+///
+/// # Errors
+///
+/// - `Error::EmptyField` if the name is empty.
+/// - `Error::InvalidLink` if the platform, contest or a topic does not exist.
+/// - `Error::Db` for any other database failure.
 pub fn create(conn: &mut Connection, p: &ProblemFields) -> Result<Id<Problem>> {
     let tx = conn.transaction()?;
     tx.execute(
@@ -59,6 +65,10 @@ pub fn create(conn: &mut Connection, p: &ProblemFields) -> Result<Id<Problem>> {
 
 /// The name of every problem by id, whatever the active filter (notes show
 /// the names of the problems they link to).
+///
+/// # Errors
+///
+/// `Error::Db` if the query fails.
 pub fn names(conn: &Connection) -> Result<HashMap<Id<Problem>, String>> {
     let mut st = conn.prepare("SELECT id, name FROM problem")?;
     let names = st
@@ -69,6 +79,10 @@ pub fn names(conn: &Connection) -> Result<HashMap<Id<Problem>, String>> {
 
 /// Every problem that matches `selection` (see `Selection` for the rules), each with
 /// its topics, ordered by name.
+///
+/// # Errors
+///
+/// `Error::Db` if a query fails.
 pub fn load(conn: &Connection, selection: &Selection) -> Result<Vec<Problem>> {
     let (sql, values) = load_query(selection);
     let mut st = conn.prepare(&sql)?;
@@ -130,6 +144,13 @@ fn placeholders(n: usize) -> String {
 
 /// Overwrite problem `p.id` with every field of `p` and replace its topics
 /// with `p`'s, all or nothing.
+///
+/// # Errors
+///
+/// - `Error::NotFound` if no problem has id `p.id`.
+/// - `Error::EmptyField` if the name is empty.
+/// - `Error::InvalidLink` if the platform, contest or a topic does not exist.
+/// - `Error::Db` for any other database failure.
 pub fn update(conn: &mut Connection, p: &Problem) -> Result<()> {
     let (id, p) = (p.id, &p.fields);
     let tx = conn.transaction()?;
@@ -154,6 +175,11 @@ pub fn update(conn: &mut Connection, p: &Problem) -> Result<()> {
 }
 
 /// Mark problem `id` as solved / unsolved, touching nothing else.
+///
+/// # Errors
+///
+/// - `Error::NotFound` if no problem has id `id`.
+/// - `Error::Db` for any other database failure.
 pub fn set_solved(conn: &Connection, id: Id<Problem>, solved: bool) -> Result<()> {
     let changed = conn.execute(
         "UPDATE problem SET solved = ?1 WHERE id = ?2",
@@ -168,6 +194,11 @@ pub fn set_solved(conn: &Connection, id: Id<Problem>, solved: bool) -> Result<()
 }
 
 /// Delete problem `id`; its topic links go with it (ON DELETE CASCADE).
+///
+/// # Errors
+///
+/// - `Error::NotFound` if no problem has id `id`.
+/// - `Error::Db` for any other database failure.
 pub fn delete(conn: &Connection, id: Id<Problem>) -> Result<()> {
     let changed = conn.execute("DELETE FROM problem WHERE id = ?1", [id])?;
     if changed == 0 {

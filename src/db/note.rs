@@ -69,6 +69,12 @@ fn load_links(conn: &Connection, n: &mut Note) -> Result<()> {
 
 /// Insert a note with fields `n` and its links, all or nothing. Both
 /// timestamps become "now". Returns the new id.
+///
+/// # Errors
+///
+/// - `Error::EmptyField` if the title is empty.
+/// - `Error::InvalidLink` if a linked topic or problem does not exist.
+/// - `Error::Db` for any other database failure.
 pub fn create(conn: &mut Connection, n: &NoteFields) -> Result<Id<Note>> {
     let tx = conn.transaction()?;
     tx.execute(
@@ -89,6 +95,10 @@ pub fn create(conn: &mut Connection, n: &NoteFields) -> Result<Id<Note>> {
 }
 
 /// Every note with its links, most recently edited first.
+///
+/// # Errors
+///
+/// `Error::Db` if a query fails or a stored time is out of range.
 pub fn load(conn: &Connection) -> Result<Vec<Note>> {
     let mut st = conn.prepare(&format!(
         "SELECT {COLUMNS} FROM note ORDER BY updated_at DESC, id DESC"
@@ -107,6 +117,13 @@ pub fn load(conn: &Connection) -> Result<Vec<Note>> {
 ///
 /// Takes the id and the fields, not a whole `Note`: its timestamps are set
 /// by the database, so the caller has nothing to say about them.
+///
+/// # Errors
+///
+/// - `Error::NotFound` if no note has id `id`.
+/// - `Error::EmptyField` if the title is empty.
+/// - `Error::InvalidLink` if a linked topic or problem does not exist.
+/// - `Error::Db` for any other database failure.
 pub fn update(conn: &mut Connection, id: Id<Note>, n: &NoteFields) -> Result<()> {
     let tx = conn.transaction()?;
     let changed = tx
@@ -132,6 +149,11 @@ pub fn update(conn: &mut Connection, id: Id<Note>, n: &NoteFields) -> Result<()>
 
 /// Delete note `id`; its links go with it (ON DELETE CASCADE). The linked
 /// problems and topics are not touched.
+///
+/// # Errors
+///
+/// - `Error::NotFound` if no note has id `id`.
+/// - `Error::Db` for any other database failure.
 pub fn delete(conn: &Connection, id: Id<Note>) -> Result<()> {
     let changed = conn.execute("DELETE FROM note WHERE id = ?1", [id])?;
     if changed == 0 {

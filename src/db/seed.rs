@@ -130,6 +130,11 @@ const TOPICS: &[(&str, &str)] = &[
     ("Harmonic numbers", "Math"),
 ];
 
+/// Upsert every seed entry and the default filter.
+///
+/// # Errors
+///
+/// `Error::Db` if a statement fails, e.g. a topic names an unknown category.
 pub fn run(conn: &Connection) -> Result<()> {
     seed_platforms(conn)?;
     seed_categories(conn)?;

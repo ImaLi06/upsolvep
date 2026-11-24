@@ -22,6 +22,11 @@ pub struct Links<Owner, Linked> {
 
 impl<Owner, Linked> Links<Owner, Linked> {
     /// Link `owner` to every id in `ids`, in their order.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Db` if an insert fails, e.g. an id that does not exist. The
+    /// caller maps it to a typed variant with `Error::on`.
     pub fn insert(&self, conn: &Connection, owner: Id<Owner>, ids: &IdSet<Linked>) -> Result<()> {
         // prepare_cached: the statement is compiled once per connection and
         // reused on later calls (load runs once per problem in a list).
@@ -33,6 +38,10 @@ impl<Owner, Linked> Links<Owner, Linked> {
     }
 
     /// The ids linked to `owner`, in insertion order.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Db` if the query fails.
     pub fn load(&self, conn: &Connection, owner: Id<Owner>) -> Result<IdSet<Linked>> {
         let mut st = conn.prepare_cached(self.load_sql)?;
         let ids = st
@@ -43,6 +52,11 @@ impl<Owner, Linked> Links<Owner, Linked> {
 
     /// Replace the links of `owner` with `ids`: delete the old rows, insert
     /// the new ones. Run it inside a transaction.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Db` if a statement fails, e.g. an id that does not exist. The
+    /// caller maps it to a typed variant with `Error::on`.
     pub fn replace(&self, conn: &Connection, owner: Id<Owner>, ids: &IdSet<Linked>) -> Result<()> {
         conn.prepare_cached(self.delete_sql)?.execute([owner])?;
         self.insert(conn, owner, ids)

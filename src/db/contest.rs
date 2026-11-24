@@ -9,6 +9,13 @@ use crate::error::{Entity, Error, Result};
 use crate::model::{Contest, ContestFields, Id};
 
 /// Insert a contest with fields `c` and return its id.
+///
+/// # Errors
+///
+/// - `Error::Duplicate` if a contest with that name and year exists.
+/// - `Error::EmptyField` if the name is empty.
+/// - `Error::Invalid` if the year is not positive.
+/// - `Error::Db` for any other database failure.
 pub fn create(conn: &Connection, c: &ContestFields) -> Result<Id<Contest>> {
     conn.execute(
         "INSERT INTO contest (name, year, url) VALUES (?1, ?2, ?3)",
@@ -19,6 +26,10 @@ pub fn create(conn: &Connection, c: &ContestFields) -> Result<Id<Contest>> {
 }
 
 /// Every contest, newest year first, then by name.
+///
+/// # Errors
+///
+/// `Error::Db` if the query fails or a stored year does not fit in an `i32`.
 pub fn load(conn: &Connection) -> Result<Vec<Contest>> {
     let mut st = conn.prepare(
         "SELECT id, name, year, url FROM contest

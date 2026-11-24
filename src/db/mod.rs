@@ -47,6 +47,10 @@ pub fn open(path: &Path) -> Result<Connection> {
 }
 
 /// A fresh in-memory database with schema and seed, for tests.
+///
+/// # Errors
+///
+/// `Error::Db` if any setup step fails.
 #[cfg(test)]
 pub fn open_in_memory() -> Result<Connection> {
     init(Connection::open_in_memory()?)

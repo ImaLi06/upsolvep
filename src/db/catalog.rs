@@ -24,6 +24,10 @@ impl FromSql for Rgb {
 }
 
 /// Every platform, by name (case-insensitive).
+///
+/// # Errors
+///
+/// `Error::Db` if the query fails or a stored colour is out of range.
 pub fn platforms(conn: &Connection) -> Result<Vec<Platform>> {
     let mut st =
         conn.prepare("SELECT id, name, color FROM platform ORDER BY name COLLATE NOCASE")?;
@@ -38,6 +42,10 @@ pub fn platforms(conn: &Connection) -> Result<Vec<Platform>> {
 }
 
 /// Every category, by name (case-insensitive).
+///
+/// # Errors
+///
+/// `Error::Db` if the query fails.
 pub fn categories(conn: &Connection) -> Result<Vec<Category>> {
     let mut st =
         conn.prepare("SELECT id, name, icon FROM category ORDER BY name COLLATE NOCASE")?;
@@ -52,6 +60,10 @@ pub fn categories(conn: &Connection) -> Result<Vec<Category>> {
 }
 
 /// Every topic, grouped by category name, then by topic name.
+///
+/// # Errors
+///
+/// `Error::Db` if the query fails.
 pub fn topics(conn: &Connection) -> Result<Vec<Topic>> {
     let mut st = conn.prepare(
         "SELECT t.id, t.name, t.category_id

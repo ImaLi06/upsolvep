@@ -81,6 +81,12 @@ fn load_selections(conn: &Connection, f: &mut Filter) -> Result<()> {
 }
 
 /// Filter `id` with its selections (in the order they were added).
+///
+/// # Errors
+///
+/// - `Error::NotFound` if no filter has id `id`.
+/// - `Error::Db` for any other database failure, e.g. a stored status out
+///   of range.
 pub fn get(conn: &Connection, id: Id<Filter>) -> Result<Filter> {
     let mut f = conn
         .query_row(
@@ -97,6 +103,12 @@ pub fn get(conn: &Connection, id: Id<Filter>) -> Result<Filter> {
 }
 
 /// The default filter, with its selections.
+///
+/// # Errors
+///
+/// - `Error::NotFound` if there is no default filter (the seed was not
+///   applied).
+/// - `Error::Db` for any other database failure.
 pub fn get_default(conn: &Connection) -> Result<Filter> {
     let id: Id<Filter> = conn
         .query_row(
@@ -112,6 +124,10 @@ pub fn get_default(conn: &Connection) -> Result<Filter> {
 }
 
 /// Every saved (non-default) filter with its selections, ordered by name.
+///
+/// # Errors
+///
+/// `Error::Db` if a query fails or a stored status is out of range.
 pub fn load_saved(conn: &Connection) -> Result<Vec<Filter>> {
     let mut st = conn.prepare(&format!(
         "SELECT {COLUMNS} FROM saved_filter
@@ -128,6 +144,12 @@ pub fn load_saved(conn: &Connection) -> Result<Vec<Filter>> {
 
 /// Store the selection of filter `f.id` (its old one is replaced), all or
 /// nothing. The name and is_default are not changed.
+///
+/// # Errors
+///
+/// - `Error::NotFound` if no filter has id `f.id`.
+/// - `Error::InvalidLink` if a category or topic does not exist.
+/// - `Error::Db` for any other database failure.
 pub fn update(conn: &mut Connection, f: &Filter) -> Result<()> {
     let (id, s) = (f.id, &f.selection);
     let tx = conn.transaction()?;
@@ -154,6 +176,13 @@ pub fn update(conn: &mut Connection, f: &Filter) -> Result<()> {
 
 /// Create a new saved filter called `name` with selection `s`, all or
 /// nothing. Returns its id.
+///
+/// # Errors
+///
+/// - `Error::Duplicate` if a filter called `name` exists.
+/// - `Error::EmptyField` if `name` is empty.
+/// - `Error::InvalidLink` if a category or topic does not exist.
+/// - `Error::Db` for any other database failure.
 pub fn save_as(conn: &mut Connection, s: &Selection, name: &str) -> Result<Id<Filter>> {
     let tx = conn.transaction()?;
     tx.execute(
@@ -174,6 +203,12 @@ pub fn save_as(conn: &mut Connection, s: &Selection, name: &str) -> Result<Id<Fi
 
 /// Delete saved filter `id`; its selections go with it (ON DELETE CASCADE).
 /// The default filter is never deleted.
+///
+/// # Errors
+///
+/// - `Error::DefaultFilter` if `id` is the default filter.
+/// - `Error::NotFound` if no filter has id `id`.
+/// - `Error::Db` for any other database failure.
 pub fn delete(conn: &Connection, id: Id<Filter>) -> Result<()> {
     let changed = conn.execute(
         "DELETE FROM saved_filter WHERE id = ?1 AND is_default = 0",
