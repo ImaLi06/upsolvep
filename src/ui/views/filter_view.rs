@@ -10,15 +10,15 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Padding;
 use ratatui::{DefaultTerminal, Frame};
 
-use super::message::{self, Action};
-use super::popup::{self, hints, popup_frame};
-use super::problems_view::{ProblemsView, status_name};
-use super::text::fit;
-use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, cursor_mark, fg};
-use super::{is_cancel, read_key};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Category, CategoryTick, Filter, Id, Selection, Topic, find};
+use crate::ui::message::{self, Action};
+use crate::ui::render::text::fit;
+use crate::ui::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, cursor_mark, fg};
+use crate::ui::views::popup::{self, hints, popup_frame};
+use crate::ui::views::problems_view::{ProblemsView, status_name};
+use crate::ui::{is_cancel, read_key};
 
 /// One line of the left column: a category or one of its topics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

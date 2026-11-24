@@ -4,32 +4,21 @@
 //! Never talks to the database directly. Depends on `app` and `model`.
 
 mod external;
-mod filter_view;
-mod formula;
-mod header;
-mod keybar;
-mod latex;
-mod markdown;
 mod message;
-mod note_editor;
-mod note_popup;
-mod notes_view;
-mod picker;
-mod popup;
-mod problem_form;
-mod problems_view;
-mod text;
-mod text_input;
+mod render;
 mod theme;
 mod time;
+mod views;
+mod widgets;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::app::App;
 use crate::error::Result;
-use notes_view::NotesView;
-use problems_view::ProblemsView;
+use render::formula;
+use views::notes_view::{self, NotesView};
+use views::problems_view::{self, ProblemsView};
 
 /// Take over the terminal, run until the user quits, and give the terminal
 /// back as it was, even on error or panic.

@@ -15,14 +15,16 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, HighlightSpacing, Padding, Paragraph, Row, Table, TableState};
 use ratatui::{DefaultTerminal, Frame};
 
-use super::markdown::{self, Rendered};
-use super::message::{self, Action};
-use super::text::{fit, wrap_spans};
-use super::theme::{ACCENT, CURSOR, DIM, RED, SELECTED_BG, bold, fg, rounded_box};
-use super::{Screen, header, keybar, note_editor, popup, time};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Id, Note, find};
+use crate::ui::message::{self, Action};
+use crate::ui::render::markdown::{self, Rendered};
+use crate::ui::render::text::{fit, wrap_spans};
+use crate::ui::theme::{ACCENT, CURSOR, DIM, RED, SELECTED_BG, bold, fg, rounded_box};
+use crate::ui::views::{note_editor, popup};
+use crate::ui::widgets::{header, keybar};
+use crate::ui::{Screen, time};
 
 const MIN_COLS: u16 = 40;
 const MIN_ROWS: u16 = 8;

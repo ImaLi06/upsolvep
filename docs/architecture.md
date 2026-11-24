@@ -85,24 +85,27 @@ upsolvep/
     └── ui/
         ├── mod.rs           run(): terminal setup, main loop, read_key(); Screen, Ui
         ├── theme.rs         colours, styles, rounded_box, platform colours, ▸ mark
-        ├── text.rs          width / fit / wrap_columns / wrap_spans: text by terminal columns
-        ├── markdown.rs      Markdown to wrapped lines (pulldown-cmark) and image spots
-        ├── latex.rs         LaTeX formulas to Unicode text (techxt)
-        ├── formula.rs       $$ formulas as images (RaTeX, ratatui-image)
         ├── time.rs          timestamps as local dates (jiff)
-        ├── header.rs        top line: app name, screen tabs, summary
-        ├── keybar.rs        bottom bar of shortcuts and the message
         ├── message.rs       an action's error or failed reload as message text
-        ├── text_input.rs    one-line text field
-        ├── popup.rs         popup_box, confirm(), prompt(), hints()
-        ├── picker.rs        single() / multi() choice lists with search; topic_items()
-        ├── problems_view.rs problems screen: list, details, the problem's notes, keys
-        ├── notes_view.rs    notes screen: list, selected note (read and scrolled), keys
-        ├── note_editor.rs   full-screen note editor: title, links, ratatui-textarea body
-        ├── note_popup.rs    one note, read-only, in a floating window
         ├── external.rs      editing a text in the user's $EDITOR
-        ├── problem_form.rs  add / edit problem, new contest form
-        └── filter_view.rs   filter popup: checkbox tree + saved filters
+        ├── views/           screens, forms and popups
+        │   ├── problems_view.rs problems screen: list, details, the problem's notes, keys
+        │   ├── notes_view.rs    notes screen: list, selected note (read and scrolled), keys
+        │   ├── problem_form.rs  add / edit problem, new contest form
+        │   ├── filter_view.rs   filter popup: checkbox tree + saved filters
+        │   ├── note_editor.rs   full-screen note editor: title, links, ratatui-textarea body
+        │   ├── note_popup.rs    one note, read-only, in a floating window
+        │   └── popup.rs         popup_box, confirm(), prompt(), hints()
+        ├── widgets/         reusable pieces of the views
+        │   ├── header.rs        top line: app name, screen tabs, summary
+        │   ├── keybar.rs        bottom bar of shortcuts and the message
+        │   ├── text_input.rs    one-line text field
+        │   └── picker.rs        single() / multi() choice lists with search; topic_items()
+        └── render/          text to what the terminal shows
+            ├── text.rs          width / fit / wrap_columns / wrap_spans: text by terminal columns
+            ├── markdown.rs      Markdown to wrapped lines (pulldown-cmark) and image spots
+            ├── latex.rs         LaTeX formulas to Unicode text (techxt)
+            └── formula.rs       $$ formulas as images (RaTeX, ratatui-image)
 ```
 
 Tests live next to the code they test (`#[cfg(test)] mod tests` at the end of

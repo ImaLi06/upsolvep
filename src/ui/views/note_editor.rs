@@ -30,16 +30,18 @@ use ratatui::widgets::{Padding, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 
-use super::message::{self, Action};
-use super::picker::{self, PickerItem};
-use super::popup::{self, Unsaved};
-use super::text::fit;
-use super::text_input::TextInput;
-use super::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
-use super::{Screen, external, header, is_cancel, keybar, markdown, read_key};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Id, IdSet, Note, NoteFields, Problem, Topic, find};
+use crate::ui::message::{self, Action};
+use crate::ui::render::markdown;
+use crate::ui::render::text::fit;
+use crate::ui::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
+use crate::ui::views::popup::{self, Unsaved};
+use crate::ui::widgets::picker::{self, PickerItem};
+use crate::ui::widgets::text_input::TextInput;
+use crate::ui::widgets::{header, keybar};
+use crate::ui::{Screen, external, is_cancel, read_key};
 
 const MIN_COLS: u16 = 40;
 const MIN_ROWS: u16 = 10;

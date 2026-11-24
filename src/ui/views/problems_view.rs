@@ -16,14 +16,16 @@ use ratatui::widgets::{
 };
 use ratatui::{DefaultTerminal, Frame};
 
-use super::message::{self, Action};
-use super::picker::{self, PickerItem};
-use super::text::{fit, width, wrap_columns};
-use super::theme::{ACCENT, CURSOR, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, rounded_box};
-use super::{Screen, filter_view, header, keybar, note_popup, popup, problem_form};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{FilterStatus, Id, Note, Platform, Problem, Topic, find};
+use crate::ui::Screen;
+use crate::ui::message::{self, Action};
+use crate::ui::render::text::{fit, width, wrap_columns};
+use crate::ui::theme::{ACCENT, CURSOR, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, rounded_box};
+use crate::ui::views::{filter_view, note_popup, popup, problem_form};
+use crate::ui::widgets::picker::{self, PickerItem};
+use crate::ui::widgets::{header, keybar};
 
 const MIN_COLS: u16 = 80;
 const MIN_ROWS: u16 = 14;

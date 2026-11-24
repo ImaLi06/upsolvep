@@ -5,8 +5,8 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
-use super::text::{fit, width};
-use super::theme::{ACCENT, DIM, RED, bold, fg};
+use crate::ui::render::text::{fit, width};
+use crate::ui::theme::{ACCENT, DIM, RED, bold, fg};
 
 /// Draw the hints, and `message` (if not empty) right-aligned in red,
 /// never over the hints.

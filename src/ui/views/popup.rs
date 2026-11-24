@@ -11,11 +11,11 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Padding, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 
-use super::text::{fit, width};
-use super::text_input::TextInput;
-use super::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
-use super::{is_cancel, read_key};
 use crate::error::Result;
+use crate::ui::render::text::{fit, width};
+use crate::ui::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
+use crate::ui::widgets::text_input::TextInput;
+use crate::ui::{is_cancel, read_key};
 
 /// Blank a `height` x `width` rectangle centred on the screen and draw a
 /// rounded border with a title. Returns the area inside it, 2 columns from

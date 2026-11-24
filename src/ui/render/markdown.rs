@@ -22,9 +22,9 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
-use super::text::{fit, width, wrap_columns, wrap_spans};
-use super::theme::{ACCENT, CODE, DIM, bold, fg};
-use super::{formula, latex};
+use crate::ui::render::text::{fit, width, wrap_columns, wrap_spans};
+use crate::ui::render::{formula, latex};
+use crate::ui::theme::{ACCENT, CODE, DIM, bold, fg};
 
 /// Narrowest layout: below this, lines are laid out this wide anyway (and
 /// clipped by the screen).

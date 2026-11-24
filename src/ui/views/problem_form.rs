@@ -11,17 +11,17 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::{DefaultTerminal, Frame};
 
-use super::message::{self, Action};
-use super::picker::{self, PickerItem};
-use super::popup::{hints, popup_box};
-use super::problems_view::{ProblemsView, platform_style};
-use super::text::fit;
-use super::text_input::TextInput;
-use super::theme::{ACCENT, DIM, GREEN, RED, bold, fg};
-use super::{is_cancel, read_key};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Contest, ContestFields, Id, IdSet, Platform, Problem, ProblemFields, find};
+use crate::ui::message::{self, Action};
+use crate::ui::render::text::fit;
+use crate::ui::theme::{ACCENT, DIM, GREEN, RED, bold, fg};
+use crate::ui::views::popup::{hints, popup_box};
+use crate::ui::views::problems_view::{ProblemsView, platform_style};
+use crate::ui::widgets::picker::{self, PickerItem};
+use crate::ui::widgets::text_input::TextInput;
+use crate::ui::{is_cancel, read_key};
 
 const FORM_WIDTH: u16 = 76;
 const FORM_HEIGHT: u16 = 14;

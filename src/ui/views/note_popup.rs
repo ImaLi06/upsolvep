@@ -8,13 +8,13 @@ use ratatui::text::Line;
 use ratatui::widgets::Padding;
 use ratatui::{DefaultTerminal, Frame};
 
-use super::notes_view::note_lines;
-use super::popup::{hints, popup_frame};
-use super::theme::{ACCENT, DIM, fg};
-use super::{is_cancel, read_key};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::Note;
+use crate::ui::theme::{ACCENT, DIM, fg};
+use crate::ui::views::notes_view::note_lines;
+use crate::ui::views::popup::{hints, popup_frame};
+use crate::ui::{is_cancel, read_key};
 
 /// Widest the window gets; it takes 4/5 of the screen up to this.
 const MAX_COLS: u16 = 100;

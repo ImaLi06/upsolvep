@@ -27,7 +27,7 @@ From an earlier review of the app. None is started; pick one at a time.
 ### 1. Problem form: Esc asks before losing changes
 
 Now Esc (or Ctrl-C) in the problem form cancels at once, and only Ctrl-S
-saves (`src/ui/problem_form.rs`). Ctrl-S never reaches the app in some
+saves (`src/ui/views/problem_form.rs`). Ctrl-S never reaches the app in some
 terminals and multiplexers, and Esc throws the changes away.
 
 Proposal: do as the note editor does. If the form has changes, Esc asks with

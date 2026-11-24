@@ -9,13 +9,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Padding;
 use ratatui::{DefaultTerminal, Frame};
 
-use super::popup::popup_frame;
-use super::text::fit;
-use super::text_input::TextInput;
-use super::theme::{ACCENT, DIM, GREEN, SELECTED_BG, bold, cursor_mark, fg, rgb};
-use super::{is_ctrl_c, read_key};
 use crate::error::Result;
 use crate::model::{Category, Id, IdSet, Rgb, Topic};
+use crate::ui::render::text::fit;
+use crate::ui::theme::{ACCENT, DIM, GREEN, SELECTED_BG, bold, cursor_mark, fg, rgb};
+use crate::ui::views::popup::popup_frame;
+use crate::ui::widgets::text_input::TextInput;
+use crate::ui::{is_ctrl_c, read_key};
 
 const WIDTH: u16 = 56;
 

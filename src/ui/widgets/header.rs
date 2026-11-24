@@ -8,9 +8,9 @@ use ratatui::layout::Rect;
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-use super::Screen;
-use super::text::width;
-use super::theme::{ACCENT, DIM, bold, fg};
+use crate::ui::Screen;
+use crate::ui::render::text::width;
+use crate::ui::theme::{ACCENT, DIM, bold, fg};
 
 pub fn draw(frame: &mut Frame, area: Rect, active: Screen, summary: &str) {
     let tabs = tabs(active);

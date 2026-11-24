@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::text::char_width;
+use crate::ui::render::text::char_width;
 
 /// Longest text a field accepts, in characters.
 const MAX_CHARS: usize = 200;

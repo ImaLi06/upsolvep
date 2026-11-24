@@ -17,8 +17,8 @@ use ratatui::crossterm::terminal::{
 };
 use ratatui::layout::Rect;
 
-use super::formula;
 use crate::error::Result;
+use crate::ui::render::formula;
 
 /// Edit `text` in the user's editor. `Ok(Ok(text))`: the edited text;
 /// `Ok(Err(message))`: the editor could not run or failed, and the text did
