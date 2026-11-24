@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use rusqlite::{Connection, Row, params, params_from_iter};
 
 use super::links::Links;
-use crate::error::{Error, Result};
+use crate::error::{Entity, Error, Result};
 use crate::model::{Filter, FilterStatus, Problem};
 
 /// problem_topic is a rowid table, so rowid follows insertion order.
@@ -42,10 +42,13 @@ pub fn create(conn: &mut Connection, p: &Problem) -> Result<i64> {
         "INSERT INTO problem (name, url, platform_id, contest_id, solved)
          VALUES (?1, ?2, ?3, ?4, ?5)",
         params![p.name, p.url, p.platform_id, p.contest_id, p.solved],
-    )?;
+    )
+    .map_err(Error::on(Entity::Problem))?;
     let id = tx.last_insert_rowid();
     // If a topic fails, `?` returns before commit(): the row is undone too.
-    TOPICS.insert(&tx, id, &p.topic_ids)?;
+    TOPICS
+        .insert(&tx, id, &p.topic_ids)
+        .map_err(Error::on(Entity::Problem))?;
     tx.commit()?;
     Ok(id)
 }
@@ -125,16 +128,20 @@ fn placeholders(n: usize) -> String {
 /// with `p`'s, all or nothing.
 pub fn update(conn: &mut Connection, p: &Problem) -> Result<()> {
     let tx = conn.transaction()?;
-    let changed = tx.execute(
-        "UPDATE problem SET name = ?1, url = ?2, platform_id = ?3,
+    let changed = tx
+        .execute(
+            "UPDATE problem SET name = ?1, url = ?2, platform_id = ?3,
                             contest_id = ?4, solved = ?5
          WHERE id = ?6",
-        params![p.name, p.url, p.platform_id, p.contest_id, p.solved, p.id],
-    )?;
+            params![p.name, p.url, p.platform_id, p.contest_id, p.solved, p.id],
+        )
+        .map_err(Error::on(Entity::Problem))?;
     if changed == 0 {
         return Err(Error::NotFound); // tx dropped: nothing was written
     }
-    TOPICS.replace(&tx, p.id, &p.topic_ids)?;
+    TOPICS
+        .replace(&tx, p.id, &p.topic_ids)
+        .map_err(Error::on(Entity::Problem))?;
     tx.commit()?;
     Ok(())
 }
@@ -287,9 +294,30 @@ mod tests {
         let mut bad_contest = s.problem("Bad contest");
         bad_contest.contest_id = Some(999999);
 
-        for bad in [empty_name, bad_platform, bad_contest] {
+        let err = create(&mut s.conn, &empty_name).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::EmptyField {
+                    entity: Entity::Problem,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        for bad in [bad_platform, bad_contest] {
             let err = create(&mut s.conn, &bad).unwrap_err();
-            assert!(err.is_constraint(), "{}: {err}", bad.name);
+            assert!(
+                matches!(
+                    err,
+                    Error::InvalidLink {
+                        entity: Entity::Problem,
+                        ..
+                    }
+                ),
+                "{}: {err:?}",
+                bad.name
+            );
         }
         assert_eq!(s.count("problem"), before);
     }
@@ -302,7 +330,7 @@ mod tests {
         p.topic_ids = [s.topic_a, 999999].into_iter().collect();
 
         let err = create(&mut s.conn, &p).unwrap_err();
-        assert!(err.is_constraint());
+        assert!(matches!(err, Error::InvalidLink { .. }), "{err:?}");
         assert_eq!(s.count("problem"), 0);
         assert_eq!(s.count("problem_topic"), 0);
         assert!(s.conn.is_autocommit(), "no transaction left open");
@@ -369,12 +397,14 @@ mod tests {
         let mut p = get(&s.conn, id).unwrap();
         p.name = "Changed".into();
         p.topic_ids.insert(999999);
-        assert!(update(&mut s.conn, &p).unwrap_err().is_constraint());
+        let err = update(&mut s.conn, &p).unwrap_err();
+        assert!(matches!(err, Error::InvalidLink { .. }), "{err:?}");
 
         // Invalid field (empty name): rejected before touching the topics.
         let mut p = get(&s.conn, id).unwrap();
         p.name = String::new();
-        assert!(update(&mut s.conn, &p).unwrap_err().is_constraint());
+        let err = update(&mut s.conn, &p).unwrap_err();
+        assert!(matches!(err, Error::EmptyField { .. }), "{err:?}");
 
         let got = get(&s.conn, id).unwrap();
         assert_eq!(got.name, "Original");

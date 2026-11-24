@@ -63,8 +63,9 @@ let conn = db::open_in_memory().unwrap();     // schema + seed applied
 
 - `db::testing::query_int(&conn, "SELECT count(*) FROM problem")` runs a
   query that returns one integer: counts, `min(id)`, a stored status...
-- `err.is_constraint()` (on `crate::error::Error`) is true when the schema
-  rejected the data (`CHECK`, `NOT NULL`, `UNIQUE`, foreign key).
+- Data rejected by the schema is asserted by its variant and entity:
+  `assert!(matches!(err, Error::EmptyField { entity: Entity::Note, .. }), "{err:?}")`.
+  `src/error.rs` has a test for each SQLite code it maps.
 - `conn.is_autocommit()` is false while a transaction is open: tests of
   failed writes check it to prove nothing was left half done.
 - Ids for valid data come from the seed rather than being hard-coded:
@@ -83,7 +84,7 @@ fn create_is_atomic() {
     p.topic_ids = [s.topic_a, 999999].into_iter().collect();
 
     let err = create(&mut s.conn, &p).unwrap_err();
-    assert!(err.is_constraint());
+    assert!(matches!(err, Error::InvalidLink { .. }), "{err:?}");
     assert_eq!(s.count("problem"), 0);
     assert!(s.conn.is_autocommit(), "no transaction left open");
 }

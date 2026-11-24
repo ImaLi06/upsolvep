@@ -11,7 +11,7 @@
 use rusqlite::{Connection, Row, params};
 
 use super::links::Links;
-use crate::error::{Error, Result};
+use crate::error::{Entity, Error, Result};
 use crate::model::Note;
 
 const TOPICS: Links = Links {
@@ -56,10 +56,15 @@ pub fn create(conn: &mut Connection, n: &Note) -> Result<i64> {
         "INSERT INTO note (title, body, created_at, updated_at)
          VALUES (?1, ?2, unixepoch(), unixepoch())",
         params![n.title, n.body],
-    )?;
+    )
+    .map_err(Error::on(Entity::Note))?;
     let id = tx.last_insert_rowid();
-    TOPICS.insert(&tx, id, &n.topic_ids)?;
-    PROBLEMS.insert(&tx, id, &n.problem_ids)?;
+    TOPICS
+        .insert(&tx, id, &n.topic_ids)
+        .map_err(Error::on(Entity::Note))?;
+    PROBLEMS
+        .insert(&tx, id, &n.problem_ids)
+        .map_err(Error::on(Entity::Note))?;
     tx.commit()?;
     Ok(id)
 }
@@ -82,15 +87,21 @@ pub fn load(conn: &Connection) -> Result<Vec<Note>> {
 /// nothing. `updated_at` becomes "now"; `created_at` is kept.
 pub fn update(conn: &mut Connection, n: &Note) -> Result<()> {
     let tx = conn.transaction()?;
-    let changed = tx.execute(
-        "UPDATE note SET title = ?1, body = ?2, updated_at = unixepoch() WHERE id = ?3",
-        params![n.title, n.body, n.id],
-    )?;
+    let changed = tx
+        .execute(
+            "UPDATE note SET title = ?1, body = ?2, updated_at = unixepoch() WHERE id = ?3",
+            params![n.title, n.body, n.id],
+        )
+        .map_err(Error::on(Entity::Note))?;
     if changed == 0 {
         return Err(Error::NotFound);
     }
-    TOPICS.replace(&tx, n.id, &n.topic_ids)?;
-    PROBLEMS.replace(&tx, n.id, &n.problem_ids)?;
+    TOPICS
+        .replace(&tx, n.id, &n.topic_ids)
+        .map_err(Error::on(Entity::Note))?;
+    PROBLEMS
+        .replace(&tx, n.id, &n.problem_ids)
+        .map_err(Error::on(Entity::Note))?;
     tx.commit()?;
     Ok(())
 }
@@ -217,9 +228,30 @@ mod tests {
         let mut bad_problem = s.linked_note("Bad problem");
         bad_problem.problem_ids.insert(999999);
 
-        for bad in [no_title, bad_topic, bad_problem] {
+        let err = create(&mut s.conn, &no_title).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::EmptyField {
+                    entity: Entity::Note,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        for bad in [bad_topic, bad_problem] {
             let err = create(&mut s.conn, &bad).unwrap_err();
-            assert!(err.is_constraint(), "{:?}: {err}", bad.title);
+            assert!(
+                matches!(
+                    err,
+                    Error::InvalidLink {
+                        entity: Entity::Note,
+                        ..
+                    }
+                ),
+                "{}: {err:?}",
+                bad.title
+            );
         }
         assert_eq!(s.count("note"), 0);
         assert_eq!(s.count("note_topic") + s.count("note_problem"), 0);
@@ -269,7 +301,17 @@ mod tests {
         let mut n = get(&s.conn, id).unwrap();
         n.title = "Changed".into();
         n.problem_ids.insert(999999); // unknown problem
-        assert!(update(&mut s.conn, &n).unwrap_err().is_constraint());
+        let err = update(&mut s.conn, &n).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::InvalidLink {
+                    entity: Entity::Note,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
 
         let got = get(&s.conn, id).unwrap();
         assert_eq!(got.title, "Original");

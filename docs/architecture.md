@@ -230,8 +230,13 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
 - Every function returns `Result<T>` (`src/error.rs`):
   - `Error::NotFound`: no row with that id (detected with `optional()` on
     reads and with the number of changed rows on writes).
-  - Data rejected by the schema comes back as `Error::Db`;
-    `Error::is_constraint()` tells it apart from other database errors.
+  - Data rejected by the schema comes back as a typed variant that names
+    the `Entity` being saved (problem, contest, note, filter):
+    `Duplicate` (UNIQUE), `EmptyField` (NOT NULL, or a
+    `CHECK (<column> <> '')`), `InvalidLink` (foreign key) and `Invalid`
+    (any other CHECK). Each write maps its errors with
+    `.map_err(Error::on(Entity::Problem))?`; `src/error.rs` is the only
+    place that reads SQLite's codes. The SQLite error stays as the source.
   - `Error::DefaultFilter`: an attempt to delete the default filter.
 - `create` / `save_as` return the new id; they do not modify their argument.
 - Writes that touch more than one table (a row and its junction rows) run in

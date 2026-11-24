@@ -2,6 +2,7 @@
 
 use super::App;
 use crate::db;
+use crate::error::Error;
 use crate::model::{Contest, Problem};
 
 impl App {
@@ -38,7 +39,7 @@ impl App {
         };
         let id = match result {
             Ok(id) => id,
-            Err(e) if e.is_constraint() => {
+            Err(Error::EmptyField { .. } | Error::InvalidLink { .. } | Error::Invalid { .. }) => {
                 // The schema rejected a field: empty name, missing platform...
                 self.message = "Cannot save: the name is empty or a field is invalid".into();
                 return false;
@@ -59,12 +60,13 @@ impl App {
     }
 
     /// Create contest `c` and reload the contest list. Returns its id, or
-    /// `None` on error (empty name, year <= 0, same name and year already
-    /// used) with the message set.
+    /// `None` on error with the message set: "That contest already exists"
+    /// for a used name and year, the error itself for anything else (empty
+    /// name, year <= 0).
     pub fn create_contest(&mut self, c: &Contest) -> Option<i64> {
         let id = match db::contest::create(&self.conn, c) {
             Ok(id) => id,
-            Err(e) if e.is_constraint() => {
+            Err(Error::Duplicate { .. }) => {
                 // UNIQUE (name, year): the form already checks name and year.
                 self.message = "That contest already exists".into();
                 return None;
@@ -112,6 +114,12 @@ mod tests {
         let mut app = app();
         assert!(!app.save_problem(&problem(&app, "")));
         assert!(app.message.contains("name is empty"));
+        assert!(app.problems.is_empty());
+
+        let mut unknown_topic = problem(&app, "A");
+        unknown_topic.topic_ids.insert(999999);
+        assert!(!app.save_problem(&unknown_topic));
+        assert!(app.message.contains("a field is invalid"));
         assert!(app.problems.is_empty());
     }
 
@@ -171,5 +179,37 @@ mod tests {
 
         assert_eq!(app.create_contest(&c), None); // same name and year
         assert_eq!(app.message, "That contest already exists");
+    }
+
+    #[test]
+    fn create_contest_with_empty_name_says_so() {
+        let mut app = app();
+        let c = crate::model::Contest {
+            name: String::new(),
+            year: 2024,
+            ..Default::default()
+        };
+        assert_eq!(app.create_contest(&c), None);
+        assert_eq!(
+            app.message,
+            "Cannot create the contest: the contest name is empty"
+        );
+        assert!(app.contests.is_empty());
+    }
+
+    #[test]
+    fn create_contest_with_bad_year_says_so() {
+        let mut app = app();
+        let c = crate::model::Contest {
+            name: "ICPC".into(),
+            year: 0,
+            ..Default::default()
+        };
+        assert_eq!(app.create_contest(&c), None);
+        assert_eq!(
+            app.message,
+            "Cannot create the contest: the contest has an invalid value"
+        );
+        assert!(app.contests.is_empty());
     }
 }

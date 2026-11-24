@@ -2,6 +2,7 @@
 
 use super::App;
 use crate::db;
+use crate::error::Error;
 use crate::model::Note;
 
 impl App {
@@ -54,7 +55,7 @@ impl App {
                 self.reload_notes(Some(id));
                 true
             }
-            Err(e) if e.is_constraint() => {
+            Err(Error::EmptyField { .. } | Error::InvalidLink { .. }) => {
                 // The schema rejected it: empty title, unknown link.
                 self.message = "Cannot save: the title is empty or a link is invalid".into();
                 false
@@ -173,6 +174,12 @@ mod tests {
         let mut app = app();
         assert!(!app.save_note(&note("")));
         assert!(app.message.contains("title is empty"));
+        assert!(app.notes.is_empty());
+
+        let mut unknown_problem = note("Linked");
+        unknown_problem.problem_ids.insert(999999);
+        assert!(!app.save_note(&unknown_problem));
+        assert!(app.message.contains("a link is invalid"));
         assert!(app.notes.is_empty());
 
         let mut gone = note("Gone");

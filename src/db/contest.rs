@@ -5,7 +5,7 @@
 
 use rusqlite::{Connection, params};
 
-use crate::error::Result;
+use crate::error::{Entity, Error, Result};
 use crate::model::Contest;
 
 /// Insert `c` (its id is ignored) and return the new id.
@@ -13,7 +13,8 @@ pub fn create(conn: &Connection, c: &Contest) -> Result<i64> {
     conn.execute(
         "INSERT INTO contest (name, year, url) VALUES (?1, ?2, ?3)",
         params![c.name, c.year, c.url], // url None -> NULL
-    )?;
+    )
+    .map_err(Error::on(Entity::Contest))?;
     Ok(conn.last_insert_rowid())
 }
 
@@ -77,14 +78,39 @@ mod tests {
         create(&conn, &contest("ICPC World Finals", 2019, None)).unwrap();
         let before = query_int(&conn, "SELECT count(*) FROM contest");
 
-        for bad in [
-            contest("ICPC World Finals", 2019, None), // same name and year
-            contest("", 2020, None),                  // empty name
-            contest("Bad year", 0, None),
-        ] {
-            let err = create(&conn, &bad).unwrap_err();
-            assert!(err.is_constraint(), "{bad:?}: {err}");
-        }
+        let err = create(&conn, &contest("ICPC World Finals", 2019, None)).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::Duplicate {
+                    entity: Entity::Contest,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        let err = create(&conn, &contest("", 2020, None)).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::EmptyField {
+                    entity: Entity::Contest,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        let err = create(&conn, &contest("Bad year", 0, None)).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::Invalid {
+                    entity: Entity::Contest,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
         assert_eq!(query_int(&conn, "SELECT count(*) FROM contest"), before);
     }
 

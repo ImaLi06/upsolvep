@@ -2,6 +2,7 @@
 
 use super::App;
 use crate::db;
+use crate::error::Error;
 use crate::model::Filter;
 
 impl App {
@@ -59,7 +60,7 @@ impl App {
                 self.reload_saved();
                 true
             }
-            Err(e) if e.is_constraint() => {
+            Err(Error::EmptyField { .. } | Error::Duplicate { .. }) => {
                 // Empty name, or one that is already used (UNIQUE).
                 self.message = "The name is empty or already used".into();
                 false
@@ -147,6 +148,10 @@ mod tests {
         };
         assert!(app.save_filter_as(&solved, "Done"));
         assert!(!app.save_filter_as(&solved, "Done")); // name taken
+        assert_eq!(app.message, "The name is empty or already used");
+        assert_eq!(app.saved_filters.len(), 1);
+        app.message.clear();
+        assert!(!app.save_filter_as(&solved, "")); // empty name
         assert_eq!(app.message, "The name is empty or already used");
         assert_eq!(app.saved_filters.len(), 1);
         assert!(app.filter.is_default, "saving does not activate it");

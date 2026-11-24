@@ -12,7 +12,7 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::links::Links;
-use crate::error::{Error, Result};
+use crate::error::{Entity, Error, Result};
 use crate::model::{Filter, FilterStatus};
 
 const CATEGORIES: Links = Links {
@@ -110,15 +110,21 @@ pub fn load_saved(conn: &Connection) -> Result<Vec<Filter>> {
 /// replaced), all or nothing. The name and is_default are not changed.
 pub fn update(conn: &mut Connection, f: &Filter) -> Result<()> {
     let tx = conn.transaction()?;
-    let changed = tx.execute(
-        "UPDATE saved_filter SET status = ?1 WHERE id = ?2",
-        params![f.status, f.id],
-    )?;
+    let changed = tx
+        .execute(
+            "UPDATE saved_filter SET status = ?1 WHERE id = ?2",
+            params![f.status, f.id],
+        )
+        .map_err(Error::on(Entity::Filter))?;
     if changed == 0 {
         return Err(Error::NotFound);
     }
-    CATEGORIES.replace(&tx, f.id, &f.category_ids)?;
-    TOPICS.replace(&tx, f.id, &f.topic_ids)?;
+    CATEGORIES
+        .replace(&tx, f.id, &f.category_ids)
+        .map_err(Error::on(Entity::Filter))?;
+    TOPICS
+        .replace(&tx, f.id, &f.topic_ids)
+        .map_err(Error::on(Entity::Filter))?;
     tx.commit()?;
     Ok(())
 }
@@ -130,10 +136,15 @@ pub fn save_as(conn: &mut Connection, f: &Filter, name: &str) -> Result<i64> {
     tx.execute(
         "INSERT INTO saved_filter (name, is_default, status) VALUES (?1, 0, ?2)",
         params![name, f.status],
-    )?;
+    )
+    .map_err(Error::on(Entity::Filter))?;
     let id = tx.last_insert_rowid();
-    CATEGORIES.insert(&tx, id, &f.category_ids)?;
-    TOPICS.insert(&tx, id, &f.topic_ids)?;
+    CATEGORIES
+        .insert(&tx, id, &f.category_ids)
+        .map_err(Error::on(Entity::Filter))?;
+    TOPICS
+        .insert(&tx, id, &f.topic_ids)
+        .map_err(Error::on(Entity::Filter))?;
     tx.commit()?;
     Ok(id)
 }
@@ -280,7 +291,17 @@ mod tests {
         f.status = FilterStatus::Unsolved;
         f.category_ids.insert(s.cat_a);
         f.topic_ids.insert(999999); // unknown topic
-        assert!(update(&mut s.conn, &f).unwrap_err().is_constraint());
+        let err = update(&mut s.conn, &f).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::InvalidLink {
+                    entity: Entity::Filter,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
 
         assert_eq!(get_default(&s.conn).unwrap(), before);
         assert!(s.conn.is_autocommit(), "no transaction left open");
@@ -315,20 +336,37 @@ mod tests {
         let links = s.count_links();
 
         let empty = Filter::default();
-        for name in ["", "Default", "Taken"] {
+        let err = save_as(&mut s.conn, &empty, "").unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::EmptyField {
+                    entity: Entity::Filter,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+        for name in ["Default", "Taken"] {
             let err = save_as(&mut s.conn, &empty, name).unwrap_err();
-            assert!(err.is_constraint(), "{name:?}: {err}");
+            assert!(
+                matches!(
+                    err,
+                    Error::Duplicate {
+                        entity: Entity::Filter,
+                        ..
+                    }
+                ),
+                "{name:?}: {err:?}"
+            );
         }
         // Valid name, unknown category: the new filter row is undone too.
         let half_valid = Filter {
             category_ids: [999999].into_iter().collect(),
             ..Filter::default()
         };
-        assert!(
-            save_as(&mut s.conn, &half_valid, "Half valid")
-                .unwrap_err()
-                .is_constraint()
-        );
+        let err = save_as(&mut s.conn, &half_valid, "Half valid").unwrap_err();
+        assert!(matches!(err, Error::InvalidLink { .. }), "{err:?}");
 
         assert_eq!(
             query_int(&s.conn, "SELECT count(*) FROM saved_filter"),
