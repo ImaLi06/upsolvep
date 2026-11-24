@@ -2,6 +2,6 @@
 //! images, and text measured in terminal columns.
 
 pub(super) mod formula;
-pub(super) mod latex;
+mod latex;
 pub(super) mod markdown;
 pub(super) mod text;
