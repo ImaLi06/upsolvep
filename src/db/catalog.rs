@@ -28,7 +28,7 @@ impl FromSql for Rgb {
 /// # Errors
 ///
 /// `Error::Db` if the query fails or a stored colour is out of range.
-pub fn platforms(conn: &Connection) -> Result<Vec<Platform>> {
+pub fn load_platforms(conn: &Connection) -> Result<Vec<Platform>> {
     let mut st =
         conn.prepare("SELECT id, name, color FROM platform ORDER BY name COLLATE NOCASE")?;
     let rows = st.query_map([], |row| {
@@ -46,7 +46,7 @@ pub fn platforms(conn: &Connection) -> Result<Vec<Platform>> {
 /// # Errors
 ///
 /// `Error::Db` if the query fails.
-pub fn categories(conn: &Connection) -> Result<Vec<Category>> {
+pub fn load_categories(conn: &Connection) -> Result<Vec<Category>> {
     let mut st =
         conn.prepare("SELECT id, name, icon FROM category ORDER BY name COLLATE NOCASE")?;
     let rows = st.query_map([], |row| {
@@ -64,7 +64,7 @@ pub fn categories(conn: &Connection) -> Result<Vec<Category>> {
 /// # Errors
 ///
 /// `Error::Db` if the query fails.
-pub fn topics(conn: &Connection) -> Result<Vec<Topic>> {
+pub fn load_topics(conn: &Connection) -> Result<Vec<Topic>> {
     let mut st = conn.prepare(
         "SELECT t.id, t.name, t.category_id
          FROM topic t JOIN category c ON c.id = t.category_id
@@ -100,7 +100,7 @@ mod tests {
         conn.execute("INSERT INTO platform (name, color) VALUES ('zz', NULL)", [])
             .unwrap();
 
-        let list = platforms(&conn).unwrap();
+        let list = load_platforms(&conn).unwrap();
         assert_eq!(
             list.len() as i64,
             query_int(&conn, "SELECT count(*) FROM platform")
@@ -146,7 +146,7 @@ mod tests {
         conn.execute("INSERT INTO category (name, icon) VALUES ('zz', NULL)", [])
             .unwrap();
 
-        let list = categories(&conn).unwrap();
+        let list = load_categories(&conn).unwrap();
         assert_eq!(
             list.len() as i64,
             query_int(&conn, "SELECT count(*) FROM category")
@@ -159,8 +159,8 @@ mod tests {
     #[test]
     fn every_topic_has_a_category() {
         let conn = open_in_memory().unwrap();
-        let cats = categories(&conn).unwrap();
-        let list = topics(&conn).unwrap();
+        let cats = load_categories(&conn).unwrap();
+        let list = load_topics(&conn).unwrap();
         assert_eq!(
             list.len() as i64,
             query_int(&conn, "SELECT count(*) FROM topic")
@@ -173,6 +173,6 @@ mod tests {
     #[test]
     fn error_on_a_database_without_tables() {
         let raw = Connection::open_in_memory().unwrap();
-        assert!(platforms(&raw).is_err());
+        assert!(load_platforms(&raw).is_err());
     }
 }

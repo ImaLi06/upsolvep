@@ -62,9 +62,9 @@ impl App {
     pub fn new(conn: Connection) -> Result<App> {
         let filter = db::filter::get_default(&conn)?; // active on startup
         Ok(App {
-            platforms: db::catalog::platforms(&conn)?,
-            categories: db::catalog::categories(&conn)?,
-            topics: db::catalog::topics(&conn)?,
+            platforms: db::catalog::load_platforms(&conn)?,
+            categories: db::catalog::load_categories(&conn)?,
+            topics: db::catalog::load_topics(&conn)?,
             contests: db::contest::load(&conn)?,
             default_filter_id: filter.id,
             saved_filters: db::filter::load_saved(&conn)?,
@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn new_loads_stored_data() {
         let mut conn = db::open_in_memory().unwrap();
-        let platform_id = db::catalog::platforms(&conn).unwrap()[0].id;
+        let platform_id = db::catalog::load_platforms(&conn).unwrap()[0].id;
         let p = ProblemFields::named("A", platform_id);
         let problem_id = db::problem::create(&mut conn, &p).unwrap();
         let note = NoteFields {

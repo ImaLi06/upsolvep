@@ -71,7 +71,7 @@ upsolvep/
     │   ├── schema.sql       tables and indexes, embedded with include_str!
     │   ├── seed.rs          predefined platforms, categories, topics, default filter
     │   ├── links.rs         junction tables (problem_topic, saved_filter_*, note_*)
-    │   ├── catalog.rs       platforms(), categories(), topics()
+    │   ├── catalog.rs       load_platforms(), load_categories(), load_topics()
     │   ├── contest.rs       create(), load()
     │   ├── problem.rs       create(), load(filter), names(), update(), set_solved(), delete()
     │   ├── note.rs          create(), load(), update(), delete()
