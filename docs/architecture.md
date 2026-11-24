@@ -77,8 +77,8 @@ upsolvep/
     │   ├── note.rs          create(), get() (tests), load(), update(), delete()
     │   └── filter.rs        get(), get_default(), load_saved(), set_selection(), create(), delete()
     ├── app/
-    │   ├── mod.rs           App struct, new(), cursor, reload()
-    │   ├── problems.rs      toggle_solved, delete_selected, save_problem, create_contest
+    │   ├── mod.rs           App struct, Done, new(), cursor, reload()
+    │   ├── problems.rs      toggle_solved, delete_selected, save_problem (Saved), create_contest
     │   ├── notes.rs         selected_note, notes_of, move_note_cursor, save_note, delete_selected_note
     │   └── filters.rs       cycle_status, apply_filter, activate_filter, save_filter_as,
     │                        delete_saved_filter
