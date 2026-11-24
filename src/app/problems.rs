@@ -3,13 +3,13 @@
 use super::App;
 use crate::db;
 use crate::error::Error;
-use crate::model::{Contest, ContestFields, Id, Problem};
+use crate::model::{Contest, ContestFields, Id, Problem, ProblemFields};
 
 impl App {
     /// Mark the selected problem solved / unsolved.
     pub fn toggle_solved(&mut self) {
         let Some(p) = self.selected() else { return };
-        let (id, solved) = (p.id, p.solved);
+        let (id, solved) = (p.id, p.fields.solved);
         if let Err(e) = db::problem::set_solved(&self.conn, id, !solved) {
             return self.report("Cannot update the problem", &e);
         }
@@ -28,14 +28,20 @@ impl App {
         self.reload_notes(self.selected_note_id()); // its links to notes are gone
     }
 
-    /// Store `p`: create it if `p.id` is 0, otherwise update it. Then the
-    /// list is reloaded with the cursor on it. Returns true on success; on
-    /// error sets the message and returns false (nothing changes).
-    pub fn save_problem(&mut self, p: &Problem) -> bool {
-        let result = if p.id == Id::default() {
-            db::problem::create(&mut self.conn, p)
-        } else {
-            db::problem::update(&mut self.conn, p).map(|()| p.id)
+    /// Store `fields`: as a new problem if `id` is `None`, otherwise over
+    /// problem `id`. Then the list is reloaded with the cursor on it.
+    /// Returns true on success; on error sets the message and returns false
+    /// (nothing changes).
+    pub fn save_problem(&mut self, id: Option<Id<Problem>>, fields: &ProblemFields) -> bool {
+        let result = match id {
+            None => db::problem::create(&mut self.conn, fields),
+            Some(id) => {
+                let p = Problem {
+                    id,
+                    fields: fields.clone(),
+                };
+                db::problem::update(&mut self.conn, &p).map(|()| id)
+            }
         };
         let id = match result {
             Ok(id) => id,
@@ -89,22 +95,21 @@ impl App {
 mod tests {
     use super::super::tests::{app, problem};
     use crate::db::testing::unknown;
-    use crate::model::{FilterStatus, Id, find};
+    use crate::model::{FilterStatus, find};
 
     #[test]
     fn save_new_then_edit() {
         let mut app = app();
-        assert!(app.save_problem(&problem(&app, "B")));
-        assert!(app.save_problem(&problem(&app, "A")));
+        assert!(app.save_problem(None, &problem(&app, "B")));
+        assert!(app.save_problem(None, &problem(&app, "A")));
 
         // The cursor follows the saved problem.
         let a = app.selected().unwrap().clone();
-        assert_eq!(a.name, "A");
-        assert_ne!(a.id, Id::default());
+        assert_eq!(a.fields.name, "A");
 
-        let mut edited = a.clone();
+        let mut edited = a.fields.clone();
         edited.name = "C".into();
-        assert!(app.save_problem(&edited));
+        assert!(app.save_problem(Some(a.id), &edited));
         assert_eq!(app.selected().unwrap().id, a.id); // moved to the end, cursor too
         assert_eq!(app.cursor, 1);
         assert!(app.message.is_empty());
@@ -113,15 +118,27 @@ mod tests {
     #[test]
     fn invalid_problem_sets_message() {
         let mut app = app();
-        assert!(!app.save_problem(&problem(&app, "")));
+        assert!(!app.save_problem(None, &problem(&app, "")));
         assert!(app.message.contains("name is empty"));
         assert!(app.problems.is_empty());
 
         let mut unknown_topic = problem(&app, "A");
         unknown_topic.topic_ids.insert(unknown());
-        assert!(!app.save_problem(&unknown_topic));
+        assert!(!app.save_problem(None, &unknown_topic));
         assert!(app.message.contains("a field is invalid"));
         assert!(app.problems.is_empty());
+    }
+
+    #[test]
+    fn update_of_a_missing_problem_changes_nothing() {
+        let mut app = app();
+        assert!(!app.save_problem(Some(unknown()), &problem(&app, "Ghost")));
+        assert_eq!(
+            app.message,
+            "Cannot save the problem: the problem no longer exists"
+        );
+        assert!(app.problems.is_empty());
+        assert!(app.conn.is_autocommit(), "no transaction left open");
     }
 
     #[test]
@@ -130,7 +147,7 @@ mod tests {
         app.cycle_status(); // unsolved only
         let mut p = problem(&app, "Done");
         p.solved = true;
-        assert!(app.save_problem(&p));
+        assert!(app.save_problem(None, &p));
         assert!(app.message.contains("hides it"));
     }
 
@@ -138,29 +155,33 @@ mod tests {
     fn toggle_solved_with_status_filter() {
         let mut app = app();
         for name in ["A", "B", "C"] {
-            assert!(app.save_problem(&problem(&app, name)));
+            assert!(app.save_problem(None, &problem(&app, name)));
         }
         app.cycle_status(); // unsolved only
         assert_eq!(app.filter.status, FilterStatus::Unsolved);
         app.cursor = 1; // B
 
         app.toggle_solved(); // B leaves the list; the cursor keeps its row
-        let names: Vec<_> = app.problems.iter().map(|p| p.name.as_str()).collect();
+        let names: Vec<_> = app
+            .problems
+            .iter()
+            .map(|p| p.fields.name.as_str())
+            .collect();
         assert_eq!(names, ["A", "C"]);
-        assert_eq!(app.selected().unwrap().name, "C");
+        assert_eq!(app.selected().unwrap().fields.name, "C");
     }
 
     #[test]
     fn delete_moves_to_next() {
         let mut app = app();
         for name in ["A", "B", "C"] {
-            assert!(app.save_problem(&problem(&app, name)));
+            assert!(app.save_problem(None, &problem(&app, name)));
         }
         app.cursor = 1;
         app.delete_selected();
-        assert_eq!(app.selected().unwrap().name, "C");
+        assert_eq!(app.selected().unwrap().fields.name, "C");
         app.delete_selected(); // last row: cursor moves up
-        assert_eq!(app.selected().unwrap().name, "A");
+        assert_eq!(app.selected().unwrap().fields.name, "A");
         app.delete_selected();
         assert!(app.selected().is_none());
         app.delete_selected(); // empty list: nothing happens

@@ -195,9 +195,9 @@ mod tests {
     #[test]
     fn notes_of_a_problem() {
         let mut app = app();
-        assert!(app.save_problem(&problem(&app, "A")));
+        assert!(app.save_problem(None, &problem(&app, "A")));
         let a = app.selected().unwrap().id;
-        assert!(app.save_problem(&problem(&app, "B")));
+        assert!(app.save_problem(None, &problem(&app, "B")));
         let b = app.selected().unwrap().id;
         for (title, ids) in [("Only A", vec![a]), ("Both", vec![a, b]), ("None", vec![])] {
             let mut n = note(title);
@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn problem_changes_reach_the_notes() {
         let mut app = app();
-        assert!(app.save_problem(&problem(&app, "Two Sum")));
+        assert!(app.save_problem(None, &problem(&app, "Two Sum")));
         let p = app.selected().unwrap().clone();
         let mut n = note("Hashing");
         n.problem_ids = [p.id].into_iter().collect();
@@ -222,9 +222,9 @@ mod tests {
         assert_eq!(app.problem_names[&p.id], "Two Sum");
 
         // Renamed: the note shows the new name.
-        let mut renamed = p.clone();
+        let mut renamed = p.fields.clone();
         renamed.name = "2Sum".into();
-        assert!(app.save_problem(&renamed));
+        assert!(app.save_problem(Some(p.id), &renamed));
         assert_eq!(app.problem_names[&p.id], "2Sum");
 
         // Deleted: the note stays, without the link.

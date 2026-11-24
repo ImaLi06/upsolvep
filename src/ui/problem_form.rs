@@ -20,7 +20,7 @@ use super::theme::{ACCENT, DIM, GREEN, RED, bold, fg};
 use super::{is_cancel, read_key};
 use crate::app::App;
 use crate::error::Result;
-use crate::model::{Contest, ContestFields, Id, Platform, Problem, find};
+use crate::model::{Contest, ContestFields, Id, IdSet, Platform, Problem, ProblemFields, find};
 
 const FORM_WIDTH: u16 = 76;
 const FORM_HEIGHT: u16 = 14;
@@ -91,6 +91,24 @@ enum Pick {
     Topics,
 }
 
+/// The fields of a new problem: empty, on the platform of the selected
+/// problem, else on the first one.
+fn new_problem(app: &App) -> ProblemFields {
+    let platform_id = app
+        .selected()
+        .map(|s| s.fields.platform_id)
+        .or(app.platforms.first().map(|pl| pl.id))
+        .expect("the seed always adds platforms, and they cannot be deleted");
+    ProblemFields {
+        name: String::new(),
+        url: String::new(),
+        platform_id,
+        contest_id: None,
+        solved: false,
+        topic_ids: IdSet::new(),
+    }
+}
+
 /// Run the form over the main screen. `existing`: `None` for a new
 /// problem, otherwise a copy to edit (the app is not touched until it is
 /// saved). Returns true if the problem was saved.
@@ -117,8 +135,10 @@ pub fn run(
 }
 
 struct ProblemForm {
+    /// The problem being edited; `None` for a new one.
+    id: Option<Id<Problem>>,
     /// The edited copy.
-    p: Problem,
+    p: ProblemFields,
     name: TextInput,
     url: TextInput,
     field: Field,
@@ -126,16 +146,12 @@ struct ProblemForm {
 
 impl ProblemForm {
     fn new(app: &App, existing: Option<Problem>) -> Self {
-        let p = existing.unwrap_or_else(|| Problem {
-            // New problem: same platform as the selected one, else the first.
-            platform_id: app
-                .selected()
-                .map(|s| s.platform_id)
-                .or(app.platforms.first().map(|pl| pl.id))
-                .unwrap_or_default(), // no platform: the save is rejected
-            ..Problem::default()
-        });
+        let (id, p) = match existing {
+            Some(p) => (Some(p.id), p.fields),
+            None => (None, new_problem(app)),
+        };
         ProblemForm {
+            id,
             name: TextInput::new(&p.name),
             url: TextInput::new(&p.url),
             p,
@@ -196,7 +212,7 @@ impl ProblemForm {
             self.field = Field::Name;
             return false;
         }
-        app.save_problem(&self.p)
+        app.save_problem(self.id, &self.p)
     }
 
     /// Index of the current platform in the catalog (0 if not found).
@@ -318,7 +334,7 @@ impl ProblemForm {
             return; // the main screen already says "too small"
         }
         let width = (screen.width - 8).min(FORM_WIDTH);
-        let title = if self.p.id == Id::default() {
+        let title = if self.id.is_none() {
             "New problem"
         } else {
             "Edit problem"
@@ -608,9 +624,21 @@ mod tests {
         );
         let saved = app.selected().unwrap();
         assert_eq!(
-            (saved.name.as_str(), saved.url.as_str()),
+            (saved.fields.name.as_str(), saved.fields.url.as_str()),
             ("Two sums", "https://x.y/1")
         );
+    }
+
+    #[test]
+    fn new_problem_takes_the_selected_platform() {
+        let mut app = app();
+        let last = app.platforms.last().unwrap().id;
+        assert_ne!(last, app.platforms[0].id, "the seed has two platforms");
+        assert!(app.save_problem(None, &ProblemFields::named("A", last)));
+
+        let form = ProblemForm::new(&app, None);
+        assert_eq!(form.p.platform_id, last);
+        assert_eq!(form.id, None);
     }
 
     #[test]
@@ -644,7 +672,10 @@ mod tests {
 
         assert_eq!(app.problems.len(), 1);
         let p = &app.problems[0];
-        assert_eq!((p.id, p.name.as_str(), p.solved), (id, "Old name", true));
+        assert_eq!(
+            (p.id, p.fields.name.as_str(), p.fields.solved),
+            (id, "Old name", true)
+        );
     }
 
     #[test]
@@ -716,21 +747,35 @@ mod tests {
         }
     }
 
+    /// Draw `form` on a fake 100x24 terminal and return its text.
+    fn draw(form: &mut ProblemForm, app: &App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|f| form.draw(f, app)).unwrap();
+        let buf = terminal.backend().buffer();
+        let screen: Vec<String> = (0..24)
+            .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        let text = screen.join("\n");
+        println!("{text}");
+        text
+    }
+
+    #[test]
+    fn edit_form_says_edit() {
+        let mut app = app();
+        let platform = app.platforms[0].id;
+        assert!(app.save_problem(None, &ProblemFields::named("A", platform)));
+        let mut form = ProblemForm::new(&app, app.selected().cloned());
+        assert!(draw(&mut form, &app).contains("╭─ Edit problem "));
+    }
+
     #[test]
     fn draws_fields_hints_and_message() {
         let mut app = app();
         app.message = "The name cannot be empty".into();
         let mut form = ProblemForm::new(&app, None);
         form.field = Field::Platform;
-
-        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-        terminal.draw(|f| form.draw(f, &app)).unwrap();
-        let buf = terminal.backend().buffer();
-        let screen: Vec<String> = (0..24)
-            .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect())
-            .collect();
-        println!("{}", screen.join("\n"));
-        let text = screen.join("\n");
+        let text = draw(&mut form, &app);
 
         assert!(text.contains("╭─ New problem "));
         assert!(text.contains("› Platform  ‹ AOJ ›"));

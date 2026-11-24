@@ -54,7 +54,7 @@ mod tests {
     use super::*;
     use crate::db::open_in_memory;
     use crate::db::testing::{query_id, query_int, unknown};
-    use crate::model::{Problem, Topic};
+    use crate::model::{Problem, ProblemFields, Topic};
 
     /// The problem → topic links: a copy of `TOPICS` in `db/problem.rs`,
     /// which is private. Keep the two in sync.
@@ -77,12 +77,7 @@ mod tests {
         let mut conn = open_in_memory().unwrap();
         let platform = query_id(&conn, "SELECT min(id) FROM platform");
         let mut create = |name: &str| {
-            let p = Problem {
-                name: name.into(),
-                url: "https://example.com".into(),
-                platform_id: platform,
-                ..Problem::default()
-            };
+            let p = ProblemFields::named(name, platform);
             crate::db::problem::create(&mut conn, &p).unwrap()
         };
         let (owner_a, owner_b) = (create("A"), create("B"));

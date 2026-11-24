@@ -194,7 +194,7 @@ impl ProblemsView {
 
         let rows = app.problems.iter().enumerate().map(|(i, p)| {
             let selected = i == app.cursor;
-            let mark = if p.solved {
+            let mark = if p.fields.solved {
                 Cell::from(" ✓").style(bold(GREEN))
             } else {
                 Cell::from(" ○").style(fg(DIM))
@@ -203,7 +203,7 @@ impl ProblemsView {
             if selected {
                 name_style = name_style.add_modifier(Modifier::BOLD);
             }
-            let name = Cell::from(fit(&p.name, name_cols)).style(name_style);
+            let name = Cell::from(fit(&p.fields.name, name_cols)).style(name_style);
             Row::new([
                 mark,
                 name,
@@ -309,7 +309,7 @@ impl ProblemsView {
                 let Some(p) = app.selected() else {
                     return Ok(());
                 };
-                let question = format!("Delete \"{}\"?", p.name);
+                let question = format!("Delete \"{}\"?", p.fields.name);
                 // The closure borrows app only while the popup draws.
                 let yes =
                     popup::confirm(terminal, |f| self.draw(f, app), "Delete problem", &question)?;
@@ -405,13 +405,14 @@ pub(super) fn platform_style(app: &App, platform_id: Id<Platform>) -> (String, S
 }
 
 fn platform_cell<'a>(app: &App, p: &Problem) -> Cell<'a> {
-    let (name, style) = platform_style(app, p.platform_id);
+    let (name, style) = platform_style(app, p.fields.platform_id);
     Cell::from(fit(&name, PLATFORM_COLS)).style(style)
 }
 
 /// First topic with its category icon, then "+N" for the rest.
 fn topics_cell<'a>(app: &App, p: &Problem, cols: usize) -> Cell<'a> {
     let Some(t) = p
+        .fields
         .topic_ids
         .iter()
         .next()
@@ -419,7 +420,7 @@ fn topics_cell<'a>(app: &App, p: &Problem, cols: usize) -> Cell<'a> {
     else {
         return Cell::from("—").style(fg(DIM));
     };
-    let n = p.topic_ids.len();
+    let n = p.fields.topic_ids.len();
     let extra = if n > 1 {
         format!(" +{}", n - 1)
     } else {
@@ -434,7 +435,7 @@ fn topics_cell<'a>(app: &App, p: &Problem, cols: usize) -> Cell<'a> {
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
-    let solved = app.problems.iter().filter(|p| p.solved).count();
+    let solved = app.problems.iter().filter(|p| p.fields.solved).count();
     let summary = format!(
         "{} · {} · {} shown · {} solved",
         app.filter.name.as_deref().unwrap_or("filter"),
@@ -453,16 +454,16 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
     let w = usize::from(inner.width);
 
     let label = |text: &str| Span::styled(format!("{text:<10}"), fg(DIM));
-    let (platform, platform_style) = platform_style(app, p.platform_id);
-    let contest = p.contest_id.and_then(|id| find(&app.contests, id));
+    let (platform, platform_style) = platform_style(app, p.fields.platform_id);
+    let contest = p.fields.contest_id.and_then(|id| find(&app.contests, id));
 
     let mut lines = vec![Line::styled(
-        fit(&p.name, w),
+        fit(&p.fields.name, w),
         Style::new().add_modifier(Modifier::BOLD),
     )];
     // The URL is shown whole: a long one takes several lines.
     let url_style = fg(DIM).add_modifier(Modifier::UNDERLINED);
-    let url_lines = wrap_columns(&p.url, w);
+    let url_lines = wrap_columns(&p.fields.url, w);
     if url_lines.is_empty() {
         lines.push(Line::raw("")); // no URL: keep the rows below in place
     }
@@ -482,7 +483,7 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
         ]),
         Line::from(vec![
             label("Status"),
-            if p.solved {
+            if p.fields.solved {
                 Span::styled("✓ solved", fg(GREEN))
             } else {
                 Span::styled("○ unsolved", fg(RED))
@@ -491,10 +492,15 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
         Line::raw(""),
         Line::styled("Topics", fg(DIM)),
     ]);
-    if p.topic_ids.is_empty() {
+    if p.fields.topic_ids.is_empty() {
         lines.push(Line::styled("  —", fg(DIM)));
     }
-    for t in p.topic_ids.iter().filter_map(|id| find(&app.topics, id)) {
+    for t in p
+        .fields
+        .topic_ids
+        .iter()
+        .filter_map(|id| find(&app.topics, id))
+    {
         let category = find(&app.categories, t.category_id).map_or("", |c| c.name.as_str());
         lines.push(Line::from(vec![
             Span::raw("  "),
@@ -515,7 +521,7 @@ mod tests {
 
     use super::*;
     use crate::db;
-    use crate::model::{Note, Problem};
+    use crate::model::{Note, ProblemFields};
 
     /// An app with three problems, listed as "Graph walk", "Two Sum"
     /// (solved, two topics) and "Zeta"; the cursor on the first.
@@ -528,15 +534,13 @@ mod tests {
             ("Graph walk", false, vec![]),
             ("Zeta", false, vec![topics[1]]),
         ] {
-            let p = Problem {
-                name: name.into(),
+            let p = ProblemFields {
                 url: format!("https://example.com/{name}"),
-                platform_id: platform,
                 solved,
                 topic_ids: topic_ids.into_iter().collect(),
-                ..Problem::default()
+                ..ProblemFields::named(name, platform)
             };
-            assert!(app.save_problem(&p));
+            assert!(app.save_problem(None, &p));
         }
         app.cursor = 0;
         app
@@ -583,8 +587,8 @@ mod tests {
         let mut app = app();
         let url = format!("https://example.com/{}/end", "x".repeat(70));
         let mut p = app.selected().unwrap().clone();
-        p.url = url.clone();
-        assert!(app.save_problem(&p));
+        p.fields.url = url.clone();
+        assert!(app.save_problem(Some(p.id), &p.fields));
 
         let screen = render(&mut ProblemsView::default(), &app, 100, 16);
         println!("{screen}");
@@ -616,13 +620,13 @@ mod tests {
         render(&mut view, &app, 100, 16); // sets list_rows for PageDown
 
         press(&mut view, &mut app, KeyCode::Char('G'));
-        assert_eq!(app.selected().unwrap().name, "Zeta");
+        assert_eq!(app.selected().unwrap().fields.name, "Zeta");
         press(&mut view, &mut app, KeyCode::Char('k'));
-        assert_eq!(app.selected().unwrap().name, "Two Sum");
-        assert!(app.selected().unwrap().solved);
+        assert_eq!(app.selected().unwrap().fields.name, "Two Sum");
+        assert!(app.selected().unwrap().fields.solved);
 
         press(&mut view, &mut app, KeyCode::Char(' '));
-        assert!(!app.selected().unwrap().solved);
+        assert!(!app.selected().unwrap().fields.solved);
 
         press(&mut view, &mut app, KeyCode::Char('s'));
         assert_eq!(app.filter.status, FilterStatus::Unsolved);

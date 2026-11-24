@@ -741,12 +741,8 @@ mod tests {
 
     /// A problem named `name` on the first platform, saved; returns its id.
     fn add_problem(app: &mut App, name: &str) -> Id<Problem> {
-        let p = crate::model::Problem {
-            name: name.into(),
-            platform_id: app.platforms[0].id,
-            ..Default::default()
-        };
-        assert!(app.save_problem(&p));
+        let p = crate::model::ProblemFields::named(name, app.platforms[0].id);
+        assert!(app.save_problem(None, &p));
         app.selected().unwrap().id
     }
 

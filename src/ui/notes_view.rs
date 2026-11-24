@@ -371,19 +371,17 @@ mod tests {
 
     use super::*;
     use crate::db;
-    use crate::model::Problem;
+    use crate::model::ProblemFields;
 
     /// An app with one problem and two notes, listed "Segment tree" (body,
     /// a topic and the problem) then "Empty"; the cursor on the first.
     fn app() -> App {
         let mut app = App::new(db::open_in_memory().unwrap()).unwrap();
-        let p = Problem {
-            name: "Static Range Minimum Queries".into(),
+        let p = ProblemFields {
             url: "https://cses.fi/problemset/task/1647".into(),
-            platform_id: app.platforms[0].id,
-            ..Problem::default()
+            ..ProblemFields::named("Static Range Minimum Queries", app.platforms[0].id)
         };
-        assert!(app.save_problem(&p));
+        assert!(app.save_problem(None, &p));
         let problem_id = app.selected().unwrap().id;
         let topic = app.topics[0].clone();
 

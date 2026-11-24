@@ -123,6 +123,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::ProblemFields;
 
     /// An app on a fresh in-memory database.
     pub(super) fn app() -> App {
@@ -130,12 +131,10 @@ mod tests {
     }
 
     /// A valid new problem (no topics, first platform).
-    pub(super) fn problem(app: &App, name: &str) -> Problem {
-        Problem {
-            name: name.into(),
+    pub(super) fn problem(app: &App, name: &str) -> ProblemFields {
+        ProblemFields {
             url: "https://example.com".into(),
-            platform_id: app.platforms[0].id,
-            ..Problem::default()
+            ..ProblemFields::named(name, app.platforms[0].id)
         }
     }
 
@@ -156,20 +155,23 @@ mod tests {
         assert_eq!(app.cursor, 0);
 
         for name in ["A", "B", "C"] {
-            assert!(app.save_problem(&problem(&app, name)));
+            assert!(app.save_problem(None, &problem(&app, name)));
         }
         app.cursor = 0;
         app.move_cursor(10);
         assert_eq!(app.cursor, 2);
         app.move_cursor(-1);
-        assert_eq!(app.selected().unwrap().name, "B");
+        assert_eq!(app.selected().unwrap().fields.name, "B");
         app.move_cursor(-10);
         assert_eq!(app.cursor, 0);
     }
 
     /// Names of the listed problems, in list order.
     fn names(app: &App) -> Vec<&str> {
-        app.problems.iter().map(|p| p.name.as_str()).collect()
+        app.problems
+            .iter()
+            .map(|p| p.fields.name.as_str())
+            .collect()
     }
 
     /// An app listing the problems named in `list` (sorted by name), cursor
@@ -177,7 +179,7 @@ mod tests {
     fn app_with(list: &[&str]) -> App {
         let mut app = app();
         for name in list {
-            assert!(app.save_problem(&problem(&app, name)));
+            assert!(app.save_problem(None, &problem(&app, name)));
         }
         app.cursor = 0;
         app
@@ -187,12 +189,7 @@ mod tests {
     fn new_loads_stored_data() {
         let mut conn = db::open_in_memory().unwrap();
         let platform_id = db::catalog::platforms(&conn).unwrap()[0].id;
-        let p = Problem {
-            name: "A".into(),
-            url: "https://example.com".into(),
-            platform_id,
-            ..Problem::default()
-        };
+        let p = ProblemFields::named("A", platform_id);
         let problem_id = db::problem::create(&mut conn, &p).unwrap();
         let note = Note {
             title: "N".into(),
@@ -220,11 +217,11 @@ mod tests {
         unsolved.status = crate::model::FilterStatus::Unsolved;
         app.apply_filter(&unsolved);
         // Saved while the filter hides it, so the names are rebuilt after.
-        let solved = Problem {
+        let solved = ProblemFields {
             solved: true,
             ..problem(&app, "A")
         };
-        assert!(app.save_problem(&solved));
+        assert!(app.save_problem(None, &solved));
         assert!(app.problems.is_empty());
         assert_eq!(
             app.problem_names.values().collect::<Vec<_>>(),
@@ -242,7 +239,7 @@ mod tests {
         db::problem::create(&mut app.conn, &a).unwrap();
         app.reload(id);
         assert_eq!(names(&app), ["A", "B", "C"]);
-        assert_eq!(app.selected().unwrap().name, "C");
+        assert_eq!(app.selected().unwrap().fields.name, "C");
     }
 
     #[test]
@@ -253,7 +250,7 @@ mod tests {
         db::problem::delete(&app.conn, id.unwrap()).unwrap();
         app.reload(id);
         assert_eq!(app.cursor, 1);
-        assert_eq!(app.selected().unwrap().name, "C");
+        assert_eq!(app.selected().unwrap().fields.name, "C");
     }
 
     #[test]
@@ -264,7 +261,7 @@ mod tests {
         db::problem::delete(&app.conn, id.unwrap()).unwrap();
         app.reload(id);
         assert_eq!(app.cursor, 1);
-        assert_eq!(app.selected().unwrap().name, "B");
+        assert_eq!(app.selected().unwrap().fields.name, "B");
     }
 
     #[test]

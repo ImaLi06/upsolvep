@@ -20,7 +20,7 @@ pub use filter::{CategoryTick, Filter, FilterStatus};
 pub use id::Id;
 pub use id_set::IdSet;
 pub use note::Note;
-pub use problem::Problem;
+pub use problem::{Problem, ProblemFields};
 
 /// Anything identified by a database id.
 pub trait HasId: Sized {

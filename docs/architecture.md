@@ -63,7 +63,7 @@ upsolvep/
     │   ├── id_set.rs        IdSet<T>: ids without duplicates, in insertion order
     │   ├── catalog.rs       Platform, Category, Topic, Rgb
     │   ├── contest.rs       ContestFields, Contest
-    │   ├── problem.rs       Problem
+    │   ├── problem.rs       ProblemFields, Problem
     │   ├── note.rs          Note
     │   └── filter.rs        Filter, FilterStatus, CategoryTick + checkbox tree
     ├── db/
@@ -176,12 +176,13 @@ which does not exist yet.
 - **Optional values are `Option`**: a platform's colour, a category's icon, a
   contest's URL, a problem's contest. `NULL` in the database is `None`.
 - **Fields vs stored**: what the user enters is a fields type without an id
-  (`ContestFields`), used to create; what is loaded is the stored type, the
-  id plus its fields (`Contest { id, fields }`). `create` takes the fields
-  and returns the new id. So far only contests; the others follow (REFACTOR.md,
-  R2).
-- **`id == Id::default()`** (0) means "not stored yet" for problems, notes
-  and filters. Temporary, until they get a fields type too.
+  (`ContestFields`, `ProblemFields`), used to create and edited by forms;
+  what is loaded is the stored type, the id plus its fields
+  (`Problem { id, fields }`), also used to update. `create` takes the fields
+  and returns the new id. A form keeps `Option<Id<_>>` next to the fields it
+  edits: `None` for a new one. Notes and filters follow (REFACTOR.md, R2).
+- **`id == Id::default()`** (0) means "not stored yet" for notes and filters.
+  Temporary, until they get a fields type too.
 - **`IdSet<T>`** is a list of `Id<T>` without duplicates that **keeps insertion
   order**. Order matters: a problem's topics are stored and shown in the order
   they were ticked, and the list shows the first one. Equality ignores order.

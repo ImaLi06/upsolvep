@@ -10,7 +10,7 @@ use rusqlite::{Connection, Row, params, params_from_iter};
 
 use super::links::Links;
 use crate::error::{Entity, Error, Result};
-use crate::model::{Filter, FilterStatus, Id, Problem, Topic};
+use crate::model::{Filter, FilterStatus, Id, Problem, ProblemFields, Topic};
 
 /// problem_topic is a rowid table, so rowid follows insertion order.
 const TOPICS: Links<Problem, Topic> = Links {
@@ -27,18 +27,20 @@ const COLUMNS: &str = "p.id, p.name, p.url, p.platform_id, p.contest_id, p.solve
 fn read_row(row: &Row) -> rusqlite::Result<Problem> {
     Ok(Problem {
         id: row.get(0)?,
-        name: row.get(1)?,
-        url: row.get(2)?,
-        platform_id: row.get(3)?,
-        contest_id: row.get(4)?, // NULL -> None
-        solved: row.get(5)?,     // 0 / 1 -> bool
-        topic_ids: Default::default(),
+        fields: ProblemFields {
+            name: row.get(1)?,
+            url: row.get(2)?,
+            platform_id: row.get(3)?,
+            contest_id: row.get(4)?, // NULL -> None
+            solved: row.get(5)?,     // 0 / 1 -> bool
+            topic_ids: Default::default(),
+        },
     })
 }
 
-/// Insert `p` and its topics, all or nothing. Its id is ignored; returns the
-/// new id.
-pub fn create(conn: &mut Connection, p: &Problem) -> Result<Id<Problem>> {
+/// Insert a problem with fields `p` and its topics, all or nothing. Returns
+/// the new id.
+pub fn create(conn: &mut Connection, p: &ProblemFields) -> Result<Id<Problem>> {
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO problem (name, url, platform_id, contest_id, solved)
@@ -74,7 +76,7 @@ pub fn load(conn: &Connection, f: &Filter) -> Result<Vec<Problem>> {
         .query_map(params_from_iter(values), read_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for p in &mut problems {
-        p.topic_ids = TOPICS.load(conn, p.id)?;
+        p.fields.topic_ids = TOPICS.load(conn, p.id)?;
     }
     Ok(problems)
 }
@@ -129,13 +131,14 @@ fn placeholders(n: usize) -> String {
 /// Overwrite problem `p.id` with every field of `p` and replace its topics
 /// with `p`'s, all or nothing.
 pub fn update(conn: &mut Connection, p: &Problem) -> Result<()> {
+    let (id, p) = (p.id, &p.fields);
     let tx = conn.transaction()?;
     let changed = tx
         .execute(
             "UPDATE problem SET name = ?1, url = ?2, platform_id = ?3,
                             contest_id = ?4, solved = ?5
          WHERE id = ?6",
-            params![p.name, p.url, p.platform_id, p.contest_id, p.solved, p.id],
+            params![p.name, p.url, p.platform_id, p.contest_id, p.solved, id],
         )
         .map_err(Error::on(Entity::Problem))?;
     if changed == 0 {
@@ -144,7 +147,7 @@ pub fn update(conn: &mut Connection, p: &Problem) -> Result<()> {
         }); // tx dropped: nothing was written
     }
     TOPICS
-        .replace(&tx, p.id, &p.topic_ids)
+        .replace(&tx, id, &p.topic_ids)
         .map_err(Error::on(Entity::Problem))?;
     tx.commit()?;
     Ok(())
@@ -216,12 +219,10 @@ mod tests {
 
     impl Setup {
         /// A valid problem without contest or topics.
-        fn problem(&self, name: &str) -> Problem {
-            Problem {
-                name: name.into(),
+        fn problem(&self, name: &str) -> ProblemFields {
+            ProblemFields {
                 url: "https://example.com/problem".into(),
-                platform_id: self.platform,
-                ..Problem::default()
+                ..ProblemFields::named(name, self.platform)
             }
         }
 
@@ -267,12 +268,12 @@ mod tests {
 
         let got = get(&s.conn, id).unwrap();
         assert_eq!(got.id, id);
-        assert_eq!(got.name, "Two Sum");
-        assert_eq!(got.url, p.url);
-        assert_eq!(got.platform_id, s.platform);
-        assert_eq!(got.contest_id, None);
-        assert!(got.solved);
-        assert_eq!(ids(&got.topic_ids), [s.topic_b, s.topic_a]);
+        assert_eq!(got.fields.name, "Two Sum");
+        assert_eq!(got.fields.url, p.url);
+        assert_eq!(got.fields.platform_id, s.platform);
+        assert_eq!(got.fields.contest_id, None);
+        assert!(got.fields.solved);
+        assert_eq!(ids(&got.fields.topic_ids), [s.topic_b, s.topic_a]);
     }
 
     #[test]
@@ -288,8 +289,8 @@ mod tests {
         let id = create(&mut s.conn, &p).unwrap();
 
         let got = get(&s.conn, id).unwrap();
-        assert_eq!(got.contest_id, Some(contest_id));
-        assert!(got.topic_ids.is_empty());
+        assert_eq!(got.fields.contest_id, Some(contest_id));
+        assert!(got.fields.topic_ids.is_empty());
     }
 
     #[test]
@@ -385,28 +386,31 @@ mod tests {
 
         // Edit the loaded copy, as the form does.
         let mut p = get(&s.conn, id).unwrap();
-        p.name = "After".into();
-        p.solved = true;
-        p.topic_ids.remove(s.topic_a); // topics: a, b -> b
+        p.fields.name = "After".into();
+        p.fields.solved = true;
+        p.fields.topic_ids.remove(s.topic_a); // topics: a, b -> b
         update(&mut s.conn, &p).unwrap();
 
         let mut got = get(&s.conn, id).unwrap();
-        assert_eq!(got.name, "After");
-        assert!(got.solved);
-        assert_eq!(ids(&got.topic_ids), [s.topic_b]);
+        assert_eq!(got.fields.name, "After");
+        assert!(got.fields.solved);
+        assert_eq!(ids(&got.fields.topic_ids), [s.topic_b]);
 
         // Clearing every topic works too.
-        got.topic_ids = IdSet::new();
+        got.fields.topic_ids = IdSet::new();
         update(&mut s.conn, &got).unwrap();
-        assert!(get(&s.conn, id).unwrap().topic_ids.is_empty());
+        assert!(get(&s.conn, id).unwrap().fields.topic_ids.is_empty());
     }
 
     #[test]
     fn update_missing() {
         let mut s = setup();
-        let mut p = s.problem("Ghost");
-        p.id = unknown();
-        p.topic_ids = [s.topic_a].into_iter().collect();
+        let mut fields = s.problem("Ghost");
+        fields.topic_ids = [s.topic_a].into_iter().collect();
+        let p = Problem {
+            id: unknown(),
+            fields,
+        };
 
         assert!(matches!(
             update(&mut s.conn, &p),
@@ -424,20 +428,20 @@ mod tests {
 
         // Valid fields but an unknown topic: the whole update is undone.
         let mut p = get(&s.conn, id).unwrap();
-        p.name = "Changed".into();
-        p.topic_ids.insert(unknown());
+        p.fields.name = "Changed".into();
+        p.fields.topic_ids.insert(unknown());
         let err = update(&mut s.conn, &p).unwrap_err();
         assert!(matches!(err, Error::InvalidLink { .. }), "{err:?}");
 
         // Invalid field (empty name): rejected before touching the topics.
         let mut p = get(&s.conn, id).unwrap();
-        p.name = String::new();
+        p.fields.name = String::new();
         let err = update(&mut s.conn, &p).unwrap_err();
         assert!(matches!(err, Error::EmptyField { .. }), "{err:?}");
 
         let got = get(&s.conn, id).unwrap();
-        assert_eq!(got.name, "Original");
-        assert_eq!(ids(&got.topic_ids), [s.topic_a, s.topic_b]);
+        assert_eq!(got.fields.name, "Original");
+        assert_eq!(ids(&got.fields.topic_ids), [s.topic_a, s.topic_b]);
         assert!(s.conn.is_autocommit());
     }
 
@@ -448,12 +452,12 @@ mod tests {
 
         set_solved(&s.conn, id, true).unwrap();
         let got = get(&s.conn, id).unwrap();
-        assert!(got.solved);
-        assert_eq!(got.name, "Toggle");
-        assert_eq!(got.topic_ids.len(), 2);
+        assert!(got.fields.solved);
+        assert_eq!(got.fields.name, "Toggle");
+        assert_eq!(got.fields.topic_ids.len(), 2);
 
         set_solved(&s.conn, id, false).unwrap();
-        assert!(!get(&s.conn, id).unwrap().solved);
+        assert!(!get(&s.conn, id).unwrap().fields.solved);
 
         assert!(matches!(
             set_solved(&s.conn, unknown(), true),
@@ -514,7 +518,7 @@ mod tests {
         let names = |f: &Filter| -> String {
             let list = load(&s.conn, f).unwrap();
             list.iter()
-                .map(|p| p.name.as_str())
+                .map(|p| p.fields.name.as_str())
                 .collect::<Vec<_>>()
                 .join(",")
         };
@@ -523,7 +527,7 @@ mod tests {
         let mut f = Filter::default();
         assert_eq!(names(&f), "A,B,C,D,E");
         let all = load(&s.conn, &f).unwrap();
-        assert_eq!(ids(&all[4].topic_ids), [t1, t2]);
+        assert_eq!(ids(&all[4].fields.topic_ids), [t1, t2]);
 
         // Status only.
         f.status = FilterStatus::Solved;

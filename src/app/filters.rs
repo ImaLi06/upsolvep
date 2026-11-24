@@ -117,15 +117,15 @@ mod tests {
         let topic = app.topics[0].id;
         let mut tagged = problem(&app, "Tagged");
         tagged.topic_ids.insert(topic);
-        assert!(app.save_problem(&tagged));
-        assert!(app.save_problem(&problem(&app, "Plain")));
+        assert!(app.save_problem(None, &tagged));
+        assert!(app.save_problem(None, &problem(&app, "Plain")));
 
         let mut edited = app.filter.clone();
         edited.topic_ids.insert(topic);
         app.apply_filter(&edited);
 
         assert_eq!(app.problems.len(), 1);
-        assert_eq!(app.problems[0].name, "Tagged");
+        assert_eq!(app.problems[0].fields.name, "Tagged");
         assert!(app.filter.is_default, "id, name and is_default are kept");
         let stored = db::filter::get_default(&app.conn).unwrap();
         assert!(stored.same_selection(&edited));
