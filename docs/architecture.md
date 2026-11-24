@@ -41,8 +41,11 @@ ui::run(&mut app)    takes the terminal, runs until q, gives it back
 ```
 
 Any error is returned with `?` up to `main`, which prints
-`upsolvep: <error>` and exits with status 1. Everything is closed when
-it goes out of scope (`Drop`); there is no explicit cleanup.
+`upsolvep: <error>` and exits with status 1. If the database cannot be
+opened, the message names the file (`Error::Open`), e.g. `upsolvep: cannot
+open the database <path>: database error: file is not a database`.
+Everything is closed when it goes out of scope (`Drop`); there is no
+explicit cleanup.
 
 ## Source layout
 

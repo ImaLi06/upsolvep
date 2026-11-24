@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// Wait this long for a lock held by another process before failing.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -29,8 +29,20 @@ const SCHEMA: &str = include_str!("schema.sql");
 
 /// Open (or create) the database at `path`: foreign keys on, missing tables
 /// created, seed data applied.
+///
+/// # Errors
+///
+/// `Error::Open` with `path` and the cause, whatever step failed. SQLite
+/// reads the file lazily, so a file that is not a database only fails in
+/// `init`; it is wrapped too.
 pub fn open(path: &Path) -> Result<Connection> {
-    init(Connection::open(path)?)
+    Connection::open(path)
+        .map_err(Error::from)
+        .and_then(init)
+        .map_err(|source| Error::Open {
+            path: path.to_owned(),
+            source: Box::new(source),
+        })
 }
 
 /// A fresh in-memory database with schema and seed, for tests.
@@ -68,7 +80,12 @@ pub mod testing {
 
 #[cfg(test)]
 mod tests {
+    use std::error::Error as _;
+    use std::fs;
+
+    use super::testing::query_int;
     use super::*;
+    use crate::paths::tests::TempDir;
 
     #[test]
     fn foreign_keys_are_on() {
@@ -94,6 +111,51 @@ mod tests {
             [],
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn open_creates_then_reopens() {
+        let dir = TempDir::new("db-reopen");
+        fs::create_dir_all(&dir.0).unwrap();
+        let path = dir.0.join("problems.db");
+        open(&path).unwrap();
+        let conn = open(&path).unwrap(); // schema and seed applied again
+        assert!(query_int(&conn, "SELECT count(*) FROM platform") > 0);
+    }
+
+    #[test]
+    fn open_names_the_file_that_is_not_a_database() {
+        let dir = TempDir::new("db-junk");
+        fs::create_dir_all(&dir.0).unwrap();
+        let path = dir.0.join("problems.db");
+        let junk = "this is not an SQLite file, just some text ".repeat(50);
+        fs::write(&path, &junk).unwrap();
+
+        let err = open(&path).unwrap_err();
+        assert!(
+            matches!(&err, Error::Open { path: p, .. } if *p == path),
+            "{err:?}"
+        );
+        let message = err.to_string();
+        assert!(
+            message.starts_with("cannot open the database "),
+            "{message}"
+        );
+        assert!(message.contains(&*path.to_string_lossy()), "{message}");
+        assert!(err.source().is_some(), "the cause is kept");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            junk,
+            "the file was not touched"
+        );
+    }
+
+    #[test]
+    fn open_fails_on_a_directory() {
+        let dir = TempDir::new("db-dir");
+        fs::create_dir_all(&dir.0).unwrap();
+        let err = open(&dir.0).unwrap_err();
+        assert!(matches!(err, Error::Open { .. }), "{err:?}");
     }
 
     #[test]

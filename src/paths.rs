@@ -46,15 +46,17 @@ fn create_private_dir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Also used by other modules' tests (`TempDir`).
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A fresh, empty directory under the system temp dir; removed on drop.
-    struct TempDir(PathBuf);
+    pub(crate) struct TempDir(pub(crate) PathBuf);
 
     impl TempDir {
-        fn new(name: &str) -> TempDir {
+        /// `name` must be unique among tests: they run in parallel.
+        pub(crate) fn new(name: &str) -> TempDir {
             let path =
                 std::env::temp_dir().join(format!("upsolvep-test-{}-{name}", std::process::id()));
             let _ = fs::remove_dir_all(&path);

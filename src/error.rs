@@ -1,6 +1,7 @@
 //! The crate's error type, shared by every layer.
 
 use std::fmt;
+use std::path::PathBuf;
 
 use rusqlite::ffi;
 
@@ -13,6 +14,14 @@ pub enum Error {
     /// A file system or terminal error.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// The database file at `path` cannot be opened or set up: no access,
+    /// not an SQLite file, locked by another program, ...
+    #[error("cannot open the database {}: {source}", path.display())]
+    Open {
+        path: PathBuf,
+        #[source]
+        source: Box<Error>,
+    },
     /// The user's data directory is unknown (e.g. `$HOME` is not set).
     #[error("cannot find the data directory (is $HOME set?)")]
     NoDataDir,
