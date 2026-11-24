@@ -16,6 +16,7 @@ use ratatui::widgets::{
 };
 use ratatui::{DefaultTerminal, Frame};
 
+use super::message::{self, Action};
 use super::picker::{self, PickerItem};
 use super::text::{fit, width, wrap_columns};
 use super::theme::{ACCENT, CURSOR, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, rounded_box};
@@ -249,7 +250,10 @@ impl ProblemsView {
             KeyCode::Char('g') | KeyCode::Home => app.move_cursor(-len),
             KeyCode::Char('G') | KeyCode::End => app.move_cursor(len),
             KeyCode::Char(' ') => app.toggle_solved(),
-            KeyCode::Char('s') => app.cycle_status(),
+            KeyCode::Char('s') => {
+                let result = app.cycle_status();
+                message::report(app, Action::SaveFilter, result);
+            }
             KeyCode::Char('q') => app.quit = true,
             KeyCode::Char('d') if app.selected().is_some() => return Some(Modal::ConfirmDelete),
             KeyCode::Char('a') => return Some(Modal::AddProblem),
@@ -787,5 +791,19 @@ mod tests {
         press(&mut view, &mut app, KeyCode::Char('j'));
         assert_eq!(view.focus, Focus::List);
         assert_eq!(app.cursor, 1, "j moved the problem list");
+    }
+
+    #[test]
+    fn s_reports_a_filter_that_cannot_be_saved() {
+        let mut app = app();
+        // The active filter is gone: storing its status fails.
+        app.filter.id = db::testing::unknown();
+        let mut view = ProblemsView::default();
+        press(&mut view, &mut app, KeyCode::Char('s'));
+        assert_eq!(app.filter.selection.status, FilterStatus::All);
+        assert_eq!(
+            app.message,
+            "Cannot save the filter: the filter no longer exists"
+        );
     }
 }

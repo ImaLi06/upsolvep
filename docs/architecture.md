@@ -92,6 +92,7 @@ upsolvep/
         ├── time.rs          timestamps as local dates (jiff)
         ├── header.rs        top line: app name, screen tabs, summary
         ├── keybar.rs        bottom bar of shortcuts and the message
+        ├── message.rs       an action's error or failed reload as message text
         ├── text_input.rs    one-line text field
         ├── popup.rs         popup_box, confirm(), prompt(), hints()
         ├── picker.rs        single() / multi() choice lists with search; topic_items()
@@ -323,19 +324,28 @@ Actions are split by topic into `problems.rs`, `filters.rs` and `notes.rs` (sepa
 connection). Every action follows the same pattern:
 
 1. Call the repository.
-2. On error, put `"<what failed>: <error>"` in `message` (or a friendlier
-   text for constraint errors, e.g. "The name is empty or already used") and
-   leave the state as it was.
-3. On success, reload what changed. `reload(keep_id)` keeps the cursor on that
-   problem if it is still listed; otherwise it keeps the cursor's row, clamped
-   to the new length (so after a delete the next problem is selected).
-   `reload_notes(keep_id)` does the same for the notes and also reloads
-   `problem_names`; it runs after a note is saved (cursor on it) or deleted,
-   and after a problem is saved or deleted (a rename, or links gone with it;
-   the cursor stays on the selected note).
+2. On error, return it (`Result`) and leave the state as it was. `app` has
+   no user-facing text: `ui::message` turns the error into the message line,
+   e.g. "Cannot save the filter: a filter with that name already exists".
+3. On success, reload what changed and return `Done { value, stale }`: the
+   write is kept even if a reload fails, and `stale` holds that failure so
+   the UI reports it. Every reload runs; `stale` is the first that failed.
 
-Actions that build a new value (`apply_filter`) build it aside and replace the
-state only after the write succeeded. `apply_filter` writes nothing if the
+(The problem and note actions still return `bool` / `Option` and set
+`message` themselves; they move to this pattern in R4.3 and R4.4.)
+
+Reloads load everything first and change the state only if it all loaded.
+`reload(keep_id)` keeps the cursor on that problem if it is still listed;
+otherwise it keeps the cursor's row, clamped to the new length (so after a
+delete the next problem is selected). `reload_notes(keep_id)` does the same
+for the notes and also reloads `problem_names`; it runs after a note is
+saved (cursor on it) or deleted, and after a problem is saved or deleted (a
+rename, or links gone with it; the cursor stays on the selected note).
+
+Actions that build a new value (`apply_filter`, `cycle_status`) build it
+aside and replace the state only after the write succeeded.
+`activate_filter` writes nothing: it loads the filter and its problems, and
+replaces both only if both loaded. `apply_filter` writes nothing if the
 selection did not change.
 
 `App` knows nothing about the screen: the list's scroll position belongs to

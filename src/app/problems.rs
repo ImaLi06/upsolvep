@@ -144,7 +144,7 @@ mod tests {
     #[test]
     fn saved_but_hidden_by_filter() {
         let mut app = app();
-        app.cycle_status(); // unsolved only
+        app.cycle_status().unwrap().fresh(); // unsolved only
         let mut p = problem(&app, "Done");
         p.solved = true;
         assert!(app.save_problem(None, &p));
@@ -157,7 +157,7 @@ mod tests {
         for name in ["A", "B", "C"] {
             assert!(app.save_problem(None, &problem(&app, name)));
         }
-        app.cycle_status(); // unsolved only
+        app.cycle_status().unwrap().fresh(); // unsolved only
         assert_eq!(app.filter.selection.status, FilterStatus::Unsolved);
         app.cursor = 1; // B
 

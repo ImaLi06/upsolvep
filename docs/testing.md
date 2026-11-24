@@ -105,7 +105,11 @@ fn create_is_atomic() {
 The helpers in `app::tests` (`app()`, `problem(&app, name)`) are shared with
 `app::problems`, `app::filters` and `app::notes`. Actions are called as the UI
 would and the test checks the resulting state: `app.problems`, `app.cursor`,
-`app.filter`, `app.notes`, `app.message`.
+`app.filter`, `app.notes`, `app.message`. An action that returns
+`Result<Done<T>>` is checked with `.unwrap().fresh()`, which also asserts
+that no reload failed; error paths match the variant
+(`matches!(r, Err(Error::Duplicate { .. }))`). A broken table
+(`DROP TABLE problem`) makes a reload fail after the write.
 
 The UI cannot reach the database, and neither can UI tests: they check
 everything through `App`; notes for a test are stored with `app.save_note`.

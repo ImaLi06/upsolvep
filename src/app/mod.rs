@@ -1,8 +1,10 @@
 //! Application layer: global state plus the actions the UI can trigger.
 //!
-//! An action calls the repositories, reloads what changed and, on error,
-//! turns it into a message for the user and leaves the state as it was.
-//! Depends on `db` and `model`; never on `ui`.
+//! An action calls the repositories and reloads what changed. On error it
+//! returns the error and leaves the state as it was; `ui::message` words
+//! it for the user. (Problem and note actions still set the message
+//! themselves until R4.3 and R4.4.) Depends on `db` and `model`; never on
+//! `ui`.
 //!
 //!   mod.rs       state, startup, cursor, reload
 //!   problems.rs  actions on problems
@@ -20,6 +22,38 @@ use rusqlite::Connection;
 use crate::db;
 use crate::error::{Error, Result};
 use crate::model::{Category, Contest, Filter, Id, Note, Platform, Problem, Topic};
+
+/// What an action that wrote to the database returns: its `value`, and the
+/// error of a reload that failed after the write.
+///
+/// The write is kept either way. With `stale` set, part of the state still
+/// shows the data from before it (a list, or the active filter: see
+/// [`App::delete_saved_filter`]); the UI must report it, not hide it.
+#[derive(Debug)]
+#[must_use]
+pub struct Done<T = ()> {
+    pub value: T,
+    /// The first reload that failed, if any.
+    pub stale: Option<Error>,
+}
+
+impl<T> Done<T> {
+    /// `value`, with the first error among `reloads` (every reload has run
+    /// by then, so a failed one does not stop the others).
+    fn new(value: T, reloads: impl IntoIterator<Item = Result<()>>) -> Done<T> {
+        Done {
+            value,
+            stale: reloads.into_iter().find_map(Result::err),
+        }
+    }
+
+    /// The value, after checking that every reload worked.
+    #[cfg(test)]
+    pub fn fresh(self) -> T {
+        assert!(self.stale.is_none(), "a reload failed: {:?}", self.stale);
+        self.value
+    }
+}
 
 pub struct App {
     /// Private: the UI can read the state but cannot reach the database.
@@ -108,10 +142,16 @@ impl App {
     /// clamped to the new length. On error nothing changes.
     fn reload(&mut self, keep_id: Option<Id<Problem>>) -> Result<()> {
         let fresh = db::problem::load(&self.conn, &self.filter.selection)?;
+        self.set_problems(fresh, keep_id);
+        Ok(())
+    }
+
+    /// List `fresh`, with the cursor on problem `keep_id` if it is listed,
+    /// otherwise on the same row, clamped.
+    fn set_problems(&mut self, fresh: Vec<Problem>, keep_id: Option<Id<Problem>>) {
         let kept = keep_id.and_then(|id| fresh.iter().position(|p| p.id == id));
         self.cursor = cursor_after_reload(kept, self.cursor, fresh.len());
         self.problems = fresh;
-        Ok(())
     }
 
     /// Reload the problems, or report why they could not be loaded.
@@ -224,7 +264,7 @@ mod tests {
         let mut app = app();
         let mut unsolved = app.filter.selection.clone();
         unsolved.status = crate::model::FilterStatus::Unsolved;
-        app.apply_filter(&unsolved);
+        app.apply_filter(&unsolved).unwrap().fresh();
         // Saved while the filter hides it, so the names are rebuilt after.
         let solved = ProblemFields {
             solved: true,

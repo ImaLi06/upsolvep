@@ -10,6 +10,7 @@ mod header;
 mod keybar;
 mod latex;
 mod markdown;
+mod message;
 mod note_editor;
 mod note_popup;
 mod notes_view;

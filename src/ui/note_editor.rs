@@ -790,8 +790,8 @@ mod tests {
         for name in ["beta", "Alpha", "gamma"] {
             add_problem(&mut app, name);
         }
-        app.cycle_status(); // unsolved only
-        app.cycle_status(); // solved only: none listed on the main screen
+        app.cycle_status().unwrap().fresh(); // unsolved only
+        app.cycle_status().unwrap().fresh(); // solved only: none listed on the main screen
         assert!(app.problems.is_empty());
         let labels: Vec<String> = problem_items(&app).into_iter().map(|i| i.label).collect();
         assert_eq!(

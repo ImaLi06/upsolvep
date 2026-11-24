@@ -10,6 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Padding;
 use ratatui::{DefaultTerminal, Frame};
 
+use super::message::{self, Action};
 use super::popup::{self, hints, popup_frame};
 use super::problems_view::{ProblemsView, status_name};
 use super::text::fit;
@@ -55,10 +56,11 @@ pub fn run(terminal: &mut DefaultTerminal, view: &mut ProblemsView, app: &mut Ap
                     view.draw(f, app);
                     fv.draw(f, app);
                 };
-                if let Some(name) = popup::prompt(terminal, background, "Save filter as", "Name")?
-                    && app.save_filter_as(&fv.work, &name)
-                {
-                    app.message = format!("Saved \"{name}\"");
+                if let Some(name) = popup::prompt(terminal, background, "Save filter as", "Name")? {
+                    let result = app.save_filter_as(&fv.work, &name);
+                    if message::report(app, Action::SaveFilter, result).is_some() {
+                        message::info(app, format!("Saved \"{name}\""));
+                    }
                 }
             }
             Step::ConfirmDelete => {
@@ -73,7 +75,10 @@ pub fn run(terminal: &mut DefaultTerminal, view: &mut ProblemsView, app: &mut Ap
             }
         }
     }
-    app.apply_filter(&fv.work); // only writes if something changed
+    // Only writes if something changed. On error the popup still closes and
+    // the edits are lost; the message says so. (Keeping it open is R5.2.)
+    let result = app.apply_filter(&fv.work);
+    message::report(app, Action::SaveFilter, result);
     Ok(())
 }
 
@@ -210,16 +215,28 @@ impl FilterView {
     }
 
     fn activate_selected(&mut self, app: &mut App) {
-        // Edits so far belong to the filter that was active: store them first.
-        app.apply_filter(&self.work);
-        app.activate_filter(Self::saved_id(app, self.saved));
-        self.reset_work(app);
+        // Edits so far belong to the filter that was active: store them
+        // first. If that fails, stay on it so the edits are not lost.
+        let applied = app.apply_filter(&self.work);
+        if message::report(app, Action::SaveFilter, applied).is_none() {
+            return;
+        }
+        let activated = app.activate_filter(Self::saved_id(app, self.saved));
+        if message::report_error(app, Action::LoadFilter, activated).is_some() {
+            // Its problems were just loaded: a failed reload while storing
+            // the edits no longer shows.
+            app.message.clear();
+            self.reset_work(app);
+        }
     }
 
     fn delete_selected(&mut self, app: &mut App) {
         let id = Self::saved_id(app, self.saved);
         let was_active = id == app.filter.id;
-        app.delete_saved_filter(id);
+        let result = app.delete_saved_filter(id);
+        if message::report(app, Action::DeleteFilter, result).is_none() {
+            return;
+        }
         if was_active {
             self.reset_work(app); // the default is active now: edit that one
         }
@@ -456,7 +473,7 @@ mod tests {
         );
 
         assert_eq!(fv.handle_key(&mut app, key(KeyCode::Esc)), Step::Close);
-        app.apply_filter(&fv.work); // what `run` does on close
+        app.apply_filter(&fv.work).unwrap().fresh(); // what `run` does on close
         assert!(app.filter.selection.category_ids.contains(cat));
         assert_eq!(app.filter.selection.status, FilterStatus::Unsolved);
     }
@@ -486,7 +503,7 @@ mod tests {
             status: FilterStatus::Solved,
             ..Selection::default()
         };
-        assert!(app.save_filter_as(&solved, "Done"));
+        app.save_filter_as(&solved, "Done").unwrap().fresh();
         let mut fv = FilterView::new(&app);
         fv.handle_key(&mut app, key(KeyCode::Char(' '))); // edit the default
 
@@ -497,14 +514,77 @@ mod tests {
         assert_eq!(app.filter.name, "Done");
         assert_eq!(fv.work.status, FilterStatus::Solved, "now editing Done");
         // Back to the default: it kept the edits made before switching.
-        app.activate_filter(app.default_filter_id);
+        app.activate_filter(app.default_filter_id).unwrap();
         assert!(app.filter.selection.has_ticks());
+    }
+
+    /// A saved filter listed in the app but not stored (deleted behind its
+    /// back), and a popup with the cursor on it in the right column.
+    fn app_with_missing_filter() -> (App, FilterView) {
+        let mut app = app();
+        app.saved_filters.push(Filter {
+            id: db::testing::unknown(),
+            name: "Gone".into(),
+            is_default: false,
+            selection: Selection::default(),
+        });
+        let mut fv = FilterView::new(&app);
+        fv.handle_key(&mut app, key(KeyCode::Tab));
+        fv.handle_key(&mut app, key(KeyCode::Down));
+        (app, fv)
+    }
+
+    #[test]
+    fn activate_keeps_edits_that_cannot_be_stored() {
+        let mut app = app();
+        app.save_filter_as(&Selection::default(), "Mine")
+            .unwrap()
+            .fresh();
+        let mut fv = FilterView::new(&app);
+        fv.work.topic_ids.insert(db::testing::unknown()); // rejected on write
+        let edited = fv.work.clone();
+        fv.handle_key(&mut app, key(KeyCode::Tab));
+        fv.handle_key(&mut app, key(KeyCode::Down)); // "Mine"
+        fv.handle_key(&mut app, key(KeyCode::Enter));
+
+        assert!(app.filter.is_default, "still on the default");
+        assert_eq!(fv.work, edited, "the edits are kept");
+        assert_eq!(
+            app.message,
+            "Cannot save the filter: the filter refers to something that no longer exists"
+        );
+    }
+
+    #[test]
+    fn activate_of_a_missing_filter_keeps_the_copy() {
+        let (mut app, mut fv) = app_with_missing_filter();
+        fv.work.status = FilterStatus::Solved; // stored on the default first
+        fv.handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.filter.is_default);
+        assert_eq!(fv.work.status, FilterStatus::Solved);
+        assert_eq!(
+            app.message,
+            "Cannot load the filter: the filter no longer exists"
+        );
+    }
+
+    #[test]
+    fn delete_of_a_missing_filter_says_so() {
+        let (mut app, mut fv) = app_with_missing_filter();
+        fv.delete_selected(&mut app); // what `run` does after "y"
+        assert_eq!(fv.saved, 1, "the cursor stays");
+        assert_eq!(
+            app.message,
+            "Cannot delete the filter: the filter no longer exists"
+        );
     }
 
     #[test]
     fn x_deletes_saved_filters_but_never_the_default() {
         let mut app = app();
-        assert!(app.save_filter_as(&Selection::default(), "Tmp"));
+        app.save_filter_as(&Selection::default(), "Tmp")
+            .unwrap()
+            .fresh();
         let mut fv = FilterView::new(&app);
         fv.handle_key(&mut app, key(KeyCode::Tab));
 
