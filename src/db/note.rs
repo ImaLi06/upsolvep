@@ -128,7 +128,7 @@ pub fn get(conn: &Connection, id: Id<Note>) -> Result<Note> {
 ///
 /// `Error::Db` if a query fails or a stored time is out of range.
 pub fn load(conn: &Connection) -> Result<Vec<Note>> {
-    let mut st = conn.prepare(&format!(
+    let mut st = conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM note ORDER BY updated_at DESC, id DESC"
     ))?;
     let mut notes = st

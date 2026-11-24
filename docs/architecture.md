@@ -284,6 +284,12 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
   ones). Loads `ORDER BY rowid`, which follows insertion order. Statements are
   `prepare_cached`, so loading the topics of every problem in a list compiles
   the query once.
+- Queries that reload a list after a write (`contest::load`, `note::load`,
+  `filter::load_saved`, `problem::load_names`) are `prepare_cached` too.
+  `problem::load` is not: its text changes with the filter. Catalog and seed
+  queries run once and use plain `prepare`; one item by id uses `query_row`.
+- The statement cache holds 32 (`STATEMENT_CACHE` in `db/mod.rs`), enough
+  for every cached statement; rusqlite's default of 16 is not.
 - Sorting comes from SQL (`ORDER BY name COLLATE NOCASE`, contests newest
   first).
 - The filtered problem list is built by `load_query`, which writes the SQL and

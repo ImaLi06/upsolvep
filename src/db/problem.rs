@@ -70,7 +70,7 @@ pub fn create(conn: &mut Connection, p: &ProblemFields) -> Result<Id<Problem>> {
 ///
 /// `Error::Db` if the query fails.
 pub fn load_names(conn: &Connection) -> Result<HashMap<Id<Problem>, String>> {
-    let mut st = conn.prepare("SELECT id, name FROM problem")?;
+    let mut st = conn.prepare_cached("SELECT id, name FROM problem")?;
     let names = st
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
@@ -112,6 +112,9 @@ pub fn get(conn: &Connection, id: Id<Problem>) -> Result<Problem> {
 /// `Error::Db` if a query fails.
 pub fn load(conn: &Connection, selection: &Selection) -> Result<Vec<Problem>> {
     let (sql, values) = load_query(selection);
+    // Not prepare_cached: the text changes with the status and the number of
+    // ticked topics and categories, so each filter would add its own entry
+    // and push the other queries out of the cache.
     let mut st = conn.prepare(&sql)?;
     let mut problems = st
         .query_map(params_from_iter(values), read_row)?

@@ -31,7 +31,7 @@ pub fn create(conn: &Connection, c: &ContestFields) -> Result<Id<Contest>> {
 ///
 /// `Error::Db` if the query fails or a stored year does not fit in an `i32`.
 pub fn load(conn: &Connection) -> Result<Vec<Contest>> {
-    let mut st = conn.prepare(
+    let mut st = conn.prepare_cached(
         "SELECT id, name, year, url FROM contest
          ORDER BY year DESC, name COLLATE NOCASE",
     )?;

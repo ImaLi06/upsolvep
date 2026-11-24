@@ -129,7 +129,7 @@ pub fn get_default(conn: &Connection) -> Result<Filter> {
 ///
 /// `Error::Db` if a query fails or a stored status is out of range.
 pub fn load_saved(conn: &Connection) -> Result<Vec<Filter>> {
-    let mut st = conn.prepare(&format!(
+    let mut st = conn.prepare_cached(&format!(
         "SELECT {COLUMNS} FROM saved_filter
          WHERE is_default = 0 ORDER BY name COLLATE NOCASE"
     ))?;
