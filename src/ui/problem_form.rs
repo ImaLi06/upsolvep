@@ -20,7 +20,7 @@ use super::theme::{ACCENT, DIM, GREEN, RED, bold, fg};
 use super::{is_cancel, read_key};
 use crate::app::App;
 use crate::error::Result;
-use crate::model::{Contest, Id, Platform, Problem, find};
+use crate::model::{Contest, ContestFields, Id, Platform, Problem, find};
 
 const FORM_WIDTH: u16 = 76;
 const FORM_HEIGHT: u16 = 14;
@@ -261,7 +261,7 @@ impl ProblemForm {
                     },
                 ];
                 items.extend(app.contests.iter().map(|c| PickerItem {
-                    label: format!("{} {}", c.name, c.year),
+                    label: format!("{} {}", c.fields.name, c.fields.year),
                     id: Some(c.id),
                     ..Default::default()
                 }));
@@ -409,7 +409,7 @@ impl ProblemForm {
                 Line::styled(fit(&text, cols), style)
             }
             Field::Contest => match self.p.contest_id.and_then(|id| find(&app.contests, id)) {
-                Some(c) => Line::raw(fit(&format!("{} {}", c.name, c.year), cols)),
+                Some(c) => Line::raw(fit(&format!("{} {}", c.fields.name, c.fields.year), cols)),
                 None => Line::styled("—", fg(DIM)),
             },
             Field::Topics => {
@@ -506,8 +506,7 @@ impl ContestForm {
             return ContestStep::Stay;
         };
         let url = self.fields[C_URL].text();
-        let contest = Contest {
-            id: Id::default(),
+        let contest = ContestFields {
             name,
             year,
             url: (!url.is_empty()).then_some(url), // empty: no official page
@@ -700,7 +699,11 @@ mod tests {
         };
         let created = find(&app.contests, id).unwrap();
         assert_eq!(
-            (created.name.as_str(), created.year, &created.url),
+            (
+                created.fields.name.as_str(),
+                created.fields.year,
+                &created.fields.url
+            ),
             ("ICPC", 2024, &None)
         );
     }

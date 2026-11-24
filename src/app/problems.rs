@@ -3,7 +3,7 @@
 use super::App;
 use crate::db;
 use crate::error::Error;
-use crate::model::{Contest, Id, Problem};
+use crate::model::{Contest, ContestFields, Id, Problem};
 
 impl App {
     /// Mark the selected problem solved / unsolved.
@@ -59,11 +59,11 @@ impl App {
         true
     }
 
-    /// Create contest `c` and reload the contest list. Returns its id, or
-    /// `None` on error with the message set: "That contest already exists"
-    /// for a used name and year, the error itself for anything else (empty
-    /// name, year <= 0).
-    pub fn create_contest(&mut self, c: &Contest) -> Option<Id<Contest>> {
+    /// Create a contest with fields `c` and reload the contest list.
+    /// Returns its id, or `None` on error with the message set: "That
+    /// contest already exists" for a used name and year, the error itself
+    /// for anything else (empty name, year <= 0).
+    pub fn create_contest(&mut self, c: &ContestFields) -> Option<Id<Contest>> {
         let id = match db::contest::create(&self.conn, c) {
             Ok(id) => id,
             Err(Error::Duplicate { .. }) => {
@@ -170,10 +170,10 @@ mod tests {
     #[test]
     fn create_contest_reloads_list() {
         let mut app = app();
-        let c = crate::model::Contest {
+        let c = crate::model::ContestFields {
             name: "ICPC".into(),
             year: 2024,
-            ..Default::default()
+            url: None,
         };
         let id = app.create_contest(&c).unwrap();
         assert!(find(&app.contests, id).is_some());
@@ -185,10 +185,10 @@ mod tests {
     #[test]
     fn create_contest_with_empty_name_says_so() {
         let mut app = app();
-        let c = crate::model::Contest {
+        let c = crate::model::ContestFields {
             name: String::new(),
             year: 2024,
-            ..Default::default()
+            url: None,
         };
         assert_eq!(app.create_contest(&c), None);
         assert_eq!(
@@ -201,10 +201,10 @@ mod tests {
     #[test]
     fn create_contest_with_bad_year_says_so() {
         let mut app = app();
-        let c = crate::model::Contest {
+        let c = crate::model::ContestFields {
             name: "ICPC".into(),
             year: 0,
-            ..Default::default()
+            url: None,
         };
         assert_eq!(app.create_contest(&c), None);
         assert_eq!(

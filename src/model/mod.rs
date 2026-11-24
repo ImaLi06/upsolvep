@@ -15,7 +15,7 @@ mod problem;
 // Re-exported so the other layers write `model::Problem`, not
 // `model::problem::Problem`.
 pub use catalog::{Category, Platform, Rgb, Topic};
-pub use contest::Contest;
+pub use contest::{Contest, ContestFields};
 pub use filter::{CategoryTick, Filter, FilterStatus};
 pub use id::Id;
 pub use id_set::IdSet;
@@ -37,23 +37,24 @@ pub fn find<T: HasId>(items: &[T], id: Id<T>) -> Option<&T> {
 mod tests {
     use super::*;
 
+    fn contest(id: i64, year: i32) -> Contest {
+        Contest {
+            id: Id::new(id),
+            fields: ContestFields {
+                name: "ICPC WF".into(),
+                year,
+                url: None,
+            },
+        }
+    }
+
     #[test]
     fn find_by_id() {
-        let contests = vec![
-            Contest {
-                id: Id::new(3),
-                name: "ICPC WF".into(),
-                year: 2019,
-                url: None,
-            },
-            Contest {
-                id: Id::new(7),
-                name: "ICPC WF".into(),
-                year: 2020,
-                url: None,
-            },
-        ];
-        assert_eq!(find(&contests, Id::new(7)).map(|c| c.year), Some(2020));
+        let contests = vec![contest(3, 2019), contest(7, 2020)];
+        assert_eq!(
+            find(&contests, Id::new(7)).map(|c| c.fields.year),
+            Some(2020)
+        );
         assert!(find(&contests, Id::new(5)).is_none());
         assert!(find::<Contest>(&[], Id::new(3)).is_none());
     }

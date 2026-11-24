@@ -6,10 +6,10 @@
 use rusqlite::{Connection, params};
 
 use crate::error::{Entity, Error, Result};
-use crate::model::{Contest, Id};
+use crate::model::{Contest, ContestFields, Id};
 
-/// Insert `c` (its id is ignored) and return the new id.
-pub fn create(conn: &Connection, c: &Contest) -> Result<Id<Contest>> {
+/// Insert a contest with fields `c` and return its id.
+pub fn create(conn: &Connection, c: &ContestFields) -> Result<Id<Contest>> {
     conn.execute(
         "INSERT INTO contest (name, year, url) VALUES (?1, ?2, ?3)",
         params![c.name, c.year, c.url], // url None -> NULL
@@ -27,9 +27,11 @@ pub fn load(conn: &Connection) -> Result<Vec<Contest>> {
     let rows = st.query_map([], |row| {
         Ok(Contest {
             id: row.get(0)?,
-            name: row.get(1)?,
-            year: row.get(2)?,
-            url: row.get(3)?,
+            fields: ContestFields {
+                name: row.get(1)?,
+                year: row.get(2)?,
+                url: row.get(3)?,
+            },
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -41,9 +43,8 @@ mod tests {
     use crate::db::open_in_memory;
     use crate::db::testing::query_int;
 
-    fn contest(name: &str, year: i32, url: Option<&str>) -> Contest {
-        Contest {
-            id: Id::default(),
+    fn contest(name: &str, year: i32, url: Option<&str>) -> ContestFields {
+        ContestFields {
             name: name.into(),
             year,
             url: url.map(String::from),
@@ -66,10 +67,10 @@ mod tests {
         let list = load(&conn).unwrap();
         let ids: Vec<Id<Contest>> = list.iter().map(|c| c.id).collect();
         assert_eq!(ids, [c, b, a]);
-        assert_eq!(list[0].name, "ACM Regional");
-        assert_eq!(list[1].url, None);
-        assert_eq!(list[2].year, 2019);
-        assert_eq!(list[2].url.as_deref(), Some("https://icpc.global"));
+        assert_eq!(list[0].fields.name, "ACM Regional");
+        assert_eq!(list[1].fields.url, None);
+        assert_eq!(list[2].fields.year, 2019);
+        assert_eq!(list[2].fields.url.as_deref(), Some("https://icpc.global"));
     }
 
     #[test]

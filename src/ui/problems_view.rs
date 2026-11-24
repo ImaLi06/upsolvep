@@ -476,7 +476,7 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
         Line::from(vec![
             label("Contest"),
             match contest {
-                Some(c) => Span::raw(format!("{} {}", c.name, c.year)),
+                Some(c) => Span::raw(format!("{} {}", c.fields.name, c.fields.year)),
                 None => Span::styled("—", fg(DIM)),
             },
         ]),

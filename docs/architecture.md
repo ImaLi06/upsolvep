@@ -62,7 +62,7 @@ upsolvep/
     │   ├── id.rs            Id<T>: the typed database id of a T
     │   ├── id_set.rs        IdSet<T>: ids without duplicates, in insertion order
     │   ├── catalog.rs       Platform, Category, Topic, Rgb
-    │   ├── contest.rs       Contest
+    │   ├── contest.rs       ContestFields, Contest
     │   ├── problem.rs       Problem
     │   ├── note.rs          Note
     │   └── filter.rs        Filter, FilterStatus, CategoryTick + checkbox tree
@@ -175,9 +175,13 @@ which does not exist yet.
   looks one up in a slice (`find(&app.topics, id)` → `Option<&Topic>`).
 - **Optional values are `Option`**: a platform's colour, a category's icon, a
   contest's URL, a problem's contest. `NULL` in the database is `None`.
-- **`id == Id::default()`** (0) means "not stored yet" for problems, notes,
-  contests and filters. Temporary: each entity gets a fields type without an
-  id (REFACTOR.md, R2).
+- **Fields vs stored**: what the user enters is a fields type without an id
+  (`ContestFields`), used to create; what is loaded is the stored type, the
+  id plus its fields (`Contest { id, fields }`). `create` takes the fields
+  and returns the new id. So far only contests; the others follow (REFACTOR.md,
+  R2).
+- **`id == Id::default()`** (0) means "not stored yet" for problems, notes
+  and filters. Temporary, until they get a fields type too.
 - **`IdSet<T>`** is a list of `Id<T>` without duplicates that **keeps insertion
   order**. Order matters: a problem's topics are stored and shown in the order
   they were ticked, and the list shows the first one. Equality ignores order.
