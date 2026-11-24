@@ -17,8 +17,8 @@ use crate::model::{Contest, ContestFields, Id, IdSet, Platform, Problem, Problem
 use crate::ui::message::{self, Action};
 use crate::ui::render::text::fit;
 use crate::ui::theme::{ACCENT, DIM, GREEN, RED, bold, fg};
-use crate::ui::views::popup::{hints, popup_box};
 use crate::ui::views::problems_view::{ProblemsView, platform_style};
+use crate::ui::widgets::frame::{hints, popup_box};
 use crate::ui::widgets::picker::{self, PickerItem};
 use crate::ui::widgets::text_input::TextInput;
 use crate::ui::{is_cancel, read_key};

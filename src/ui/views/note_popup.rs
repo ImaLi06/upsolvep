@@ -13,7 +13,7 @@ use crate::error::Result;
 use crate::model::Note;
 use crate::ui::theme::{ACCENT, DIM, fg};
 use crate::ui::views::notes_view::note_lines;
-use crate::ui::views::popup::{hints, popup_frame};
+use crate::ui::widgets::frame::{hints, popup_frame};
 use crate::ui::{is_cancel, read_key};
 
 /// Widest the window gets; it takes 4/5 of the screen up to this.

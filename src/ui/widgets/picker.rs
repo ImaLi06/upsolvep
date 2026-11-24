@@ -13,7 +13,7 @@ use crate::error::Result;
 use crate::model::{Category, Id, IdSet, Rgb, Topic};
 use crate::ui::render::text::fit;
 use crate::ui::theme::{ACCENT, DIM, GREEN, SELECTED_BG, bold, cursor_mark, fg, rgb};
-use crate::ui::views::popup::popup_frame;
+use crate::ui::widgets::frame::popup_frame;
 use crate::ui::widgets::text_input::TextInput;
 use crate::ui::{is_ctrl_c, read_key};
 

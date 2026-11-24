@@ -95,10 +95,11 @@ upsolvep/
         │   ├── filter_view.rs   filter popup: checkbox tree + saved filters
         │   ├── note_editor.rs   full-screen note editor: title, links, ratatui-textarea body
         │   ├── note_popup.rs    one note, read-only, in a floating window
-        │   └── popup.rs         popup_box, confirm(), prompt(), hints()
+        │   └── popup.rs         confirm(), unsaved(), prompt()
         ├── widgets/         reusable pieces of the views
         │   ├── header.rs        top line: app name, screen tabs, summary
         │   ├── keybar.rs        bottom bar of shortcuts and the message
+        │   ├── frame.rs         popup_box / popup_frame: a popup's centred box; hints()
         │   ├── text_input.rs    one-line text field
         │   └── picker.rs        single() / multi() choice lists with search; topic_items()
         └── render/          text to what the terminal shows
@@ -515,7 +516,8 @@ over a background (a note can be long).
 | `problem_form.rs`  | Name, URL, Platform, Contest, Topics, Status; the new contest form on top |
 | `filter_view.rs`   | Status, checkbox tree of categories / topics, saved filters (● marks the active one) |
 | `picker.rs`        | Choose one / tick several; group headers cannot be chosen and are skipped by the cursor. `/` searches: only labels containing the text (ignoring case) are shown, with their group headers; ticks are kept while searching. The height follows the full list, so it does not jump while typing |
-| `popup.rs`         | Centred rounded box over a cleared area; yes / no; save / discard / keep editing; one line of text |
+| `popup.rs`         | Yes / no; save / discard / keep editing; one line of text |
+| `frame.rs`         | Centred rounded box over a cleared area; key hints for a popup's bottom row |
 | `text_input.rs`    | One-line field: edits by character, scrolls horizontally, reverse-video cursor |
 | `keybar.rs`        | "key label" hints, the ones that don't fit left out; the message on the right in red |
 

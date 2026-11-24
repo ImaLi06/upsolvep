@@ -16,8 +16,9 @@ use crate::model::{Category, CategoryTick, Filter, Id, Selection, Topic, find};
 use crate::ui::message::{self, Action};
 use crate::ui::render::text::fit;
 use crate::ui::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, cursor_mark, fg};
-use crate::ui::views::popup::{self, hints, popup_frame};
+use crate::ui::views::popup;
 use crate::ui::views::problems_view::{ProblemsView, status_name};
+use crate::ui::widgets::frame::{hints, popup_frame};
 use crate::ui::{is_cancel, read_key};
 
 /// One line of the left column: a category or one of its topics.
