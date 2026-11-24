@@ -316,7 +316,7 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
 | `problems`, `cursor`                    | problems matching the active filter; selected row |
 | `problem_names`                         | name of every problem by id, also the hidden ones (notes show their linked problems) |
 | `notes`, `note_cursor`                  | every note, most recently edited first; selected row |
-| `message`                               | error / info line for the user; empty = none |
+| `message`                               | error / info line for the user, written only by `ui`; empty = none (moves to `ui` in R5.2) |
 | `quit`                                  | set by `q` or `Ctrl-C`                     |
 
 Actions are split by topic into `problems.rs`, `filters.rs` and `notes.rs` (separate
@@ -332,9 +332,7 @@ connection). Every action follows the same pattern:
    the UI reports it. Every reload runs; `stale` is the first that failed.
 
 `save_problem` returns `Done<Saved>`: `Saved { id, hidden }` says whether
-the active filter hides the saved problem, so the UI can say so. (The note
-actions still return `bool` and set `message` themselves; they move to this
-pattern in R4.4.)
+the active filter hides the saved problem, so the UI can say so.
 
 Reloads load everything first and change the state only if it all loaded.
 `reload(keep_id)` keeps the cursor on that problem if it is still listed;

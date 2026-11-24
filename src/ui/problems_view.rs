@@ -705,7 +705,7 @@ mod tests {
                 problem_ids: ids.into_iter().collect(),
                 ..NoteFields::default()
             };
-            assert!(app.save_note(None, &n));
+            app.save_note(None, &n).unwrap().fresh();
         }
         app
     }
@@ -790,7 +790,7 @@ mod tests {
         render(&mut view, &app, 100, 24);
         press(&mut view, &mut app, KeyCode::Char('n'));
         while !app.notes.is_empty() {
-            app.delete_selected_note(); // as on the notes screen
+            app.delete_selected_note().unwrap().fresh(); // as on the notes screen
         }
         press(&mut view, &mut app, KeyCode::Char('j'));
         assert_eq!(view.focus, Focus::List);

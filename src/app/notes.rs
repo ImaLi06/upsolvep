@@ -1,8 +1,8 @@
 //! Actions on notes.
 
-use super::{App, cursor_after_reload};
+use super::{App, Done, cursor_after_reload};
 use crate::db;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::model::{Id, Note, NoteFields, Problem};
 
 impl App {
@@ -28,42 +28,49 @@ impl App {
     }
 
     /// Delete the selected note; the cursor moves to the next one. The
-    /// linked problems and topics are not touched.
-    pub fn delete_selected_note(&mut self) {
-        let Some(id) = self.selected_note().map(|n| n.id) else {
-            return;
+    /// linked problems and topics are not touched. Does nothing if there are
+    /// no notes.
+    ///
+    /// # Errors
+    ///
+    /// - `Error::NotFound` if the note no longer exists.
+    /// - `Error::Db` for any other database failure.
+    ///
+    /// On error nothing changes.
+    pub fn delete_selected_note(&mut self) -> Result<Done> {
+        let Some(id) = self.selected_note_id() else {
+            return Ok(Done::new((), []));
         };
-        if let Err(e) = db::note::delete(&self.conn, id) {
-            return self.report("Cannot delete the note", &e);
-        }
-        self.reload_notes_or_report(None); // same row: now the next note
+        db::note::delete(&self.conn, id)?;
+        Ok(Done::new((), [self.reload_notes(None)])) // same row: now the next note
     }
 
     /// Store `fields`: as a new note if `id` is `None`, otherwise over note
-    /// `id` (the timestamps are set by the database). Then the notes are
-    /// reloaded with the cursor on it: a saved note is the most recent, so it
-    /// goes first. Returns true on success; on error sets the message and
-    /// returns false (nothing changes).
-    pub fn save_note(&mut self, id: Option<Id<Note>>, fields: &NoteFields) -> bool {
-        let result = match id {
-            None => db::note::create(&mut self.conn, fields),
-            Some(id) => db::note::update(&mut self.conn, id, fields).map(|()| id),
+    /// `id` (the timestamps are set by the database), and return its id.
+    /// Then the notes are reloaded with the cursor on it: a saved note is
+    /// the most recent, so it goes first.
+    ///
+    /// # Errors
+    ///
+    /// - `Error::NotFound` if `id` is given and no note has it.
+    /// - `Error::EmptyField` if the title is empty.
+    /// - `Error::InvalidLink` if a linked topic or problem does not exist.
+    /// - `Error::Db` for any other database failure.
+    ///
+    /// On error nothing changes.
+    pub fn save_note(
+        &mut self,
+        id: Option<Id<Note>>,
+        fields: &NoteFields,
+    ) -> Result<Done<Id<Note>>> {
+        let id = match id {
+            None => db::note::create(&mut self.conn, fields)?,
+            Some(id) => {
+                db::note::update(&mut self.conn, id, fields)?;
+                id
+            }
         };
-        match result {
-            Ok(id) => {
-                self.reload_notes_or_report(Some(id));
-                true
-            }
-            Err(Error::EmptyField { .. } | Error::InvalidLink { .. }) => {
-                // The schema rejected it: empty title, unknown link.
-                self.message = "Cannot save: the title is empty or a link is invalid".into();
-                false
-            }
-            Err(e) => {
-                self.report("Cannot save the note", &e);
-                false
-            }
-        }
+        Ok(Done::new(id, [self.reload_notes(Some(id))]))
     }
 
     /// Id of the selected note, to keep the cursor on it after a reload.
@@ -81,14 +88,6 @@ impl App {
         self.note_cursor = cursor_after_reload(kept, self.note_cursor, notes.len());
         (self.notes, self.problem_names) = (notes, names);
         Ok(())
-    }
-
-    /// Reload the notes, or report why they could not be loaded.
-    // Temporary: removed once every action returns its errors (R4.3–R4.4).
-    pub(super) fn reload_notes_or_report(&mut self, keep_id: Option<Id<Note>>) {
-        if let Err(e) = self.reload_notes(keep_id) {
-            self.report("Cannot load notes", &e);
-        }
     }
 }
 
@@ -119,7 +118,7 @@ mod tests {
         assert_eq!(app.note_cursor, 0);
 
         for title in ["A", "B", "C"] {
-            assert!(app.save_note(None, &note(title)));
+            app.save_note(None, &note(title)).unwrap().fresh();
         }
         // Same second: newest id first.
         let titles: Vec<_> = app.notes.iter().map(|n| n.fields.title.as_str()).collect();
@@ -137,24 +136,24 @@ mod tests {
     fn delete_moves_to_next() {
         let mut app = app();
         for title in ["A", "B", "C"] {
-            assert!(app.save_note(None, &note(title))); // listed C, B, A
+            app.save_note(None, &note(title)).unwrap().fresh(); // listed C, B, A
         }
         app.note_cursor = 1;
-        app.delete_selected_note();
+        app.delete_selected_note().unwrap().fresh();
         assert_eq!(app.selected_note().unwrap().fields.title, "A");
-        app.delete_selected_note(); // last row: cursor moves up
+        app.delete_selected_note().unwrap().fresh(); // last row: cursor moves up
         assert_eq!(app.selected_note().unwrap().fields.title, "C");
-        app.delete_selected_note();
+        app.delete_selected_note().unwrap().fresh();
         assert!(app.selected_note().is_none());
-        app.delete_selected_note(); // no notes: nothing happens
-        assert!(app.message.is_empty());
+        app.delete_selected_note().unwrap().fresh(); // no notes: nothing happens
+        assert!(app.notes.is_empty());
     }
 
     #[test]
     fn save_new_then_edit() {
         let mut app = app();
-        assert!(app.save_note(None, &note("A")));
-        assert!(app.save_note(None, &note("B")));
+        app.save_note(None, &note("A")).unwrap().fresh();
+        app.save_note(None, &note("B")).unwrap().fresh();
         assert_eq!(app.selected_note().unwrap().fields.title, "B"); // cursor follows it
 
         // Edit A: the cursor follows it. (It also becomes the most recent,
@@ -162,41 +161,39 @@ mod tests {
         let mut a = app.notes[1].clone();
         a.fields.title = "A2".into();
         a.fields.body = "text".into();
-        assert!(app.save_note(Some(a.id), &a.fields));
+        app.save_note(Some(a.id), &a.fields).unwrap().fresh();
         let got = app.selected_note().unwrap();
         assert_eq!(
             (got.id, got.fields.title.as_str(), got.fields.body.as_str()),
             (a.id, "A2", "text")
         );
         assert_eq!(app.notes.len(), 2);
-        assert!(app.message.is_empty());
     }
 
     #[test]
-    fn invalid_note_sets_message() {
+    fn invalid_note_changes_nothing() {
         let mut app = app();
-        assert!(!app.save_note(None, &note("")));
-        assert!(app.message.contains("title is empty"));
-        assert!(app.notes.is_empty());
+        let empty = app.save_note(None, &note(""));
+        assert!(matches!(empty, Err(Error::EmptyField { .. })), "{empty:?}");
 
         let mut unknown_problem = note("Linked");
         unknown_problem.problem_ids.insert(unknown());
-        assert!(!app.save_note(None, &unknown_problem));
-        assert!(app.message.contains("a link is invalid"));
-        assert!(app.notes.is_empty());
-
-        assert!(!app.save_note(Some(unknown()), &note("Gone")));
-        assert_eq!(
-            app.message,
-            "Cannot save the note: the note no longer exists"
+        let bad_link = app.save_note(None, &unknown_problem);
+        assert!(
+            matches!(bad_link, Err(Error::InvalidLink { .. })),
+            "{bad_link:?}"
         );
+
+        let gone = app.save_note(Some(unknown()), &note("Gone"));
+        assert!(matches!(gone, Err(Error::NotFound { .. })), "{gone:?}");
         assert!(app.notes.is_empty());
+        assert!(app.conn.is_autocommit(), "no transaction left open");
     }
 
     #[test]
     fn invalid_edit_keeps_the_note() {
         let mut app = app();
-        assert!(app.save_note(None, &note("Kept")));
+        app.save_note(None, &note("Kept")).unwrap().fresh();
         let stored = app.notes.clone();
         let id = stored[0].id;
 
@@ -204,15 +201,26 @@ mod tests {
         empty_title.title = String::new();
         let mut unknown_problem = stored[0].fields.clone();
         unknown_problem.problem_ids.insert(unknown());
-        for (fields, message) in [
-            (empty_title, "title is empty"),
-            (unknown_problem, "a link is invalid"),
-        ] {
-            app.message.clear();
-            assert!(!app.save_note(Some(id), &fields));
-            assert!(app.message.contains(message), "{}", app.message);
-            assert_eq!(app.notes, stored, "the note is as it was");
-        }
+        let empty = app.save_note(Some(id), &empty_title);
+        assert!(matches!(empty, Err(Error::EmptyField { .. })), "{empty:?}");
+        assert_eq!(app.notes, stored, "the note is as it was");
+        let bad_link = app.save_note(Some(id), &unknown_problem);
+        assert!(
+            matches!(bad_link, Err(Error::InvalidLink { .. })),
+            "{bad_link:?}"
+        );
+        assert_eq!(app.notes, stored, "the note is as it was");
+    }
+
+    #[test]
+    fn delete_of_a_missing_note_changes_nothing() {
+        let mut app = app();
+        app.save_note(None, &note("A")).unwrap().fresh();
+        let listed = app.notes.clone();
+        crate::db::note::delete(&app.conn, listed[0].id).unwrap(); // behind its back
+        let result = app.delete_selected_note();
+        assert!(matches!(result, Err(Error::NotFound { .. })), "{result:?}");
+        assert_eq!(app.notes, listed);
     }
 
     #[test]
@@ -225,7 +233,7 @@ mod tests {
         for (title, ids) in [("Only A", vec![a]), ("Both", vec![a, b]), ("None", vec![])] {
             let mut n = note(title);
             n.problem_ids = ids.into_iter().collect();
-            assert!(app.save_note(None, &n));
+            app.save_note(None, &n).unwrap().fresh();
         }
         let titles = |id| -> Vec<String> {
             app.notes_of(id)
@@ -247,7 +255,7 @@ mod tests {
         let p = app.selected().unwrap().clone();
         let mut n = note("Hashing");
         n.problem_ids = [p.id].into_iter().collect();
-        assert!(app.save_note(None, &n));
+        app.save_note(None, &n).unwrap().fresh();
         assert_eq!(app.problem_names[&p.id], "Two Sum");
 
         // Renamed: the note shows the new name.
@@ -268,7 +276,7 @@ mod tests {
         let mut app = app();
         app.save_problem(None, &problem(&app, "A")).unwrap().fresh();
         for title in ["A", "B"] {
-            assert!(app.save_note(None, &note(title)));
+            app.save_note(None, &note(title)).unwrap().fresh();
         }
         app.note_cursor = 1;
         let (notes, names) = (app.notes.clone(), app.problem_names.clone());

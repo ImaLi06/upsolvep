@@ -16,6 +16,7 @@ use ratatui::widgets::{Cell, HighlightSpacing, Padding, Paragraph, Row, Table, T
 use ratatui::{DefaultTerminal, Frame};
 
 use super::markdown::{self, Rendered};
+use super::message::{self, Action};
 use super::text::{fit, wrap_spans};
 use super::theme::{ACCENT, CURSOR, DIM, RED, SELECTED_BG, bold, fg, rounded_box};
 use super::{Screen, header, keybar, note_editor, popup, time};
@@ -288,7 +289,8 @@ impl NotesView {
                 let yes =
                     popup::confirm(terminal, |f| self.draw(f, app), "Delete note", &question)?;
                 if yes {
-                    app.delete_selected_note();
+                    let result = app.delete_selected_note();
+                    message::report(app, Action::DeleteNote, result);
                 }
             }
             Modal::NewNote => {
@@ -390,22 +392,26 @@ mod tests {
         let problem_id = app.selected().unwrap().id;
         let topic = app.topics[0].clone();
 
-        assert!(app.save_note(
+        app.save_note(
             None,
             &NoteFields {
                 title: "Empty".into(),
                 ..NoteFields::default()
-            }
-        ));
-        assert!(app.save_note(
+            },
+        )
+        .unwrap()
+        .fresh();
+        app.save_note(
             None,
             &NoteFields {
                 title: "Segment tree".into(),
                 body: "# Lazy propagation\nPush the pending update down.".into(),
                 topic_ids: [topic.id].into_iter().collect(),
                 problem_ids: [problem_id].into_iter().collect(),
-            }
-        ));
+            },
+        )
+        .unwrap()
+        .fresh();
         app.note_cursor = 0;
         app
     }
@@ -545,14 +551,16 @@ mod tests {
     fn app_with_long_note() -> App {
         let mut app = app();
         let body: Vec<String> = (1..=40).map(|i| format!("line {i}")).collect();
-        assert!(app.save_note(
+        app.save_note(
             None,
             &NoteFields {
                 title: "Long".into(),
                 body: body.join("\n"),
                 ..NoteFields::default()
-            }
-        ));
+            },
+        )
+        .unwrap()
+        .fresh();
         app.note_cursor = app
             .notes
             .iter()

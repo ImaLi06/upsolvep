@@ -2,8 +2,7 @@
 //!
 //! An action calls the repositories and reloads what changed. On error it
 //! returns the error and leaves the state as it was; `ui::message` words
-//! it for the user. (Note actions still set the message themselves until
-//! R4.4.) Depends on `db` and `model`; never on `ui`.
+//! it for the user. Depends on `db` and `model`; never on `ui`.
 //!
 //!   mod.rs       state, startup, cursor, reload
 //!   problems.rs  actions on problems
@@ -84,7 +83,7 @@ pub struct App {
     /// Selected row in `notes`.
     pub note_cursor: usize,
 
-    /// Error / info shown to the user; empty = none.
+    /// Error / info shown to the user, written only by `ui`; empty = none.
     pub message: String,
     pub quit: bool,
 }
@@ -124,11 +123,6 @@ impl App {
             return; // empty list
         };
         self.cursor = self.cursor.saturating_add_signed(delta).min(last);
-    }
-
-    /// Put `what: <error>` in the message line.
-    fn report(&mut self, what: &str, e: &Error) {
-        self.message = format!("{what}: {e}");
     }
 
     /// Id of the selected problem, to keep the cursor on it after a reload.

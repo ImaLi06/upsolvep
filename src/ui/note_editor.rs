@@ -30,6 +30,7 @@ use ratatui::widgets::{Padding, Paragraph};
 use ratatui::{DefaultTerminal, Frame};
 use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 
+use super::message::{self, Action};
 use super::picker::{self, PickerItem};
 use super::popup::{self, Unsaved};
 use super::text::fit;
@@ -213,6 +214,8 @@ impl NoteEditor {
         }
     }
 
+    /// Store the note. On error the message says why and the editor keeps
+    /// the text.
     fn save(&mut self, app: &mut App) -> bool {
         let fields = self.fields();
         if fields.title.is_empty() {
@@ -220,7 +223,8 @@ impl NoteEditor {
             self.focus = Focus::Title;
             return false;
         }
-        app.save_note(self.id, &fields)
+        let result = app.save_note(self.id, &fields);
+        message::report(app, Action::SaveNote, result).is_some()
     }
 
     fn handle_key(&mut self, app: &mut App, key: KeyEvent) -> Step {
@@ -607,6 +611,27 @@ mod tests {
     }
 
     #[test]
+    fn failed_save_keeps_the_editor_and_says_why() {
+        let mut app = app();
+        let n = NoteFields {
+            title: "Gone".into(),
+            ..NoteFields::default()
+        };
+        app.save_note(None, &n).unwrap().fresh();
+        let mut gone = app.selected_note().unwrap().clone();
+        gone.id = crate::db::testing::unknown(); // not stored
+
+        let mut ed = NoteEditor::new(Some(gone));
+        type_text(&mut ed, &mut app, "text");
+        assert_eq!(ed.handle_key(&mut app, ctrl('s')), Step::Stay);
+        assert_eq!(
+            app.message,
+            "Cannot save the note: the note no longer exists"
+        );
+        assert_eq!(ed.body_text(), "text", "the text is kept");
+    }
+
+    #[test]
     fn closing_asks_only_with_changes() {
         let mut app = app();
         let mut ed = NoteEditor::new(None);
@@ -630,7 +655,7 @@ mod tests {
             body: "BFS\nDFS".into(),
             ..NoteFields::default()
         };
-        assert!(app.save_note(None, &n));
+        app.save_note(None, &n).unwrap().fresh();
         let stored = app.selected_note().unwrap().clone();
 
         let mut ed = NoteEditor::new(Some(stored.clone()));

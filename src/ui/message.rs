@@ -12,6 +12,8 @@ pub enum Action {
     UpdateProblem,
     DeleteProblem,
     CreateContest,
+    SaveNote,
+    DeleteNote,
     SaveFilter,
     LoadFilter,
     DeleteFilter,
@@ -25,6 +27,8 @@ impl Action {
             Action::UpdateProblem => "Cannot update the problem",
             Action::DeleteProblem => "Cannot delete the problem",
             Action::CreateContest => "Cannot create the contest",
+            Action::SaveNote => "Cannot save the note",
+            Action::DeleteNote => "Cannot delete the note",
             Action::SaveFilter => "Cannot save the filter",
             Action::LoadFilter => "Cannot load the filter",
             Action::DeleteFilter => "Cannot delete the filter",
@@ -39,6 +43,8 @@ impl Action {
             Action::UpdateProblem => "The problem was updated",
             Action::DeleteProblem => "The problem was deleted",
             Action::CreateContest => "The contest was created",
+            Action::SaveNote => "The note was saved",
+            Action::DeleteNote => "The note was deleted",
             Action::SaveFilter => "The filter was saved",
             Action::LoadFilter => "The filter was loaded",
             Action::DeleteFilter => "The filter was deleted",
@@ -164,13 +170,36 @@ mod tests {
     }
 
     #[test]
-    fn delete_error_names_the_problem() {
+    fn delete_error_names_what_is_gone() {
         let gone = crate::error::Error::NotFound {
             entity: crate::error::Entity::Problem,
         };
         assert_eq!(
             error_text(Action::DeleteProblem, &gone),
             "Cannot delete the problem: the problem no longer exists"
+        );
+        let note_gone = crate::error::Error::NotFound {
+            entity: crate::error::Entity::Note,
+        };
+        assert_eq!(
+            error_text(Action::DeleteNote, &note_gone),
+            "Cannot delete the note: the note no longer exists"
+        );
+    }
+
+    #[test]
+    fn invalid_link_of_a_note_says_so() {
+        let mut app = app();
+        let mut linked = crate::model::NoteFields {
+            title: "Linked".into(),
+            ..crate::model::NoteFields::default()
+        };
+        linked.problem_ids.insert(crate::db::testing::unknown());
+        let result = app.save_note(None, &linked);
+        assert_eq!(report(&mut app, Action::SaveNote, result), None);
+        assert_eq!(
+            app.message,
+            "Cannot save the note: the note refers to something that no longer exists"
         );
     }
 
