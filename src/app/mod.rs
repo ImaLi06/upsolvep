@@ -197,7 +197,7 @@ mod tests {
         };
         let note_id = db::note::create(&mut conn, &note).unwrap();
         let filter = db::filter::get_default(&conn).unwrap();
-        let filter_id = db::filter::save_as(&mut conn, &filter.selection, "Mine").unwrap();
+        let filter_id = db::filter::create(&mut conn, "Mine", &filter.selection).unwrap();
 
         let app = App::new(conn).unwrap();
         assert_eq!(app.problems.len(), 1);

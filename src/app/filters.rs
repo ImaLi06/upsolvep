@@ -10,7 +10,9 @@ impl App {
     pub fn cycle_status(&mut self) {
         let old = self.filter.selection.status;
         self.filter.selection.status = old.next();
-        if let Err(e) = db::filter::update(&mut self.conn, &self.filter) {
+        if let Err(e) =
+            db::filter::set_selection(&mut self.conn, self.filter.id, &self.filter.selection)
+        {
             self.filter.selection.status = old;
             return self.report("Cannot save the filter", &e);
         }
@@ -24,16 +26,12 @@ impl App {
         if self.filter.selection == *edited {
             return;
         }
-        // Build the new version aside and replace the active filter only
-        // once it is stored, so a failed write leaves everything as it was.
-        let next = Filter {
-            selection: edited.clone(),
-            ..self.filter.clone() // id, name, is_default
-        };
-        if let Err(e) = db::filter::update(&mut self.conn, &next) {
+        // Replace the active selection only once `edited` is stored, so a
+        // failed write leaves everything as it was.
+        if let Err(e) = db::filter::set_selection(&mut self.conn, self.filter.id, edited) {
             return self.report("Cannot save the filter", &e);
         }
-        self.filter = next;
+        self.filter.selection = edited.clone();
         self.reload(self.selected_id());
     }
 
@@ -53,7 +51,7 @@ impl App {
     /// filter does not change. Returns true on success; on error (e.g. empty
     /// or repeated name) sets the message.
     pub fn save_filter_as(&mut self, s: &Selection, name: &str) -> bool {
-        match db::filter::save_as(&mut self.conn, s, name) {
+        match db::filter::create(&mut self.conn, name, s) {
             Ok(_) => {
                 self.reload_saved();
                 true

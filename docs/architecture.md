@@ -75,7 +75,7 @@ upsolvep/
     │   ├── contest.rs       create(), load()
     │   ├── problem.rs       create(), load(filter), load_names(), update(), set_solved(), delete()
     │   ├── note.rs          create(), load(), update(), delete()
-    │   └── filter.rs        get(), get_default(), load_saved(), update(), save_as(), delete()
+    │   └── filter.rs        get(), get_default(), load_saved(), set_selection(), create(), delete()
     ├── app/
     │   ├── mod.rs           App struct, new(), cursor, reload()
     │   ├── problems.rs      toggle_solved, delete_selected, save_problem, create_contest
@@ -270,7 +270,7 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
   - `Error::DefaultFilter`: an attempt to delete the default filter.
   - Each function lists the variants it can return in an `# Errors` section
     of its doc comment.
-- `create` / `save_as` return the new id; they do not modify their argument.
+- `create` returns the new id; it does not modify its argument.
 - Writes that touch more than one table (a row and its junction rows) run in
   one transaction and take `&mut Connection` (required by
   `conn.transaction()`). If anything fails, `?` returns before `commit()` and

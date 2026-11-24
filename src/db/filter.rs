@@ -3,7 +3,7 @@
 //! - Exactly one default filter exists (created by the seed). It is the one
 //!   active on startup and it cannot be deleted.
 //! - Saved filters are named copies the user can activate later.
-//! - Editing the active filter (default or saved) is stored with `update`.
+//! - Editing the active filter (default or saved) is stored with `set_selection`.
 //!
 //! Invalid data (empty or repeated name, unknown category / topic) is
 //! rejected by the schema with a constraint error.
@@ -142,16 +142,15 @@ pub fn load_saved(conn: &Connection) -> Result<Vec<Filter>> {
     Ok(filters)
 }
 
-/// Store the selection of filter `f.id` (its old one is replaced), all or
-/// nothing. The name and is_default are not changed.
+/// Store `s` as the selection of filter `id` (its old one is replaced), all
+/// or nothing. The name and is_default are not changed.
 ///
 /// # Errors
 ///
-/// - `Error::NotFound` if no filter has id `f.id`.
+/// - `Error::NotFound` if no filter has id `id`.
 /// - `Error::InvalidLink` if a category or topic does not exist.
 /// - `Error::Db` for any other database failure.
-pub fn update(conn: &mut Connection, f: &Filter) -> Result<()> {
-    let (id, s) = (f.id, &f.selection);
+pub fn set_selection(conn: &mut Connection, id: Id<Filter>, s: &Selection) -> Result<()> {
     let tx = conn.transaction()?;
     let changed = tx
         .execute(
@@ -183,7 +182,7 @@ pub fn update(conn: &mut Connection, f: &Filter) -> Result<()> {
 /// - `Error::EmptyField` if `name` is empty.
 /// - `Error::InvalidLink` if a category or topic does not exist.
 /// - `Error::Db` for any other database failure.
-pub fn save_as(conn: &mut Connection, s: &Selection, name: &str) -> Result<Id<Filter>> {
+pub fn create(conn: &mut Connection, name: &str, s: &Selection) -> Result<Id<Filter>> {
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO saved_filter (name, is_default, status) VALUES (?1, 0, ?2)",
@@ -317,13 +316,13 @@ mod tests {
     }
 
     #[test]
-    fn update_replaces_status_and_selections() {
+    fn set_selection_replaces_status_and_selections() {
         let mut s = setup();
         let mut f = get_default(&s.conn).unwrap();
         f.selection.status = FilterStatus::Solved;
         f.selection.category_ids.insert(s.cat_b);
         f.selection.topic_ids = [s.topic_b, s.topic_a].into_iter().collect(); // order kept
-        update(&mut s.conn, &f).unwrap();
+        set_selection(&mut s.conn, f.id, &f.selection).unwrap();
 
         let mut got = get_default(&s.conn).unwrap();
         assert_eq!(got.selection.status, FilterStatus::Solved);
@@ -336,7 +335,7 @@ mod tests {
         got.selection.category_ids = IdSet::new();
         got.selection.topic_ids.remove(s.topic_b);
         got.selection.status = FilterStatus::All;
-        update(&mut s.conn, &got).unwrap();
+        set_selection(&mut s.conn, got.id, &got.selection).unwrap();
 
         let got = get_default(&s.conn).unwrap();
         assert_eq!(got.selection.status, FilterStatus::All);
@@ -345,19 +344,14 @@ mod tests {
     }
 
     #[test]
-    fn update_missing() {
+    fn set_selection_missing() {
         let mut s = setup();
-        let f = Filter {
-            id: unknown(),
-            name: "Ghost".into(),
-            is_default: false,
-            selection: Selection {
-                topic_ids: [s.topic_a].into_iter().collect(),
-                ..Selection::default()
-            },
+        let selection = Selection {
+            topic_ids: [s.topic_a].into_iter().collect(),
+            ..Selection::default()
         };
         assert!(matches!(
-            update(&mut s.conn, &f),
+            set_selection(&mut s.conn, unknown(), &selection),
             Err(Error::NotFound {
                 entity: Entity::Filter
             })
@@ -366,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn update_is_atomic() {
+    fn set_selection_is_atomic() {
         let mut s = setup();
         let before = get_default(&s.conn).unwrap();
 
@@ -374,7 +368,7 @@ mod tests {
         f.selection.status = FilterStatus::Unsolved;
         f.selection.category_ids.insert(s.cat_a);
         f.selection.topic_ids.insert(unknown());
-        let err = update(&mut s.conn, &f).unwrap_err();
+        let err = set_selection(&mut s.conn, f.id, &f.selection).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -391,13 +385,13 @@ mod tests {
     }
 
     #[test]
-    fn save_as_makes_an_independent_copy() {
+    fn create_makes_an_independent_copy() {
         let mut s = setup();
         let mut def = get_default(&s.conn).unwrap();
         def.selection.status = FilterStatus::Unsolved;
         def.selection.category_ids.insert(s.cat_a);
 
-        let id = save_as(&mut s.conn, &def.selection, "Graphs to do").unwrap();
+        let id = create(&mut s.conn, "Graphs to do", &def.selection).unwrap();
         assert_ne!(id, def.id);
 
         let mut saved = get(&s.conn, id).unwrap();
@@ -407,7 +401,7 @@ mod tests {
 
         // Editing the saved filter leaves the default as it was.
         saved.selection.status = FilterStatus::Solved;
-        update(&mut s.conn, &saved).unwrap();
+        set_selection(&mut s.conn, saved.id, &saved.selection).unwrap();
         assert_eq!(
             get_default(&s.conn).unwrap().selection.status,
             FilterStatus::All
@@ -415,14 +409,14 @@ mod tests {
     }
 
     #[test]
-    fn save_as_rejects_invalid() {
+    fn create_rejects_invalid() {
         let mut s = setup();
-        save_as(&mut s.conn, &Selection::default(), "Taken").unwrap();
+        create(&mut s.conn, "Taken", &Selection::default()).unwrap();
         let filters = query_int(&s.conn, "SELECT count(*) FROM saved_filter");
         let links = s.count_links();
 
         let empty = Selection::default();
-        let err = save_as(&mut s.conn, &empty, "").unwrap_err();
+        let err = create(&mut s.conn, "", &empty).unwrap_err();
         assert!(
             matches!(
                 err,
@@ -434,7 +428,7 @@ mod tests {
             "{err:?}"
         );
         for name in ["Default", "Taken"] {
-            let err = save_as(&mut s.conn, &empty, name).unwrap_err();
+            let err = create(&mut s.conn, name, &empty).unwrap_err();
             assert!(
                 matches!(
                     err,
@@ -451,7 +445,7 @@ mod tests {
             category_ids: [unknown()].into_iter().collect(),
             ..Selection::default()
         };
-        let err = save_as(&mut s.conn, &half_valid, "Half valid").unwrap_err();
+        let err = create(&mut s.conn, "Half valid", &half_valid).unwrap_err();
         assert!(matches!(err, Error::InvalidLink { .. }), "{err:?}");
 
         assert_eq!(
@@ -468,9 +462,9 @@ mod tests {
             category_ids: [s.cat_a].into_iter().collect(),
             ..Selection::default()
         };
-        save_as(&mut s.conn, &Selection::default(), "zeta").unwrap();
-        save_as(&mut s.conn, &with_category, "Graphs").unwrap();
-        save_as(&mut s.conn, &Selection::default(), "Alpha").unwrap();
+        create(&mut s.conn, "zeta", &Selection::default()).unwrap();
+        create(&mut s.conn, "Graphs", &with_category).unwrap();
+        create(&mut s.conn, "Alpha", &Selection::default()).unwrap();
 
         let list = load_saved(&s.conn).unwrap();
         let names: Vec<_> = list.iter().map(|f| f.name.as_str()).collect();
@@ -487,7 +481,7 @@ mod tests {
             topic_ids: [s.topic_a].into_iter().collect(),
             ..Selection::default()
         };
-        let id = save_as(&mut s.conn, &f, "To delete").unwrap();
+        let id = create(&mut s.conn, "To delete", &f).unwrap();
         assert_eq!(s.count_links(), 2);
 
         delete(&s.conn, id).unwrap();
