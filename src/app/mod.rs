@@ -19,7 +19,7 @@ use rusqlite::Connection;
 
 use crate::db;
 use crate::error::{Error, Result};
-use crate::model::{Category, Contest, Filter, Note, Platform, Problem, Topic};
+use crate::model::{Category, Contest, Filter, Id, Note, Platform, Problem, Topic};
 
 pub struct App {
     /// Private: the UI can read the state but cannot reach the database.
@@ -35,7 +35,7 @@ pub struct App {
     /// The active filter.
     pub filter: Filter,
     /// The filter active on startup.
-    pub default_filter_id: i64,
+    pub default_filter_id: Id<Filter>,
     /// Saved (non-default) filters, by name.
     pub saved_filters: Vec<Filter>,
     /// Problems matching the active filter.
@@ -44,7 +44,7 @@ pub struct App {
     pub cursor: usize,
     /// The name of every problem by id, also those the filter hides: notes
     /// show the problems they link to.
-    pub problem_names: HashMap<i64, String>,
+    pub problem_names: HashMap<Id<Problem>, String>,
 
     /// Every note, most recently edited first.
     pub notes: Vec<Note>,
@@ -99,7 +99,7 @@ impl App {
     }
 
     /// Id of the selected problem, to keep the cursor on it after a reload.
-    fn selected_id(&self) -> Option<i64> {
+    fn selected_id(&self) -> Option<Id<Problem>> {
         self.selected().map(|p| p.id)
     }
 
@@ -107,7 +107,7 @@ impl App {
     /// problem `keep_id` if it is still listed; otherwise it keeps its row,
     /// clamped to the new length. On error the old list is kept and the
     /// message is set.
-    fn reload(&mut self, keep_id: Option<i64>) {
+    fn reload(&mut self, keep_id: Option<Id<Problem>>) {
         match db::problem::load(&self.conn, &self.filter) {
             Ok(fresh) => self.problems = fresh,
             Err(e) => return self.report("Cannot load problems", &e),

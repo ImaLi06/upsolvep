@@ -3,7 +3,7 @@
 use super::App;
 use crate::db;
 use crate::error::Error;
-use crate::model::Filter;
+use crate::model::{Filter, Id};
 
 impl App {
     /// Status of the active filter: all -> unsolved -> solved -> all.
@@ -40,7 +40,7 @@ impl App {
     }
 
     /// Make filter `id` (the default or a saved one) the active filter.
-    pub fn activate_filter(&mut self, id: i64) {
+    pub fn activate_filter(&mut self, id: Id<Filter>) {
         if id == self.filter.id {
             return;
         }
@@ -74,7 +74,7 @@ impl App {
 
     /// Delete saved filter `id`. If it was active, the default becomes
     /// active again.
-    pub fn delete_saved_filter(&mut self, id: i64) {
+    pub fn delete_saved_filter(&mut self, id: Id<Filter>) {
         if let Err(e) = db::filter::delete(&self.conn, id) {
             // Error::DefaultFilter displays "the default filter cannot be
             // deleted".

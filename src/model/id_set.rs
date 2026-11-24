@@ -1,21 +1,28 @@
-//! `IdSet`: a set of database ids that keeps insertion order.
+//! `IdSet<T>`: a set of database ids of one entity that keeps insertion
+//! order.
 
-/// Set of database ids without duplicates, in insertion order.
+use std::fmt;
+
+use super::Id;
+
+/// Set of ids of `T` without duplicates, in insertion order.
 ///
 /// Order matters: a problem's topics are stored and shown in this order (the
 /// list shows the first one). Meant for small sets, so lookups are linear.
 ///
 /// Two sets are equal when they hold the same ids, in any order.
-#[derive(Debug, Clone, Default)]
-pub struct IdSet(Vec<i64>);
+///
+/// `Clone`, `Default` and `Debug` are written by hand, like `Id`'s, so they
+/// do not require them from `T`.
+pub struct IdSet<T>(Vec<Id<T>>);
 
-impl IdSet {
+impl<T> IdSet<T> {
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Add `id` if it is not already there. Returns true if it was added.
-    pub fn insert(&mut self, id: i64) -> bool {
+    pub fn insert(&mut self, id: Id<T>) -> bool {
         if self.contains(id) {
             return false;
         }
@@ -25,7 +32,7 @@ impl IdSet {
 
     /// Remove `id` if present, keeping the order of the others. Returns true
     /// if it was there.
-    pub fn remove(&mut self, id: i64) -> bool {
+    pub fn remove(&mut self, id: Id<T>) -> bool {
         match self.0.iter().position(|&x| x == id) {
             Some(i) => {
                 self.0.remove(i);
@@ -35,7 +42,7 @@ impl IdSet {
         }
     }
 
-    pub fn contains(&self, id: i64) -> bool {
+    pub fn contains(&self, id: Id<T>) -> bool {
         self.0.contains(&id)
     }
 
@@ -48,24 +55,42 @@ impl IdSet {
     }
 
     /// The ids, in insertion order.
-    pub fn iter(&self) -> impl Iterator<Item = i64> + '_ {
+    pub fn iter(&self) -> impl Iterator<Item = Id<T>> + '_ {
         self.0.iter().copied()
     }
 }
 
-impl PartialEq for IdSet {
+impl<T> Default for IdSet<T> {
+    fn default() -> Self {
+        IdSet(Vec::new())
+    }
+}
+
+impl<T> Clone for IdSet<T> {
+    fn clone(&self) -> Self {
+        IdSet(self.0.clone())
+    }
+}
+
+impl<T> fmt::Debug for IdSet<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.iter()).finish()
+    }
+}
+
+impl<T> PartialEq for IdSet<T> {
     fn eq(&self, other: &Self) -> bool {
         // No duplicates and same size: a subset of `other` means equal.
         self.len() == other.len() && self.iter().all(|id| other.contains(id))
     }
 }
 
-impl Eq for IdSet {}
+impl<T> Eq for IdSet<T> {}
 
 /// Build a set from ids; repeated ids are kept once. Allows
-/// `let s: IdSet = [3, 1].into_iter().collect();`
-impl FromIterator<i64> for IdSet {
-    fn from_iter<I: IntoIterator<Item = i64>>(iter: I) -> Self {
+/// `let s: IdSet<Topic> = [a, b].into_iter().collect();`
+impl<T> FromIterator<Id<T>> for IdSet<T> {
+    fn from_iter<I: IntoIterator<Item = Id<T>>>(iter: I) -> Self {
         let mut set = IdSet::new();
         for id in iter {
             set.insert(id);
@@ -78,51 +103,63 @@ impl FromIterator<i64> for IdSet {
 mod tests {
     use super::*;
 
-    fn ids(s: &IdSet) -> Vec<i64> {
-        s.iter().collect()
+    struct Thing;
+
+    /// A set of `Thing` ids, from raw values.
+    fn set(raw: &[i64]) -> IdSet<Thing> {
+        raw.iter().map(|&r| Id::new(r)).collect()
+    }
+
+    fn ids(s: &IdSet<Thing>) -> Vec<i64> {
+        s.iter().map(Id::get).collect()
     }
 
     #[test]
     fn insert_contains_remove() {
+        let id = Id::<Thing>::new;
         let mut s = IdSet::new();
-        assert!(s.is_empty() && !s.contains(1));
+        assert!(s.is_empty() && !s.contains(id(1)));
 
-        assert!(s.insert(10));
-        assert!(s.insert(20));
-        assert!(s.insert(30));
-        assert!(!s.insert(20)); // duplicate: ignored
+        assert!(s.insert(id(10)));
+        assert!(s.insert(id(20)));
+        assert!(s.insert(id(30)));
+        assert!(!s.insert(id(20))); // duplicate: ignored
         assert_eq!(s.len(), 3);
-        assert!(s.contains(20) && !s.contains(99));
+        assert!(s.contains(id(20)) && !s.contains(id(99)));
 
-        assert!(s.remove(10)); // first
+        assert!(s.remove(id(10))); // first
         assert_eq!(ids(&s), [20, 30]); // order kept
-        assert!(!s.remove(99)); // missing: no-op
-        assert!(s.remove(30)); // last
+        assert!(!s.remove(id(99))); // missing: no-op
+        assert!(s.remove(id(30))); // last
         assert_eq!(ids(&s), [20]);
     }
 
     #[test]
     fn equality_ignores_order() {
-        let a: IdSet = [3, 1].into_iter().collect();
+        let a = set(&[3, 1]);
         let mut b = a.clone();
         assert_eq!(ids(&b), [3, 1]);
         assert_eq!(a, b);
 
-        b.remove(3);
-        b.insert(3); // same ids, different order: still equal
+        b.remove(Id::new(3));
+        b.insert(Id::new(3)); // same ids, different order: still equal
         assert_eq!(ids(&b), [1, 3]);
         assert_eq!(a, b);
 
-        b.insert(7);
+        b.insert(Id::new(7));
         assert_ne!(a, b);
         assert_ne!(b, a);
 
-        assert_eq!(IdSet::new(), IdSet::new());
+        assert_eq!(IdSet::<Thing>::new(), IdSet::new());
     }
 
     #[test]
     fn collect_drops_duplicates() {
-        let s: IdSet = [5, 2, 5, 9, 2].into_iter().collect();
-        assert_eq!(ids(&s), [5, 2, 9]);
+        assert_eq!(ids(&set(&[5, 2, 5, 9, 2])), [5, 2, 9]);
+    }
+
+    #[test]
+    fn debug_lists_ids_in_order() {
+        assert_eq!(format!("{:?}", set(&[2, 1])), "{Id(2), Id(1)}");
     }
 }

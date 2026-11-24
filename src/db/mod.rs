@@ -11,6 +11,7 @@ pub mod filter;
 pub mod note;
 pub mod problem;
 
+mod id;
 mod links;
 mod seed;
 
@@ -72,9 +73,21 @@ fn init(mut conn: Connection) -> Result<Connection> {
 pub mod testing {
     use rusqlite::Connection;
 
+    use crate::model::Id;
+
     /// Run a query that returns one integer (e.g. `SELECT count(*) ...`).
     pub fn query_int(conn: &Connection, sql: &str) -> i64 {
         conn.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    /// Run a query that returns one id (e.g. `SELECT min(id) FROM topic`).
+    pub fn query_id<T>(conn: &Connection, sql: &str) -> Id<T> {
+        Id::new(query_int(conn, sql))
+    }
+
+    /// An id of any entity that no row has: for missing rows and bad links.
+    pub fn unknown<T>() -> Id<T> {
+        Id::new(999_999)
     }
 }
 

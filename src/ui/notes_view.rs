@@ -21,7 +21,7 @@ use super::theme::{ACCENT, CURSOR, DIM, RED, SELECTED_BG, bold, fg, rounded_box}
 use super::{Screen, header, keybar, note_editor, popup, time};
 use crate::app::App;
 use crate::error::Result;
-use crate::model::{Note, find};
+use crate::model::{Id, Note, find};
 
 const MIN_COLS: u16 = 40;
 const MIN_ROWS: u16 = 8;
@@ -53,7 +53,7 @@ pub struct NotesView {
     /// First row of the note shown while reading, and the note it is for
     /// (another note starts at the top).
     scroll: usize,
-    scroll_note: Option<i64>,
+    scroll_note: Option<Id<Note>>,
     /// Last frame: the largest `scroll` that still fills the pane, and the
     /// rows of the note shown (for PageUp / PageDown).
     max_scroll: usize,

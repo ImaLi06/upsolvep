@@ -8,23 +8,27 @@
 //! Invalid data (empty or repeated name, unknown category / topic) is
 //! rejected by the schema with a constraint error.
 
+use std::marker::PhantomData;
+
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::links::Links;
 use crate::error::{Entity, Error, Result};
-use crate::model::{Filter, FilterStatus};
+use crate::model::{Category, Filter, FilterStatus, Id, Topic};
 
-const CATEGORIES: Links = Links {
+const CATEGORIES: Links<Filter, Category> = Links {
     insert_sql: "INSERT INTO saved_filter_category (filter_id, category_id) VALUES (?1, ?2)",
     load_sql: "SELECT category_id FROM saved_filter_category WHERE filter_id = ?1 ORDER BY rowid",
     delete_sql: "DELETE FROM saved_filter_category WHERE filter_id = ?1",
+    entities: PhantomData,
 };
 
-const TOPICS: Links = Links {
+const TOPICS: Links<Filter, Topic> = Links {
     insert_sql: "INSERT INTO saved_filter_topic (filter_id, topic_id) VALUES (?1, ?2)",
     load_sql: "SELECT topic_id FROM saved_filter_topic WHERE filter_id = ?1 ORDER BY rowid",
     delete_sql: "DELETE FROM saved_filter_topic WHERE filter_id = ?1",
+    entities: PhantomData,
 };
 
 /* FilterStatus <-> saved_filter.status. Implemented here, not in model/, so
@@ -65,7 +69,7 @@ fn load_selections(conn: &Connection, f: &mut Filter) -> Result<()> {
 }
 
 /// Filter `id` with its selections (in the order they were added).
-pub fn get(conn: &Connection, id: i64) -> Result<Filter> {
+pub fn get(conn: &Connection, id: Id<Filter>) -> Result<Filter> {
     let mut f = conn
         .query_row(
             &format!("SELECT {COLUMNS} FROM saved_filter WHERE id = ?1"),
@@ -82,7 +86,7 @@ pub fn get(conn: &Connection, id: i64) -> Result<Filter> {
 
 /// The default filter, with its selections.
 pub fn get_default(conn: &Connection) -> Result<Filter> {
-    let id: i64 = conn
+    let id: Id<Filter> = conn
         .query_row(
             "SELECT id FROM saved_filter WHERE is_default = 1",
             [],
@@ -137,14 +141,14 @@ pub fn update(conn: &mut Connection, f: &Filter) -> Result<()> {
 
 /// Create a new saved filter called `name` with the status and selections
 /// of `f` (`f` itself is not changed), all or nothing. Returns its id.
-pub fn save_as(conn: &mut Connection, f: &Filter, name: &str) -> Result<i64> {
+pub fn save_as(conn: &mut Connection, f: &Filter, name: &str) -> Result<Id<Filter>> {
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO saved_filter (name, is_default, status) VALUES (?1, 0, ?2)",
         params![name, f.status],
     )
     .map_err(Error::on(Entity::Filter))?;
-    let id = tx.last_insert_rowid();
+    let id = Id::new(tx.last_insert_rowid());
     CATEGORIES
         .insert(&tx, id, &f.category_ids)
         .map_err(Error::on(Entity::Filter))?;
@@ -157,7 +161,7 @@ pub fn save_as(conn: &mut Connection, f: &Filter, name: &str) -> Result<i64> {
 
 /// Delete saved filter `id`; its selections go with it (ON DELETE CASCADE).
 /// The default filter is never deleted.
-pub fn delete(conn: &Connection, id: i64) -> Result<()> {
+pub fn delete(conn: &Connection, id: Id<Filter>) -> Result<()> {
     let changed = conn.execute(
         "DELETE FROM saved_filter WHERE id = ?1 AND is_default = 0",
         [id],
@@ -183,25 +187,28 @@ pub fn delete(conn: &Connection, id: i64) -> Result<()> {
 mod tests {
     use super::*;
     use crate::db::open_in_memory;
-    use crate::db::testing::query_int;
+    use crate::db::testing::{query_id, query_int, unknown};
     use crate::model::IdSet;
 
     /// A database plus seeded ids to build selections with.
     struct Setup {
         conn: Connection,
-        cat_a: i64,
-        cat_b: i64,
-        topic_a: i64,
-        topic_b: i64,
+        cat_a: Id<Category>,
+        cat_b: Id<Category>,
+        topic_a: Id<Topic>,
+        topic_b: Id<Topic>,
     }
 
     fn setup() -> Setup {
         let conn = open_in_memory().unwrap();
-        let cat_a = query_int(&conn, "SELECT min(id) FROM category");
-        let cat_b = query_int(&conn, "SELECT max(id) FROM category");
-        let topic_a = query_int(&conn, "SELECT min(id) FROM topic");
-        let topic_b = query_int(&conn, "SELECT max(id) FROM topic");
-        assert!(cat_a > 0 && cat_b > cat_a && topic_a > 0 && topic_b > topic_a);
+        let cat_a = query_id(&conn, "SELECT min(id) FROM category");
+        let cat_b = query_id(&conn, "SELECT max(id) FROM category");
+        let topic_a = query_id(&conn, "SELECT min(id) FROM topic");
+        let topic_b = query_id(&conn, "SELECT max(id) FROM topic");
+        assert!(
+            cat_b > cat_a && topic_b > topic_a,
+            "the seed has two of each"
+        );
         Setup {
             conn,
             cat_a,
@@ -221,7 +228,7 @@ mod tests {
         }
     }
 
-    fn ids(s: &IdSet) -> Vec<i64> {
+    fn ids<T>(s: &IdSet<T>) -> Vec<Id<T>> {
         s.iter().collect()
     }
 
@@ -244,7 +251,7 @@ mod tests {
     fn default_filter() {
         let s = setup();
         let f = get_default(&s.conn).unwrap();
-        assert!(f.id > 0 && f.is_default);
+        assert!(f.id.get() > 0 && f.is_default);
         assert_eq!(f.name.as_deref(), Some("Default"));
         assert_eq!(f.status, FilterStatus::All);
         assert!(!f.has_selection());
@@ -282,7 +289,7 @@ mod tests {
     fn update_missing() {
         let mut s = setup();
         let f = Filter {
-            id: 999999,
+            id: unknown(),
             topic_ids: [s.topic_a].into_iter().collect(),
             ..Filter::default()
         };
@@ -303,7 +310,7 @@ mod tests {
         let mut f = before.clone();
         f.status = FilterStatus::Unsolved;
         f.category_ids.insert(s.cat_a);
-        f.topic_ids.insert(999999); // unknown topic
+        f.topic_ids.insert(unknown());
         let err = update(&mut s.conn, &f).unwrap_err();
         assert!(
             matches!(
@@ -328,7 +335,7 @@ mod tests {
         def.category_ids.insert(s.cat_a);
 
         let id = save_as(&mut s.conn, &def, "Graphs to do").unwrap();
-        assert!(id > 0 && id != def.id);
+        assert_ne!(id, def.id);
 
         let mut saved = get(&s.conn, id).unwrap();
         assert_eq!(saved.name.as_deref(), Some("Graphs to do"));
@@ -375,7 +382,7 @@ mod tests {
         }
         // Valid name, unknown category: the new filter row is undone too.
         let half_valid = Filter {
-            category_ids: [999999].into_iter().collect(),
+            category_ids: [unknown()].into_iter().collect(),
             ..Filter::default()
         };
         let err = save_as(&mut s.conn, &half_valid, "Half valid").unwrap_err();
@@ -441,7 +448,7 @@ mod tests {
     fn get_missing() {
         let s = setup();
         assert!(matches!(
-            get(&s.conn, 999999),
+            get(&s.conn, unknown()),
             Err(Error::NotFound {
                 entity: Entity::Filter
             })

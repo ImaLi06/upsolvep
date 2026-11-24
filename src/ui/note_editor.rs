@@ -38,7 +38,7 @@ use super::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
 use super::{Screen, external, header, is_cancel, keybar, markdown, read_key};
 use crate::app::App;
 use crate::error::Result;
-use crate::model::{IdSet, Note, find};
+use crate::model::{Id, IdSet, Note, Problem, Topic, find};
 
 const MIN_COLS: u16 = 40;
 const MIN_ROWS: u16 = 10;
@@ -124,8 +124,8 @@ struct NoteEditor {
     /// fields are compared with to find changes.
     original: Note,
     title: TextInput,
-    topic_ids: IdSet,
-    problem_ids: IdSet,
+    topic_ids: IdSet<Topic>,
+    problem_ids: IdSet<Problem>,
     body: TextArea<'static>,
     focus: Focus,
     /// F2 was pressed (an odd number of times): the preview shows when it
@@ -143,7 +143,7 @@ impl NoteEditor {
         let original = existing.unwrap_or_default();
         let body = body_area(&original.body);
         // A new note starts on the title; an existing one on the body.
-        let focus = if original.id == 0 {
+        let focus = if original.id == Id::default() {
             Focus::Title
         } else {
             Focus::Body
@@ -286,20 +286,27 @@ impl NoteEditor {
 
     /// Edit the topics or problems in a picker over the editor.
     fn pick(&mut self, terminal: &mut DefaultTerminal, app: &App, links: Links) -> Result<()> {
-        let (title, items, checked) = match links {
-            Links::Topics => (
-                "Topics",
-                picker::topic_items(&app.categories, &app.topics),
-                self.topic_ids.clone(),
-            ),
-            Links::Problems => ("Problems", problem_items(app), self.problem_ids.clone()),
-        };
-        // `checked` is a copy: the background below borrows the whole editor.
-        let background = |f: &mut Frame| self.draw(f, app);
-        if let Some(ids) = picker::multi(terminal, background, title, &items, &checked)? {
-            match links {
-                Links::Topics => self.topic_ids = ids,
-                Links::Problems => self.problem_ids = ids,
+        // The ticked ids are copied: the background below borrows the whole
+        // editor. One arm per link type, as topic and problem ids differ.
+        match links {
+            Links::Topics => {
+                let items = picker::topic_items(&app.categories, &app.topics);
+                let checked = self.topic_ids.clone();
+                let background = |f: &mut Frame| self.draw(f, app);
+                if let Some(ids) = picker::multi(terminal, background, "Topics", &items, &checked)?
+                {
+                    self.topic_ids = ids;
+                }
+            }
+            Links::Problems => {
+                let items = problem_items(app);
+                let checked = self.problem_ids.clone();
+                let background = |f: &mut Frame| self.draw(f, app);
+                if let Some(ids) =
+                    picker::multi(terminal, background, "Problems", &items, &checked)?
+                {
+                    self.problem_ids = ids;
+                }
             }
         }
         Ok(())
@@ -319,7 +326,7 @@ impl NoteEditor {
         ])
         .areas(area);
 
-        let new = self.original.id == 0;
+        let new = self.original.id == Id::default();
         let summary = if self.changed() { "unsaved" } else { "" };
         header::draw(frame, top, Screen::Notes, summary);
 
@@ -480,13 +487,13 @@ fn body_area(text: &str) -> TextArea<'static> {
 
 /// Every problem, by name, for the problems picker (also those the active
 /// filter hides).
-fn problem_items(app: &App) -> Vec<PickerItem> {
-    let mut items: Vec<PickerItem> = app
+fn problem_items(app: &App) -> Vec<PickerItem<Problem>> {
+    let mut items: Vec<PickerItem<Problem>> = app
         .problem_names
         .iter()
         .map(|(&id, name)| PickerItem {
             label: name.clone(),
-            id,
+            id: Some(id),
             ..Default::default()
         })
         .collect();
@@ -494,14 +501,14 @@ fn problem_items(app: &App) -> Vec<PickerItem> {
     items
 }
 
-fn topic_names(app: &App, ids: &IdSet) -> Vec<String> {
+fn topic_names(app: &App, ids: &IdSet<Topic>) -> Vec<String> {
     ids.iter()
         .filter_map(|id| find(&app.topics, id))
         .map(|t| t.name.clone())
         .collect()
 }
 
-fn problem_names(app: &App, ids: &IdSet) -> Vec<String> {
+fn problem_names(app: &App, ids: &IdSet<Problem>) -> Vec<String> {
     ids.iter()
         .filter_map(|id| app.problem_names.get(&id).cloned())
         .collect()
@@ -643,7 +650,7 @@ mod tests {
     fn moving_between_title_and_body() {
         let mut app = app();
         let mut ed = NoteEditor::new(Some(Note {
-            id: 1,
+            id: Id::new(1),
             title: "T".into(),
             body: "a\nb".into(),
             ..Note::default()
@@ -676,7 +683,7 @@ mod tests {
     fn keeps_the_body_exactly() {
         // A final newline and blank lines survive a round trip.
         let ed = NoteEditor::new(Some(Note {
-            id: 1,
+            id: Id::new(1),
             title: "T".into(),
             body: "a\n\nb\n".into(),
             ..Note::default()
@@ -715,7 +722,7 @@ mod tests {
     fn long_lines_wrap() {
         let app = app();
         let mut ed = NoteEditor::new(Some(Note {
-            id: 1,
+            id: Id::new(1),
             title: "T".into(),
             body: "word ".repeat(20),
             ..Note::default()
@@ -733,7 +740,7 @@ mod tests {
     }
 
     /// A problem named `name` on the first platform, saved; returns its id.
-    fn add_problem(app: &mut App, name: &str) -> i64 {
+    fn add_problem(app: &mut App, name: &str) -> Id<Problem> {
         let p = crate::model::Problem {
             name: name.into(),
             platform_id: app.platforms[0].id,
@@ -826,7 +833,7 @@ mod tests {
     fn wide_shows_a_live_preview() {
         let mut app = app();
         let mut ed = NoteEditor::new(Some(Note {
-            id: 1,
+            id: Id::new(1),
             title: "T".into(),
             body: "## Lazy\n- push down".into(),
             ..Note::default()
@@ -852,7 +859,7 @@ mod tests {
     fn narrow_switches_between_body_and_preview() {
         let mut app = app();
         let mut ed = NoteEditor::new(Some(Note {
-            id: 1,
+            id: Id::new(1),
             title: "T".into(),
             body: "- push down".into(),
             ..Note::default()
@@ -878,7 +885,7 @@ mod tests {
         let app = app();
         let body: Vec<String> = (1..=60).map(|i| format!("line {i}")).collect();
         let mut ed = NoteEditor::new(Some(Note {
-            id: 1,
+            id: Id::new(1),
             title: "T".into(),
             body: body.join("\n"),
             ..Note::default()
@@ -906,7 +913,7 @@ mod tests {
     fn the_edited_body_replaces_the_old_one() {
         let mut app = app();
         let mut ed = NoteEditor::new(Some(Note {
-            id: 1,
+            id: Id::new(1),
             title: "T".into(),
             body: "one\ntwo\nthree".into(),
             ..Note::default()

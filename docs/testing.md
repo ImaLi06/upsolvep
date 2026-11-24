@@ -45,8 +45,8 @@ module, it can test private functions too (`db::problem::load_query`,
 | Layer            | What the tests cover |
 |------------------|----------------------|
 | `paths`          | Directories created (also missing parents), private mode `0700`, dev directory in debug builds |
-| `model`          | `IdSet` (no duplicates, order kept, equality ignores order), `find`, `FilterStatus` cycle and conversion, every checkbox-tree rule and `normalize` |
-| `db`             | Opening a file (again, not a database, a directory: the error names the path and the file is left as it was); foreign keys on and enforced, `STRICT` types, schema applied twice; seed (counts, no writes on a second run, updates in place, default filter left alone); every repository function, including invalid data, missing ids and all-or-nothing transactions; the filtered problem list; problem names whatever the filter |
+| `model`          | `Id` (copied and compared by value whatever the entity), `IdSet` (no duplicates, order kept, equality ignores order), `find`, `FilterStatus` cycle and conversion, every checkbox-tree rule and `normalize` |
+| `db`             | `Id` to and from SQLite (NULL is `None`, text is rejected); opening a file (again, not a database, a directory: the error names the path and the file is left as it was); foreign keys on and enforced, `STRICT` types, schema applied twice; seed (counts, no writes on a second run, updates in place, default filter left alone); every repository function, including invalid data, missing ids and all-or-nothing transactions; the filtered problem list; problem names whatever the filter |
 | `app`            | Startup state, cursor rules (kept on a saved problem, next row after a delete, clamped), messages for invalid data, filter lifecycle (save as, activate, edit, delete the active one), notes (save new and edited, invalid ones, cursor, delete, the notes of a problem, a renamed or deleted problem reaches its notes) |
 | `ui`             | `fit` / `width` / `wrap_columns` / `wrap_spans`, Markdown (every block and inline style, wrapping with indentation, kept newlines, narrow tables, inline and display formulas), LaTeX to Unicode (symbols, functions, scripts and their fallbacks, structures, display layouts, the touch-ups, nothing lost on unknown or broken formulas), colour mapping, local dates in a fixed time zone, header tabs (active one reversed), key bar, text field editing and scrolling, picker cursor, ticks and search (headers kept, ticks kept, Esc clears before cancelling), popups, forms and filter popup key handling (Esc and Ctrl-C cancel), switching screens (`1` / `2` / `Tab`, Ctrl-C quits from any), the note editor (typing, saving, empty title, unsaved changes, moving between fields, links saved and counted as changes, every problem in its picker, body kept exactly, wrapping, the live preview wide, narrow and following the cursor, Ctrl-E and the body replaced by the edited one), the user's editor (which one, the text back exactly, a line added, the temporary file private and removed, failing or missing editors), the notes panel (shown from 20 rows, `n` in and out, `q` backs out, focus back when the notes are gone, `n` without notes or without the panel), the note popup (scrolling stops at the end of the wrapped text, closing keys), reading a note on the notes screen (Enter in, j/k scroll instead of moving, the position on the border, from the top again for another note, wide and narrow), formula images (off until the terminal shows them, rejected formulas without one, which terminals are asked and `UPSOLVEP_IMAGES`, made once and forgotten, rows reserved under the Unicode text, too wide stays text, cut by an edge stays text, moved down under a header), and what each screen draws (including the `▸` on the selected row, the notes screen wide and narrow, and empty states) |
 
@@ -66,7 +66,12 @@ let conn = db::open_in_memory().unwrap();     // schema + seed applied
   since they run in parallel.
 
 - `db::testing::query_int(&conn, "SELECT count(*) FROM problem")` runs a
-  query that returns one integer: counts, `min(id)`, a stored status...
+  query that returns one integer: counts, a stored status...
+- `db::testing::query_id(&conn, "SELECT min(id) FROM topic")` does the same
+  for an id; the entity comes from the type it is stored in
+  (`let t: Id<Topic> = query_id(...)`).
+- `db::testing::unknown()` is an id that no row has, of any entity: for
+  missing rows and links to nothing.
 - Data rejected by the schema is asserted by its variant and entity:
   `assert!(matches!(err, Error::EmptyField { entity: Entity::Note, .. }), "{err:?}")`.
   `src/error.rs` has a test for each SQLite code it maps.
@@ -85,7 +90,7 @@ fn create_is_atomic() {
     // The problem row is valid but its second topic is not.
     let mut s = setup();
     let mut p = s.problem("Half valid");
-    p.topic_ids = [s.topic_a, 999999].into_iter().collect();
+    p.topic_ids = [s.topic_a, unknown()].into_iter().collect();
 
     let err = create(&mut s.conn, &p).unwrap_err();
     assert!(matches!(err, Error::InvalidLink { .. }), "{err:?}");

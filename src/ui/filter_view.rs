@@ -17,13 +17,13 @@ use super::theme::{ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, cursor_mark, fg};
 use super::{is_cancel, read_key};
 use crate::app::App;
 use crate::error::Result;
-use crate::model::{CategoryTick, Filter, find};
+use crate::model::{Category, CategoryTick, Filter, Id, Topic, find};
 
 /// One line of the left column: a category or one of its topics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
-    Category(i64),
-    Topic(i64),
+    Category(Id<Category>),
+    Topic(Id<Topic>),
 }
 
 /// What a key asks for.
@@ -131,7 +131,7 @@ impl FilterView {
     }
 
     /// Filter id of entry `i` of the right column.
-    fn saved_id(app: &App, i: usize) -> i64 {
+    fn saved_id(app: &App, i: usize) -> Id<Filter> {
         match i {
             0 => app.default_filter_id,
             _ => app.saved_filters[i - 1].id,

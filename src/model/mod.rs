@@ -7,6 +7,7 @@
 mod catalog;
 mod contest;
 mod filter;
+mod id;
 mod id_set;
 mod note;
 mod problem;
@@ -16,17 +17,19 @@ mod problem;
 pub use catalog::{Category, Platform, Topic};
 pub use contest::Contest;
 pub use filter::{CategoryTick, Filter, FilterStatus};
+pub use id::Id;
 pub use id_set::IdSet;
 pub use note::Note;
 pub use problem::Problem;
 
 /// Anything identified by a database id.
-pub trait HasId {
-    fn id(&self) -> i64;
+pub trait HasId: Sized {
+    /// Its database id.
+    fn id(&self) -> Id<Self>;
 }
 
 /// The item with this id, or `None` if the list has none.
-pub fn find<T: HasId>(items: &[T], id: i64) -> Option<&T> {
+pub fn find<T: HasId>(items: &[T], id: Id<T>) -> Option<&T> {
     items.iter().find(|item| item.id() == id)
 }
 
@@ -38,20 +41,20 @@ mod tests {
     fn find_by_id() {
         let contests = vec![
             Contest {
-                id: 3,
+                id: Id::new(3),
                 name: "ICPC WF".into(),
                 year: 2019,
                 url: None,
             },
             Contest {
-                id: 7,
+                id: Id::new(7),
                 name: "ICPC WF".into(),
                 year: 2020,
                 url: None,
             },
         ];
-        assert_eq!(find(&contests, 7).map(|c| c.year), Some(2020));
-        assert!(find(&contests, 5).is_none());
-        assert!(find::<Contest>(&[], 3).is_none());
+        assert_eq!(find(&contests, Id::new(7)).map(|c| c.year), Some(2020));
+        assert!(find(&contests, Id::new(5)).is_none());
+        assert!(find::<Contest>(&[], Id::new(3)).is_none());
     }
 }

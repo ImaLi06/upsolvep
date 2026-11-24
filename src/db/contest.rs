@@ -6,16 +6,16 @@
 use rusqlite::{Connection, params};
 
 use crate::error::{Entity, Error, Result};
-use crate::model::Contest;
+use crate::model::{Contest, Id};
 
 /// Insert `c` (its id is ignored) and return the new id.
-pub fn create(conn: &Connection, c: &Contest) -> Result<i64> {
+pub fn create(conn: &Connection, c: &Contest) -> Result<Id<Contest>> {
     conn.execute(
         "INSERT INTO contest (name, year, url) VALUES (?1, ?2, ?3)",
         params![c.name, c.year, c.url], // url None -> NULL
     )
     .map_err(Error::on(Entity::Contest))?;
-    Ok(conn.last_insert_rowid())
+    Ok(Id::new(conn.last_insert_rowid()))
 }
 
 /// Every contest, newest year first, then by name.
@@ -43,7 +43,7 @@ mod tests {
 
     fn contest(name: &str, year: i32, url: Option<&str>) -> Contest {
         Contest {
-            id: 0,
+            id: Id::default(),
             name: name.into(),
             year,
             url: url.map(String::from),
@@ -60,11 +60,11 @@ mod tests {
         .unwrap();
         let b = create(&conn, &contest("ICPC World Finals", 2021, None)).unwrap();
         let c = create(&conn, &contest("ACM Regional", 2021, None)).unwrap();
-        assert!(a > 0 && a != b && b != c);
+        assert!(a != b && b != c);
 
         // Newest year first, then by name.
         let list = load(&conn).unwrap();
-        let ids: Vec<i64> = list.iter().map(|c| c.id).collect();
+        let ids: Vec<Id<Contest>> = list.iter().map(|c| c.id).collect();
         assert_eq!(ids, [c, b, a]);
         assert_eq!(list[0].name, "ACM Regional");
         assert_eq!(list[1].url, None);

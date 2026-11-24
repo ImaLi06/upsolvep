@@ -15,32 +15,45 @@ use super::text_input::TextInput;
 use super::theme::{ACCENT, DIM, GREEN, SELECTED_BG, bold, cursor_mark, fg, rgb};
 use super::{is_ctrl_c, read_key};
 use crate::error::Result;
-use crate::model::{Category, IdSet, Topic};
+use crate::model::{Category, Id, IdSet, Topic};
 
 const WIDTH: u16 = 56;
 
-/// One line of a picker.
-#[derive(Debug, Clone, Default)]
-pub struct PickerItem {
+/// One line of a picker of `T` items.
+#[derive(Debug, Clone)]
+pub struct PickerItem<T> {
     pub label: String,
     /// Drawn before the label (category icon).
     pub icon: Option<String>,
-    /// Value returned / ticked when chosen.
-    pub id: i64,
+    /// The item this line stands for, ticked when chosen. `None` for group
+    /// headers and for lines that are no item ("— none —", "+ new…").
+    pub id: Option<Id<T>>,
     /// Group title: shown in bold, cannot be chosen.
     pub header: bool,
     /// Draw the label in this 0xRRGGBB colour (platforms).
     pub color: Option<u32>,
 }
 
+/// Written by hand: deriving it would require `T: Default`.
+impl<T> Default for PickerItem<T> {
+    fn default() -> Self {
+        PickerItem {
+            label: String::new(),
+            icon: None,
+            id: None,
+            header: false,
+            color: None,
+        }
+    }
+}
+
 /// Every topic under a header for its category, for a topics picker.
-pub fn topic_items(categories: &[Category], topics: &[Topic]) -> Vec<PickerItem> {
+pub fn topic_items(categories: &[Category], topics: &[Topic]) -> Vec<PickerItem<Topic>> {
     let mut items = Vec::new();
     for cat in categories {
         items.push(PickerItem {
             label: cat.name.clone(),
             icon: cat.icon.clone(),
-            id: cat.id,
             header: true,
             ..Default::default()
         });
@@ -50,7 +63,7 @@ pub fn topic_items(categories: &[Category], topics: &[Topic]) -> Vec<PickerItem>
                 .filter(|t| t.category_id == cat.id)
                 .map(|t| PickerItem {
                     label: t.name.clone(),
-                    id: t.id,
+                    id: Some(t.id),
                     ..Default::default()
                 }),
         );
@@ -60,11 +73,11 @@ pub fn topic_items(categories: &[Category], topics: &[Topic]) -> Vec<PickerItem>
 
 /// Choose one item: j/k or arrows move, Enter chooses, Esc cancels. The
 /// cursor starts on item `initial`. Returns the chosen index in `items`.
-pub fn single(
+pub fn single<T>(
     terminal: &mut DefaultTerminal,
     background: impl FnMut(&mut Frame),
     title: &str,
-    items: &[PickerItem],
+    items: &[PickerItem<T>],
     initial: usize,
 ) -> Result<Option<usize>> {
     let mut picker = Picker::new(title, items, initial, None);
@@ -75,13 +88,13 @@ pub fn single(
 /// Tick several items: space ticks / unticks, Enter accepts, Esc cancels.
 /// `checked` holds the ids ticked at the start. Returns the ticked ids if
 /// accepted; on Esc `None` (the caller keeps what it had).
-pub fn multi(
+pub fn multi<T>(
     terminal: &mut DefaultTerminal,
     background: impl FnMut(&mut Frame),
     title: &str,
-    items: &[PickerItem],
-    checked: &IdSet,
-) -> Result<Option<IdSet>> {
+    items: &[PickerItem<T>],
+    checked: &IdSet<T>,
+) -> Result<Option<IdSet<T>>> {
     // Tick on a copy: Esc must leave `checked` untouched.
     let mut picker = Picker::new(title, items, 0, Some(checked.clone()));
     let accepted = picker.run(terminal, background)?;
@@ -96,9 +109,9 @@ enum Outcome {
     Cancel,
 }
 
-struct Picker<'a> {
+struct Picker<'a, T> {
     title: &'a str,
-    items: &'a [PickerItem],
+    items: &'a [PickerItem<T>],
     /// Indices in `items` of the rows shown: all of them, or the ones that
     /// match the search and their group headers.
     visible: Vec<usize>,
@@ -109,14 +122,19 @@ struct Picker<'a> {
     /// Rows shown in the last frame (depends on the screen height).
     rows: usize,
     /// Multi mode: the working copy of the ticked ids. `None`: single mode.
-    ticks: Option<IdSet>,
+    ticks: Option<IdSet<T>>,
     query: TextInput,
     /// Keys go to the search field (after `/`).
     searching: bool,
 }
 
-impl<'a> Picker<'a> {
-    fn new(title: &'a str, items: &'a [PickerItem], initial: usize, ticks: Option<IdSet>) -> Self {
+impl<'a, T> Picker<'a, T> {
+    fn new(
+        title: &'a str,
+        items: &'a [PickerItem<T>],
+        initial: usize,
+        ticks: Option<IdSet<T>>,
+    ) -> Self {
         let mut picker = Picker {
             title,
             items,
@@ -209,11 +227,11 @@ impl<'a> Picker<'a> {
             KeyCode::Char('g') | KeyCode::Home => self.move_cursor(-all),
             KeyCode::Char('G') | KeyCode::End => self.move_cursor(all),
             KeyCode::Char(' ') => {
-                if let (Some(i), Some(ticks)) = (self.chosen(), &mut self.ticks) {
-                    let id = self.items[i].id;
-                    if !ticks.remove(id) {
-                        ticks.insert(id);
-                    }
+                let id = self.chosen().and_then(|i| self.items[i].id);
+                if let (Some(id), Some(ticks)) = (id, &mut self.ticks)
+                    && !ticks.remove(id)
+                {
+                    ticks.insert(id);
                 }
             }
             _ => {}
@@ -367,7 +385,7 @@ impl<'a> Picker<'a> {
         let mut spans = vec![Span::styled(cursor_mark(row == self.cursor), fg(ACCENT))];
         let mut used = 1;
         if let (Some(ticks), false) = (&self.ticks, item.header) {
-            let (mark, color) = if ticks.contains(item.id) {
+            let (mark, color) = if item.id.is_some_and(|id| ticks.contains(id)) {
                 ("[x]", GREEN)
             } else {
                 ("[ ]", DIM)
@@ -407,23 +425,29 @@ mod tests {
 
     use super::*;
 
-    fn item(label: &str, id: i64) -> PickerItem {
+    fn item(label: &str, id: i64) -> PickerItem<Topic> {
         PickerItem {
             label: label.into(),
-            id,
+            id: Some(Id::new(id)),
             ..Default::default()
         }
     }
 
-    fn header(label: &str) -> PickerItem {
+    fn header(label: &str) -> PickerItem<Topic> {
         PickerItem {
+            label: label.into(),
             header: true,
-            ..item(label, 0)
+            ..Default::default()
         }
     }
 
+    /// Ticked ids as raw values, in order.
+    fn raw(ticks: Option<&IdSet<Topic>>) -> Vec<i64> {
+        ticks.unwrap().iter().map(Id::get).collect()
+    }
+
     /// Two groups: [Graphs] DFS BFS [Math] GCD
-    fn grouped() -> Vec<PickerItem> {
+    fn grouped() -> Vec<PickerItem<Topic>> {
         vec![
             header("Graphs"),
             item("DFS", 10),
@@ -471,13 +495,12 @@ mod tests {
     #[test]
     fn space_ticks_only_in_multi_mode() {
         let items = grouped();
-        let start: IdSet = [20].into_iter().collect();
+        let start: IdSet<Topic> = [Id::new(20)].into_iter().collect();
         let mut p = Picker::new("t", &items, 0, Some(start.clone()));
         p.handle_key(key(KeyCode::Char(' '))); // tick DFS
         p.handle_key(key(KeyCode::End));
         p.handle_key(key(KeyCode::Char(' '))); // untick GCD
-        let ticks: Vec<i64> = p.ticks.as_ref().unwrap().iter().collect();
-        assert_eq!(ticks, [10]);
+        assert_eq!(raw(p.ticks.as_ref()), [10]);
         assert_eq!(start.len(), 1, "the caller's set is untouched");
 
         let mut single = Picker::new("t", &items, 0, None);
@@ -504,14 +527,14 @@ mod tests {
     fn initial_is_clamped_and_empty_is_fine() {
         let items = grouped();
         assert_eq!(Picker::new("t", &items, 99, None).cursor, 4);
-        assert_eq!(Picker::new("t", &[], 0, None).cursor, 0);
+        assert_eq!(Picker::<Topic>::new("t", &[], 0, None).cursor, 0);
     }
 
     #[test]
     fn draws_ticks_icons_and_hint() {
         let mut items = grouped();
         items[0].icon = Some("*".into());
-        let ticks: IdSet = [11].into_iter().collect();
+        let ticks: IdSet<Topic> = [Id::new(11)].into_iter().collect();
         let mut p = Picker::new("Topics", &items, 0, Some(ticks));
 
         let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
@@ -530,13 +553,13 @@ mod tests {
         assert!(text.contains("/ search   space tick   enter accept   esc cancel"));
     }
 
-    fn type_text(p: &mut Picker, text: &str) {
+    fn type_text(p: &mut Picker<Topic>, text: &str) {
         for c in text.chars() {
             p.handle_key(key(KeyCode::Char(c)));
         }
     }
 
-    fn shown(p: &Picker) -> Vec<String> {
+    fn shown(p: &Picker<Topic>) -> Vec<String> {
         p.visible
             .iter()
             .map(|&i| p.items[i].label.clone())
@@ -604,8 +627,7 @@ mod tests {
         p.handle_key(key(KeyCode::Esc)); // clear the search
         p.handle_key(key(KeyCode::Char('g')));
         p.handle_key(key(KeyCode::Char(' '))); // tick DFS
-        let ticks: Vec<i64> = p.ticks.as_ref().unwrap().iter().collect();
-        assert_eq!(ticks, [20, 10]);
+        assert_eq!(raw(p.ticks.as_ref()), [20, 10]);
     }
 
     #[test]

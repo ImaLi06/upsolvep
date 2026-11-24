@@ -20,7 +20,7 @@ use super::theme::{ACCENT, DIM, GREEN, RED, bold, fg};
 use super::{is_cancel, read_key};
 use crate::app::App;
 use crate::error::Result;
-use crate::model::{Contest, Problem, find};
+use crate::model::{Contest, Id, Platform, Problem, find};
 
 const FORM_WIDTH: u16 = 76;
 const FORM_HEIGHT: u16 = 14;
@@ -132,7 +132,7 @@ impl ProblemForm {
                 .selected()
                 .map(|s| s.platform_id)
                 .or(app.platforms.first().map(|pl| pl.id))
-                .unwrap_or(0),
+                .unwrap_or_default(), // no platform: the save is rejected
             ..Problem::default()
         });
         ProblemForm {
@@ -227,12 +227,12 @@ impl ProblemForm {
     ) -> Result<()> {
         match what {
             Pick::Platform => {
-                let items: Vec<PickerItem> = app
+                let items: Vec<PickerItem<Platform>> = app
                     .platforms
                     .iter()
                     .map(|pl| PickerItem {
                         label: pl.name.clone(),
-                        id: pl.id,
+                        id: Some(pl.id),
                         color: pl.color,
                         ..Default::default()
                     })
@@ -242,9 +242,9 @@ impl ProblemForm {
                     view.draw(f, app);
                     self.draw(f, app);
                 };
-                if let Some(i) = picker::single(terminal, background, "Platform", &items, initial)?
-                {
-                    self.p.platform_id = items[i].id;
+                let chosen = picker::single(terminal, background, "Platform", &items, initial)?;
+                if let Some(id) = chosen.and_then(|i| items[i].id) {
+                    self.p.platform_id = id;
                 }
             }
 
@@ -257,13 +257,12 @@ impl ProblemForm {
                     },
                     PickerItem {
                         label: "+ new contest…".into(),
-                        id: -1,
                         ..Default::default()
                     },
                 ];
                 items.extend(app.contests.iter().map(|c| PickerItem {
                     label: format!("{} {}", c.name, c.year),
-                    id: c.id,
+                    id: Some(c.id),
                     ..Default::default()
                 }));
                 let initial = self
@@ -290,7 +289,7 @@ impl ProblemForm {
                             self.p.contest_id = Some(id);
                         }
                     }
-                    Some(i) => self.p.contest_id = Some(items[i].id),
+                    Some(i) => self.p.contest_id = items[i].id,
                 }
             }
 
@@ -319,7 +318,7 @@ impl ProblemForm {
             return; // the main screen already says "too small"
         }
         let width = (screen.width - 8).min(FORM_WIDTH);
-        let title = if self.p.id == 0 {
+        let title = if self.p.id == Id::default() {
             "New problem"
         } else {
             "Edit problem"
@@ -447,7 +446,7 @@ fn new_contest(
     terminal: &mut DefaultTerminal,
     mut background: impl FnMut(&mut Frame, &App),
     app: &mut App,
-) -> Result<Option<i64>> {
+) -> Result<Option<Id<Contest>>> {
     let mut form = ContestForm::default();
     loop {
         terminal.draw(|f| {
@@ -466,7 +465,7 @@ fn new_contest(
 enum ContestStep {
     Stay,
     /// The new contest's id, or `None` if cancelled.
-    Done(Option<i64>),
+    Done(Option<Id<Contest>>),
 }
 
 #[derive(Default)]
@@ -508,7 +507,7 @@ impl ContestForm {
         };
         let url = self.fields[C_URL].text();
         let contest = Contest {
-            id: 0,
+            id: Id::default(),
             name,
             year,
             url: (!url.is_empty()).then_some(url), // empty: no official page

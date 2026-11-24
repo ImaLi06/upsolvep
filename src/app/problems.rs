@@ -3,7 +3,7 @@
 use super::App;
 use crate::db;
 use crate::error::Error;
-use crate::model::{Contest, Problem};
+use crate::model::{Contest, Id, Problem};
 
 impl App {
     /// Mark the selected problem solved / unsolved.
@@ -32,7 +32,7 @@ impl App {
     /// list is reloaded with the cursor on it. Returns true on success; on
     /// error sets the message and returns false (nothing changes).
     pub fn save_problem(&mut self, p: &Problem) -> bool {
-        let result = if p.id == 0 {
+        let result = if p.id == Id::default() {
             db::problem::create(&mut self.conn, p)
         } else {
             db::problem::update(&mut self.conn, p).map(|()| p.id)
@@ -63,7 +63,7 @@ impl App {
     /// `None` on error with the message set: "That contest already exists"
     /// for a used name and year, the error itself for anything else (empty
     /// name, year <= 0).
-    pub fn create_contest(&mut self, c: &Contest) -> Option<i64> {
+    pub fn create_contest(&mut self, c: &Contest) -> Option<Id<Contest>> {
         let id = match db::contest::create(&self.conn, c) {
             Ok(id) => id,
             Err(Error::Duplicate { .. }) => {
@@ -88,7 +88,8 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{app, problem};
-    use crate::model::{FilterStatus, find};
+    use crate::db::testing::unknown;
+    use crate::model::{FilterStatus, Id, find};
 
     #[test]
     fn save_new_then_edit() {
@@ -99,7 +100,7 @@ mod tests {
         // The cursor follows the saved problem.
         let a = app.selected().unwrap().clone();
         assert_eq!(a.name, "A");
-        assert_ne!(a.id, 0);
+        assert_ne!(a.id, Id::default());
 
         let mut edited = a.clone();
         edited.name = "C".into();
@@ -117,7 +118,7 @@ mod tests {
         assert!(app.problems.is_empty());
 
         let mut unknown_topic = problem(&app, "A");
-        unknown_topic.topic_ids.insert(999999);
+        unknown_topic.topic_ids.insert(unknown());
         assert!(!app.save_problem(&unknown_topic));
         assert!(app.message.contains("a field is invalid"));
         assert!(app.problems.is_empty());

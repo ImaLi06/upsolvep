@@ -11,6 +11,7 @@
 use rusqlite::{Connection, params};
 
 use crate::error::Result;
+use crate::model::{Category, Id};
 
 /// (name, colour as 0xRRGGBB tuned for dark terminal backgrounds)
 const PLATFORMS: &[(&str, u32)] = &[
@@ -172,7 +173,7 @@ fn seed_topics(conn: &Connection) -> Result<()> {
          WHERE category_id IS NOT excluded.category_id",
     )?;
     for &(name, category) in TOPICS {
-        let category_id: i64 = find.query_row([category], |row| row.get(0))?;
+        let category_id: Id<Category> = find.query_row([category], |row| row.get(0))?;
         upsert.execute(params![name, category_id])?;
     }
     Ok(())

@@ -1,7 +1,7 @@
 //! Filters: which problems to show, and the checkbox-tree rules used to edit
 //! them.
 
-use super::{HasId, IdSet, Topic};
+use super::{Category, HasId, Id, IdSet, Topic};
 
 /// Which problems to show by status. The values are the ones stored in
 /// `saved_filter.status`.
@@ -74,13 +74,13 @@ pub enum CategoryTick {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Filter {
     /// `saved_filter` id; 0 until it is stored.
-    pub id: i64,
+    pub id: Id<Filter>,
     /// `None` for a filter that was never saved.
     pub name: Option<String>,
     pub is_default: bool,
     pub status: FilterStatus,
-    pub category_ids: IdSet,
-    pub topic_ids: IdSet,
+    pub category_ids: IdSet<Category>,
+    pub topic_ids: IdSet<Topic>,
 }
 
 impl Filter {
@@ -97,7 +97,8 @@ impl Filter {
             && self.topic_ids == other.topic_ids
     }
 
-    pub fn category_tick(&self, topics: &[Topic], category_id: i64) -> CategoryTick {
+    /// How category `category_id` is ticked.
+    pub fn category_tick(&self, topics: &[Topic], category_id: Id<Category>) -> CategoryTick {
         if self.category_ids.contains(category_id) {
             return CategoryTick::Full;
         }
@@ -114,7 +115,8 @@ impl Filter {
         self.topic_ids.contains(t.id) || self.category_ids.contains(t.category_id)
     }
 
-    pub fn toggle_category(&mut self, topics: &[Topic], category_id: i64) {
+    /// Tick or untick category `category_id` and all its topics.
+    pub fn toggle_category(&mut self, topics: &[Topic], category_id: Id<Category>) {
         if self.category_ids.remove(category_id) {
             // [x] -> [ ]
             self.drop_topics_of(topics, category_id);
@@ -124,6 +126,7 @@ impl Filter {
         }
     }
 
+    /// Tick or untick topic `t`, updating its category.
     pub fn toggle_topic(&mut self, topics: &[Topic], t: &Topic) {
         let cat = t.category_id;
 
@@ -153,7 +156,7 @@ impl Filter {
         // A ticked category already includes its topics. (The ids are
         // copied first: we cannot read category_ids while drop_topics_of
         // borrows the whole filter mutably.)
-        let ticked: Vec<i64> = self.category_ids.iter().collect();
+        let ticked: Vec<Id<Category>> = self.category_ids.iter().collect();
         for cat in ticked {
             self.drop_topics_of(topics, cat);
         }
@@ -168,33 +171,33 @@ impl Filter {
     }
 
     /// Remove every topic of `category_id` from the ticked topics.
-    fn drop_topics_of(&mut self, topics: &[Topic], category_id: i64) {
+    fn drop_topics_of(&mut self, topics: &[Topic], category_id: Id<Category>) {
         for t in topics_of(topics, category_id) {
             self.topic_ids.remove(t.id);
         }
     }
 
     /// True if the category has topics and all of them are in `topic_ids`.
-    fn all_topics_ticked(&self, topics: &[Topic], category_id: i64) -> bool {
+    fn all_topics_ticked(&self, topics: &[Topic], category_id: Id<Category>) -> bool {
         let mut in_category = topics_of(topics, category_id).peekable();
         in_category.peek().is_some() && in_category.all(|t| self.topic_ids.contains(t.id))
     }
 
     /// Replace the topics of a complete category by the category itself.
-    fn promote(&mut self, topics: &[Topic], category_id: i64) {
+    fn promote(&mut self, topics: &[Topic], category_id: Id<Category>) {
         self.drop_topics_of(topics, category_id);
         self.category_ids.insert(category_id);
     }
 }
 
 impl HasId for Filter {
-    fn id(&self) -> i64 {
+    fn id(&self) -> Id<Self> {
         self.id
     }
 }
 
 /// The topics of the catalog that belong to `category_id`.
-fn topics_of(topics: &[Topic], category_id: i64) -> impl Iterator<Item = &Topic> {
+fn topics_of(topics: &[Topic], category_id: Id<Category>) -> impl Iterator<Item = &Topic> {
     topics.iter().filter(move |t| t.category_id == category_id)
 }
 
@@ -210,15 +213,25 @@ mod tests {
         [(10, 1), (11, 1), (12, 1), (20, 2)]
             .into_iter()
             .map(|(id, category_id)| Topic {
-                id,
+                id: Id::new(id),
                 name: format!("t{id}"),
-                category_id,
+                category_id: Id::new(category_id),
             })
             .collect()
     }
 
     fn topic(topics: &[Topic], id: i64) -> &Topic {
-        find(topics, id).unwrap()
+        find(topics, Id::new(id)).unwrap()
+    }
+
+    /// Category `raw` of the hand-made catalog.
+    fn cat(raw: i64) -> Id<Category> {
+        Id::new(raw)
+    }
+
+    /// A set of ids from raw values.
+    fn set<T>(raw: &[i64]) -> IdSet<T> {
+        raw.iter().map(|&r| Id::new(r)).collect()
     }
 
     #[test]
@@ -248,37 +261,37 @@ mod tests {
     fn has_selection() {
         let mut f = Filter::default();
         assert_eq!(f.status, FilterStatus::All);
-        assert!(f.name.is_none() && f.id == 0);
+        assert!(f.name.is_none() && f.id == Id::default());
         assert!(!f.has_selection());
 
-        f.topic_ids.insert(1);
+        f.topic_ids.insert(Id::new(1));
         assert!(f.has_selection());
-        f.topic_ids.remove(1);
-        f.category_ids.insert(2);
+        f.topic_ids.remove(Id::new(1));
+        f.category_ids.insert(cat(2));
         assert!(f.has_selection());
     }
 
     #[test]
     fn same_selection() {
         let src = Filter {
-            id: 4,
+            id: Id::new(4),
             name: Some("Graphs".into()),
             status: FilterStatus::Solved,
-            category_ids: [2].into_iter().collect(),
-            topic_ids: [5].into_iter().collect(),
+            category_ids: set(&[2]),
+            topic_ids: set(&[5]),
             ..Filter::default()
         };
 
         let mut dst = src.clone();
-        dst.id = 9;
+        dst.id = Id::new(9);
         dst.name = None; // name and id are not compared
         assert!(dst.same_selection(&src));
 
-        dst.topic_ids.insert(6);
+        dst.topic_ids.insert(Id::new(6));
         assert!(!dst.same_selection(&src));
         assert_eq!(src.topic_ids.len(), 1, "a clone is independent");
 
-        dst.topic_ids.remove(6);
+        dst.topic_ids.remove(Id::new(6));
         dst.status = FilterStatus::All;
         assert!(!dst.same_selection(&src));
     }
@@ -287,17 +300,17 @@ mod tests {
     fn category_ticks_all() {
         let topics = catalog();
         let mut f = Filter::default();
-        assert_eq!(f.category_tick(&topics, 1), CategoryTick::Empty);
+        assert_eq!(f.category_tick(&topics, cat(1)), CategoryTick::Empty);
 
-        f.toggle_category(&topics, 1);
-        assert_eq!(f.category_tick(&topics, 1), CategoryTick::Full);
+        f.toggle_category(&topics, cat(1));
+        assert_eq!(f.category_tick(&topics, cat(1)), CategoryTick::Full);
         assert!(f.topic_ticked(topic(&topics, 10)) && f.topic_ticked(topic(&topics, 12)));
         assert!(!f.topic_ticked(topic(&topics, 20))); // other category untouched
         // Canonical: stored as the category only.
         assert!(f.category_ids.len() == 1 && f.topic_ids.is_empty());
 
-        f.toggle_category(&topics, 1); // untick
-        assert_eq!(f.category_tick(&topics, 1), CategoryTick::Empty);
+        f.toggle_category(&topics, cat(1)); // untick
+        assert_eq!(f.category_tick(&topics, cat(1)), CategoryTick::Empty);
         assert!(!f.topic_ticked(topic(&topics, 10)));
         assert!(!f.has_selection());
     }
@@ -307,34 +320,34 @@ mod tests {
         let topics = catalog();
         let mut f = Filter::default();
         f.toggle_topic(&topics, topic(&topics, 10));
-        assert_eq!(f.category_tick(&topics, 1), CategoryTick::Partial);
+        assert_eq!(f.category_tick(&topics, cat(1)), CategoryTick::Partial);
         f.toggle_topic(&topics, topic(&topics, 11));
-        assert_eq!(f.category_tick(&topics, 1), CategoryTick::Partial);
+        assert_eq!(f.category_tick(&topics, cat(1)), CategoryTick::Partial);
 
         f.toggle_topic(&topics, topic(&topics, 12)); // the last one
-        assert_eq!(f.category_tick(&topics, 1), CategoryTick::Full);
-        assert!(f.category_ids.contains(1) && f.topic_ids.is_empty());
+        assert_eq!(f.category_tick(&topics, cat(1)), CategoryTick::Full);
+        assert!(f.category_ids.contains(cat(1)) && f.topic_ids.is_empty());
 
         // A category with a single topic is promoted at once.
         f.toggle_topic(&topics, topic(&topics, 20));
-        assert_eq!(f.category_tick(&topics, 2), CategoryTick::Full);
+        assert_eq!(f.category_tick(&topics, cat(2)), CategoryTick::Full);
     }
 
     #[test]
     fn untick_topic_of_full_category() {
         let topics = catalog();
         let mut f = Filter::default();
-        f.toggle_category(&topics, 1);
+        f.toggle_category(&topics, cat(1));
 
         f.toggle_topic(&topics, topic(&topics, 11));
-        assert_eq!(f.category_tick(&topics, 1), CategoryTick::Partial);
-        assert!(!f.category_ids.contains(1));
+        assert_eq!(f.category_tick(&topics, cat(1)), CategoryTick::Partial);
+        assert!(!f.category_ids.contains(cat(1)));
         assert!(f.topic_ticked(topic(&topics, 10)) && f.topic_ticked(topic(&topics, 12)));
         assert!(!f.topic_ticked(topic(&topics, 11)));
 
         // Ticking it again completes the category.
         f.toggle_topic(&topics, topic(&topics, 11));
-        assert_eq!(f.category_tick(&topics, 1), CategoryTick::Full);
+        assert_eq!(f.category_tick(&topics, cat(1)), CategoryTick::Full);
         assert!(f.topic_ids.is_empty());
     }
 
@@ -344,8 +357,8 @@ mod tests {
         let mut f = Filter::default();
         f.toggle_topic(&topics, topic(&topics, 10));
 
-        f.toggle_category(&topics, 1); // [-] -> [x]
-        assert_eq!(f.category_tick(&topics, 1), CategoryTick::Full);
+        f.toggle_category(&topics, cat(1)); // [-] -> [x]
+        assert_eq!(f.category_tick(&topics, cat(1)), CategoryTick::Full);
         assert!(f.topic_ids.is_empty());
     }
 
@@ -355,18 +368,18 @@ mod tests {
         // As it could come from the database: category 1 plus one of its
         // topics, and every topic of category 2 listed one by one.
         let mut f = Filter {
-            category_ids: [1].into_iter().collect(),
-            topic_ids: [10, 20].into_iter().collect(),
+            category_ids: set(&[1]),
+            topic_ids: set(&[10, 20]),
             ..Filter::default()
         };
 
         f.normalize(&topics);
         assert!(f.topic_ids.is_empty());
-        assert!(f.category_ids.contains(1) && f.category_ids.contains(2));
+        assert!(f.category_ids.contains(cat(1)) && f.category_ids.contains(cat(2)));
 
         // Already canonical: nothing changes.
         let mut g = Filter {
-            topic_ids: [10].into_iter().collect(),
+            topic_ids: set(&[10]),
             ..Filter::default()
         };
         let before = g.clone();

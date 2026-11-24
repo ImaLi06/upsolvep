@@ -22,7 +22,7 @@ use super::theme::{ACCENT, CURSOR, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, 
 use super::{Screen, filter_view, header, keybar, note_popup, popup, problem_form};
 use crate::app::App;
 use crate::error::Result;
-use crate::model::{FilterStatus, Note, Problem, Topic, find};
+use crate::model::{FilterStatus, Id, Note, Platform, Problem, Topic, find};
 
 const MIN_COLS: u16 = 80;
 const MIN_ROWS: u16 = 14;
@@ -51,7 +51,7 @@ pub enum Modal {
     EditProblem,
     Filter,
     /// Read this note in a popup.
-    ViewNote(i64),
+    ViewNote(Id<Note>),
     /// The notes panel is hidden: choose one of the selected problem's
     /// notes (if it has more than one), then read it.
     ChooseNote,
@@ -341,11 +341,11 @@ impl ProblemsView {
                     0 => None,
                     1 => Some(0),
                     _ => {
-                        let items: Vec<PickerItem> = notes
+                        let items: Vec<PickerItem<Note>> = notes
                             .iter()
                             .map(|n| PickerItem {
                                 label: n.title.clone(),
-                                id: n.id,
+                                id: Some(n.id),
                                 ..Default::default()
                             })
                             .collect();
@@ -394,7 +394,7 @@ fn topic_icon<'a>(app: &'a App, t: &Topic) -> &'a str {
 }
 
 /// The platform's name in its own colour.
-pub(super) fn platform_style(app: &App, platform_id: i64) -> (String, Style) {
+pub(super) fn platform_style(app: &App, platform_id: Id<Platform>) -> (String, Style) {
     match find(&app.platforms, platform_id) {
         Some(pl) => (
             pl.name.clone(),

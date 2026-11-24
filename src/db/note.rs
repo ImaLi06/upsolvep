@@ -8,22 +8,26 @@
 //!
 //! Timestamps come from SQLite's clock (`unixepoch()`, Unix seconds).
 
+use std::marker::PhantomData;
+
 use rusqlite::{Connection, Row, params};
 
 use super::links::Links;
 use crate::error::{Entity, Error, Result};
-use crate::model::Note;
+use crate::model::{Id, Note, Problem, Topic};
 
-const TOPICS: Links = Links {
+const TOPICS: Links<Note, Topic> = Links {
     insert_sql: "INSERT INTO note_topic (note_id, topic_id) VALUES (?1, ?2)",
     load_sql: "SELECT topic_id FROM note_topic WHERE note_id = ?1 ORDER BY rowid",
     delete_sql: "DELETE FROM note_topic WHERE note_id = ?1",
+    entities: PhantomData,
 };
 
-const PROBLEMS: Links = Links {
+const PROBLEMS: Links<Note, Problem> = Links {
     insert_sql: "INSERT INTO note_problem (note_id, problem_id) VALUES (?1, ?2)",
     load_sql: "SELECT problem_id FROM note_problem WHERE note_id = ?1 ORDER BY rowid",
     delete_sql: "DELETE FROM note_problem WHERE note_id = ?1",
+    entities: PhantomData,
 };
 
 /// Columns read by `read_row`, in this order.
@@ -50,7 +54,7 @@ fn load_links(conn: &Connection, n: &mut Note) -> Result<()> {
 
 /// Insert `n` and its links, all or nothing. Its id and timestamps are
 /// ignored (both timestamps become "now"); returns the new id.
-pub fn create(conn: &mut Connection, n: &Note) -> Result<i64> {
+pub fn create(conn: &mut Connection, n: &Note) -> Result<Id<Note>> {
     let tx = conn.transaction()?;
     tx.execute(
         "INSERT INTO note (title, body, created_at, updated_at)
@@ -58,7 +62,7 @@ pub fn create(conn: &mut Connection, n: &Note) -> Result<i64> {
         params![n.title, n.body],
     )
     .map_err(Error::on(Entity::Note))?;
-    let id = tx.last_insert_rowid();
+    let id = Id::new(tx.last_insert_rowid());
     TOPICS
         .insert(&tx, id, &n.topic_ids)
         .map_err(Error::on(Entity::Note))?;
@@ -110,7 +114,7 @@ pub fn update(conn: &mut Connection, n: &Note) -> Result<()> {
 
 /// Delete note `id`; its links go with it (ON DELETE CASCADE). The linked
 /// problems and topics are not touched.
-pub fn delete(conn: &Connection, id: i64) -> Result<()> {
+pub fn delete(conn: &Connection, id: Id<Note>) -> Result<()> {
     let changed = conn.execute("DELETE FROM note WHERE id = ?1", [id])?;
     if changed == 0 {
         return Err(Error::NotFound {
@@ -124,11 +128,11 @@ pub fn delete(conn: &Connection, id: i64) -> Result<()> {
 mod tests {
     use super::*;
     use crate::db::open_in_memory;
-    use crate::db::testing::query_int;
+    use crate::db::testing::{query_id, query_int, unknown};
     use crate::model::IdSet;
 
     /// Note `id` as the app sees it: from the full list.
-    fn get(conn: &Connection, id: i64) -> Result<Note> {
+    fn get(conn: &Connection, id: Id<Note>) -> Result<Note> {
         load(conn)?
             .into_iter()
             .find(|n| n.id == id)
@@ -140,9 +144,9 @@ mod tests {
     /// A database with one problem, plus seeded topic ids.
     struct Setup {
         conn: Connection,
-        problem: i64,
-        topic_a: i64,
-        topic_b: i64,
+        problem: Id<Problem>,
+        topic_a: Id<Topic>,
+        topic_b: Id<Topic>,
     }
 
     fn setup() -> Setup {
@@ -153,9 +157,9 @@ mod tests {
             [],
         )
         .unwrap();
-        let problem = conn.last_insert_rowid();
-        let topic_a = query_int(&conn, "SELECT min(id) FROM topic");
-        let topic_b = query_int(&conn, "SELECT max(id) FROM topic");
+        let problem = Id::new(conn.last_insert_rowid());
+        let topic_a = query_id(&conn, "SELECT min(id) FROM topic");
+        let topic_b = query_id(&conn, "SELECT max(id) FROM topic");
         Setup {
             conn,
             problem,
@@ -178,7 +182,7 @@ mod tests {
 
         /// Store `linked_note(title)` and return its id. (Built first: the
         /// note borrows `self`, and `create` needs `self.conn` mutably.)
-        fn create_linked(&mut self, title: &str) -> i64 {
+        fn create_linked(&mut self, title: &str) -> Id<Note> {
             let n = self.linked_note(title);
             create(&mut self.conn, &n).unwrap()
         }
@@ -192,7 +196,7 @@ mod tests {
         }
     }
 
-    fn ids(s: &IdSet) -> Vec<i64> {
+    fn ids<T>(s: &IdSet<T>) -> Vec<Id<T>> {
         s.iter().collect()
     }
 
@@ -230,9 +234,9 @@ mod tests {
         let mut no_title = s.linked_note("");
         no_title.title = String::new();
         let mut bad_topic = s.linked_note("Bad topic");
-        bad_topic.topic_ids.insert(999999);
+        bad_topic.topic_ids.insert(unknown());
         let mut bad_problem = s.linked_note("Bad problem");
-        bad_problem.problem_ids.insert(999999);
+        bad_problem.problem_ids.insert(unknown());
 
         let err = create(&mut s.conn, &no_title).unwrap_err();
         assert!(
@@ -295,7 +299,7 @@ mod tests {
     fn update_missing_and_update_is_atomic() {
         let mut s = setup();
         let ghost = Note {
-            id: 999999,
+            id: unknown(),
             title: "Ghost".into(),
             topic_ids: [s.topic_a].into_iter().collect(),
             ..Note::default()
@@ -311,7 +315,7 @@ mod tests {
         let id = s.create_linked("Original");
         let mut n = get(&s.conn, id).unwrap();
         n.title = "Changed".into();
-        n.problem_ids.insert(999999); // unknown problem
+        n.problem_ids.insert(unknown());
         let err = update(&mut s.conn, &n).unwrap_err();
         assert!(
             matches!(
@@ -381,7 +385,10 @@ mod tests {
         let mid = s.create_linked("Mid");
         for (id, t) in [(old, 100), (new, 300), (mid, 200)] {
             s.conn
-                .execute("UPDATE note SET updated_at = ?1 WHERE id = ?2", [t, id])
+                .execute(
+                    "UPDATE note SET updated_at = ?1 WHERE id = ?2",
+                    params![t, id],
+                )
                 .unwrap();
         }
 

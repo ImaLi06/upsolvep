@@ -1,6 +1,6 @@
 //! Notes, written by the user.
 
-use super::{HasId, IdSet};
+use super::{HasId, Id, IdSet, Problem, Topic};
 
 /// A note: a title and a Markdown body (with LaTeX formulas), optionally
 /// linked to topics and problems. It exists on its own: deleting a linked
@@ -10,7 +10,7 @@ use super::{HasId, IdSet};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Note {
     /// 0 until it is stored in the database.
-    pub id: i64,
+    pub id: Id<Note>,
     pub title: String,
     pub body: String,
     /// Unix time in seconds, set by the database (read-only for the app).
@@ -18,13 +18,13 @@ pub struct Note {
     /// Unix time in seconds of the last save, set by the database.
     pub updated_at: i64,
     /// Linked topics, in the order they were added.
-    pub topic_ids: IdSet,
+    pub topic_ids: IdSet<Topic>,
     /// Linked problems, in the order they were added.
-    pub problem_ids: IdSet,
+    pub problem_ids: IdSet<Problem>,
 }
 
 impl HasId for Note {
-    fn id(&self) -> i64 {
+    fn id(&self) -> Id<Self> {
         self.id
     }
 }

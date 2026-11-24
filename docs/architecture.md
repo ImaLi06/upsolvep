@@ -59,7 +59,8 @@ upsolvep/
     ├── paths.rs             database path (dev / release directories)
     ├── model/
     │   ├── mod.rs           re-exports; HasId trait + find(items, id)
-    │   ├── id_set.rs        IdSet: ids without duplicates, in insertion order
+    │   ├── id.rs            Id<T>: the typed database id of a T
+    │   ├── id_set.rs        IdSet<T>: ids without duplicates, in insertion order
     │   ├── catalog.rs       Platform, Category, Topic
     │   ├── contest.rs       Contest
     │   ├── problem.rs       Problem
@@ -166,12 +167,18 @@ which does not exist yet.
 
 ## Model
 
+- **Typed ids**: an id is an `Id<T>` (`Id<Problem>`, `Id<Topic>`, ...), so
+  an id of one entity never fits where another is expected: passing a topic
+  id where a category id goes does not compile. `Id::new(raw)` / `id.get()`
+  convert from and to the stored integer; `db/id.rs` maps it to SQLite.
 - **`HasId` + `find(&items, id)`**: every entity has a database id; `find`
   looks one up in a slice (`find(&app.topics, id)` → `Option<&Topic>`).
 - **Optional values are `Option`**: a platform's colour, a category's icon, a
   contest's URL, a problem's contest. `NULL` in the database is `None`.
-- **`id == 0`** means "not stored yet" for problems, contests and filters.
-- **`IdSet`** is a `Vec<i64>` without duplicates that **keeps insertion
+- **`id == Id::default()`** (0) means "not stored yet" for problems, notes,
+  contests and filters. Temporary: each entity gets a fields type without an
+  id (REFACTOR.md, R2).
+- **`IdSet<T>`** is a list of `Id<T>` without duplicates that **keeps insertion
   order**. Order matters: a problem's topics are stored and shown in the order
   they were ticked, and the list shows the first one. Equality ignores order.
 
@@ -248,7 +255,9 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
   dropping the transaction rolls it back: all or nothing. Single-statement
   writes and reads take `&Connection`.
 - Junction tables go through `links.rs`: each repository declares a
-  `const Links { insert_sql, load_sql, delete_sql }` and calls
+  `const Links<Owner, Linked> { insert_sql, load_sql, delete_sql, entities }`
+  (e.g. `Links<Problem, Topic>`, so owner and linked ids cannot be swapped)
+  and calls
   `insert` / `load` / `replace` (replace = delete the old rows, insert the new
   ones). Loads `ORDER BY rowid`, which follows insertion order. Statements are
   `prepare_cached`, so loading the topics of every problem in a list compiles

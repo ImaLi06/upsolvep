@@ -3,7 +3,7 @@
 use super::App;
 use crate::db;
 use crate::error::Error;
-use crate::model::Note;
+use crate::model::{Id, Note, Problem};
 
 impl App {
     /// The selected note, or `None` if there are no notes.
@@ -12,7 +12,7 @@ impl App {
     }
 
     /// The notes linked to problem `problem_id`, most recently edited first.
-    pub fn notes_of(&self, problem_id: i64) -> Vec<&Note> {
+    pub fn notes_of(&self, problem_id: Id<Problem>) -> Vec<&Note> {
         self.notes
             .iter()
             .filter(|n| n.problem_ids.contains(problem_id))
@@ -45,7 +45,7 @@ impl App {
     /// Returns true on success; on error sets the message and returns false
     /// (nothing changes).
     pub fn save_note(&mut self, n: &Note) -> bool {
-        let result = if n.id == 0 {
+        let result = if n.id == Id::default() {
             db::note::create(&mut self.conn, n)
         } else {
             db::note::update(&mut self.conn, n).map(|()| n.id)
@@ -68,7 +68,7 @@ impl App {
     }
 
     /// Id of the selected note, to keep the cursor on it after a reload.
-    pub(super) fn selected_note_id(&self) -> Option<i64> {
+    pub(super) fn selected_note_id(&self) -> Option<Id<Note>> {
         self.selected_note().map(|n| n.id)
     }
 
@@ -76,7 +76,7 @@ impl App {
     /// problems). The cursor goes to note `keep_id` if it exists; otherwise
     /// it keeps its row, clamped to the new length. On error the old lists
     /// are kept and the message is set.
-    pub(super) fn reload_notes(&mut self, keep_id: Option<i64>) {
+    pub(super) fn reload_notes(&mut self, keep_id: Option<Id<Note>>) {
         let fresh = db::note::load(&self.conn)
             .and_then(|notes| Ok((notes, db::problem::names(&self.conn)?)));
         match fresh {
@@ -94,6 +94,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::super::tests::{app, problem};
+    use crate::db::testing::unknown;
     use crate::model::Note;
 
     fn note(title: &str) -> Note {
@@ -177,13 +178,13 @@ mod tests {
         assert!(app.notes.is_empty());
 
         let mut unknown_problem = note("Linked");
-        unknown_problem.problem_ids.insert(999999);
+        unknown_problem.problem_ids.insert(unknown());
         assert!(!app.save_note(&unknown_problem));
         assert!(app.message.contains("a link is invalid"));
         assert!(app.notes.is_empty());
 
         let mut gone = note("Gone");
-        gone.id = 999;
+        gone.id = unknown();
         assert!(!app.save_note(&gone));
         assert_eq!(
             app.message,
@@ -207,7 +208,7 @@ mod tests {
             |id| -> Vec<String> { app.notes_of(id).iter().map(|n| n.title.clone()).collect() };
         assert_eq!(titles(a), ["Both", "Only A"]); // newest first
         assert_eq!(titles(b), ["Both"]);
-        assert!(titles(999).is_empty());
+        assert!(titles(unknown()).is_empty());
     }
 
     #[test]
