@@ -1,19 +1,22 @@
 //! The crate's error type, shared by every layer.
 
-use std::fmt;
-
 /// Anything that can go wrong below the UI.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// An SQLite error: failed query, constraint violation, ...
-    Db(rusqlite::Error),
+    #[error("database error: {0}")]
+    Db(#[from] rusqlite::Error),
     /// A file system or terminal error.
-    Io(std::io::Error),
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
     /// The user's data directory is unknown (e.g. `$HOME` is not set).
+    #[error("cannot find the data directory (is $HOME set?)")]
     NoDataDir,
     /// No row with the given id (it was deleted, or never existed).
+    #[error("not found")]
     NotFound,
     /// The default filter must always exist, so it cannot be deleted.
+    #[error("the default filter cannot be deleted")]
     DefaultFilter,
 }
 
@@ -32,38 +35,25 @@ impl Error {
     }
 }
 
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::Db(e) => write!(f, "database error: {e}"),
-            Error::Io(e) => write!(f, "I/O error: {e}"),
-            Error::NoDataDir => write!(f, "cannot find the data directory (is $HOME set?)"),
-            Error::NotFound => write!(f, "not found"),
-            Error::DefaultFilter => write!(f, "the default filter cannot be deleted"),
+#[cfg(test)]
+mod tests {
+    use std::error::Error as _;
+
+    use super::*;
+
+    #[test]
+    fn library_errors_keep_their_source() {
+        let db = Error::from(rusqlite::Error::InvalidQuery);
+        assert!(db.source().is_some());
+        let io = Error::from(std::io::Error::other("disk full"));
+        assert_eq!(io.source().unwrap().to_string(), "disk full");
+        assert_eq!(io.to_string(), "I/O error: disk full");
+    }
+
+    #[test]
+    fn own_errors_have_no_source() {
+        for e in [Error::NoDataDir, Error::NotFound, Error::DefaultFilter] {
+            assert!(e.source().is_none(), "{e}");
         }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Error::Db(e) => Some(e),
-            Error::Io(e) => Some(e),
-            Error::NoDataDir | Error::NotFound | Error::DefaultFilter => None,
-        }
-    }
-}
-
-/* These let `?` convert library errors into ours automatically. */
-
-impl From<rusqlite::Error> for Error {
-    fn from(e: rusqlite::Error) -> Self {
-        Error::Db(e)
-    }
-}
-
-impl From<std::io::Error> for Error {
-    fn from(e: std::io::Error) -> Self {
-        Error::Io(e)
     }
 }

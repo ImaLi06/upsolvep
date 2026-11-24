@@ -2525,6 +2525,7 @@ dependencies = [
  "ratex-types",
  "rusqlite",
  "techxt",
+ "thiserror 2.0.21",
  "unicode-width",
 ]
 

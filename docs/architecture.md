@@ -500,3 +500,4 @@ does not quit).
 | `ratex-parser`, `ratex-layout`, `ratex-render`, `ratex-types` | Typesetting `$$` formulas as PNG images (KaTeX's layout in Rust); `embed-fonts` puts the math fonts in the binary |
 | `ratatui-image` | Asking the terminal what images it shows and drawing them in cells (Kitty, iTerm2, Sixel); only its `crossterm` feature |
 | `image`         | Decoding RaTeX's PNG for `ratatui-image`; only the `png` feature |
+| `thiserror`     | Derives `Display`, `source()` and `From` for the crate's `Error` |

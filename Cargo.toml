@@ -17,6 +17,7 @@ ratex-render = { version = "0.1.16", features = ["embed-fonts"] }
 ratex-types = "0.1.16"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 techxt = "0.2.1"
+thiserror = "2.0.21"
 unicode-width = "0.2.3"
 
 # Rules from CLAUDE.md, Error Handling > Never. Tests may unwrap (clippy.toml).
