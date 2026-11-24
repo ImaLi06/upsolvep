@@ -14,7 +14,7 @@ mod problem;
 
 // Re-exported so the other layers write `model::Problem`, not
 // `model::problem::Problem`.
-pub use catalog::{Category, Platform, Topic};
+pub use catalog::{Category, Platform, Rgb, Topic};
 pub use contest::Contest;
 pub use filter::{CategoryTick, Filter, FilterStatus};
 pub use id::Id;

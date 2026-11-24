@@ -1,9 +1,27 @@
 //! The catalog: platforms, categories and topics (seeded, read-only).
 
 use rusqlite::Connection;
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 
 use crate::error::Result;
-use crate::model::{Category, Platform, Topic};
+use crate::model::{Category, Platform, Rgb, Topic};
+
+/// `platform.color` (an INTEGER 0xRRGGBB) -> `Rgb`. Implemented here, not in
+/// model/, so the model does not depend on rusqlite. Nothing writes an `Rgb`
+/// (the seed stores the integers), so there is no `ToSql`.
+impl FromSql for Rgb {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let n = i64::column_result(value)?;
+        // The schema's CHECK keeps it in range; a value outside it would
+        // lose bits, so it is refused rather than cut.
+        let [.., r, g, b] = u32::try_from(n)
+            .ok()
+            .filter(|&c| c <= 0xFF_FFFF)
+            .ok_or(FromSqlError::OutOfRange(n))?
+            .to_be_bytes();
+        Ok(Rgb { r, g, b })
+    }
+}
 
 /// Every platform, by name (case-insensitive).
 pub fn platforms(conn: &Connection) -> Result<Vec<Platform>> {
@@ -13,7 +31,7 @@ pub fn platforms(conn: &Connection) -> Result<Vec<Platform>> {
         Ok(Platform {
             id: row.get(0)?,
             name: row.get(1)?,
-            color: row.get(2)?, // NULL -> None
+            color: row.get(2)?, // NULL -> None, through FromSql above
         })
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -80,8 +98,33 @@ mod tests {
             if p.name == "zz" {
                 assert_eq!(p.color, None);
             } else {
-                assert!(p.color.is_some_and(|c| c <= 0xFFFFFF), "{p:?}");
+                assert!(p.color.is_some(), "{p:?}");
             }
+        }
+    }
+
+    #[test]
+    fn color_splits_into_levels_and_rejects_out_of_range() {
+        let conn = Connection::open_in_memory().unwrap();
+        let color = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, Rgb>(0));
+        assert_eq!(
+            color("SELECT 0x1F8ACB").unwrap(),
+            Rgb {
+                r: 0x1F,
+                g: 0x8A,
+                b: 0xCB
+            }
+        );
+        assert_eq!(color("SELECT 0").unwrap(), Rgb { r: 0, g: 0, b: 0 });
+        // Too big is refused, not cut to its low bytes; so is negative.
+        for bad in [0x100_0000, -1] {
+            assert!(
+                matches!(
+                    color(&format!("SELECT {bad}")),
+                    Err(rusqlite::Error::IntegralValueOutOfRange(0, n)) if n == bad
+                ),
+                "{bad}"
+            );
         }
     }
 

@@ -61,7 +61,7 @@ upsolvep/
     │   ├── mod.rs           re-exports; HasId trait + find(items, id)
     │   ├── id.rs            Id<T>: the typed database id of a T
     │   ├── id_set.rs        IdSet<T>: ids without duplicates, in insertion order
-    │   ├── catalog.rs       Platform, Category, Topic
+    │   ├── catalog.rs       Platform, Category, Topic, Rgb
     │   ├── contest.rs       Contest
     │   ├── problem.rs       Problem
     │   ├── note.rs          Note
@@ -400,9 +400,9 @@ the UI.
   the image travels in the cells (Unicode placeholders), so popups and
   scrolling over it need nothing special.
 - **Colours:** theme colours are xterm-256 palette indices. Platform colours
-  (0xRRGGBB) are sent exactly when the terminal advertises truecolor
-  (`COLORTERM=truecolor` or `24bit`), otherwise mapped to the nearest of the
-  256 colours.
+  (stored as 0xRRGGBB, read into `model::Rgb` by `db/catalog.rs`) are sent
+  exactly when the terminal advertises truecolor (`COLORTERM=truecolor` or
+  `24bit`), otherwise mapped to the nearest of the 256 colours.
 - **Selected row:** a `▸` in the first column (`theme::CURSOR`) plus the
   `SELECTED_BG` background, in the problem and note lists, the pickers and
   the filter popup. The mark keeps the selection visible without colours (`NO_COLOR`,

@@ -15,7 +15,7 @@ use super::text_input::TextInput;
 use super::theme::{ACCENT, DIM, GREEN, SELECTED_BG, bold, cursor_mark, fg, rgb};
 use super::{is_ctrl_c, read_key};
 use crate::error::Result;
-use crate::model::{Category, Id, IdSet, Topic};
+use crate::model::{Category, Id, IdSet, Rgb, Topic};
 
 const WIDTH: u16 = 56;
 
@@ -30,8 +30,8 @@ pub struct PickerItem<T> {
     pub id: Option<Id<T>>,
     /// Group title: shown in bold, cannot be chosen.
     pub header: bool,
-    /// Draw the label in this 0xRRGGBB colour (platforms).
-    pub color: Option<u32>,
+    /// Draw the label in this colour (platforms).
+    pub color: Option<Rgb>,
 }
 
 /// Written by hand: deriving it would require `T: Default`.

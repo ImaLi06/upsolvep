@@ -6,6 +6,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType};
 
+use crate::model::Rgb;
+
 /* Theme colours: xterm-256 palette indices. */
 pub const ACCENT: Color = Color::Indexed(75);
 pub const GREEN: Color = Color::Indexed(114);
@@ -47,10 +49,10 @@ pub fn rounded_box(title: &str, border: Color) -> Block<'_> {
 static TRUECOLOR: LazyLock<bool> =
     LazyLock::new(|| std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit"));
 
-/// A 0xRRGGBB colour (platform colours): exact on truecolor terminals,
+/// A colour from the data (platform colours): exact on truecolor terminals,
 /// otherwise the nearest of the 256 xterm colours.
-pub fn rgb(rgb: u32) -> Color {
-    let [_, r, g, b] = rgb.to_be_bytes();
+pub fn rgb(color: Rgb) -> Color {
+    let Rgb { r, g, b } = color;
     if *TRUECOLOR {
         Color::Rgb(r, g, b)
     } else {

@@ -8,8 +8,16 @@ use super::{HasId, Id};
 pub struct Platform {
     pub id: Id<Platform>,
     pub name: String,
-    /// 0xRRGGBB; `None` if it has no colour.
-    pub color: Option<u32>,
+    /// `None` if it has no colour.
+    pub color: Option<Rgb>,
+}
+
+/// A colour as red, green and blue levels (0 to 255 each).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
 }
 
 /// A group of topics (Graph Theory, ...), used for broad filtering.
