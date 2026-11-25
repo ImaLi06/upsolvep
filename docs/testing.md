@@ -50,8 +50,8 @@ of their own, next to it: `views/note_editor.rs` ends with
 mod tests;
 ```
 
-and the tests are in `views/note_editor/tests.rs`, starting with
-`use super::*;`. It is the same child module, only in another file, so it
+and the tests are in `views/note_editor/tests.rs`: a `//!` line, then
+the imports, `use super::*;` among them. It is the same child module, only in another file, so it
 reaches the same private items.
 
 | Layer            | What the tests cover |

@@ -209,9 +209,9 @@ shared and belong to no layer. Details (module map, rendering, keys) are in
 ## Testing
 
 - Tests live at the end of the file they test (`#[cfg(test)] mod tests`), so they
-  can reach private functions. When they would push the file past ~800 lines,
-  they move to `<module>/tests.rs` (`#[cfg(test)] mod tests;`): still a child
-  module, with the same access. Details and helpers: `docs/testing.md`.
+  can reach private functions. When the whole file, tests included, would pass
+  ~800 lines, they move to `<module>/tests.rs` (`#[cfg(test)] mod tests;`):
+  still a child module, with the same access. Details and helpers: `docs/testing.md`.
 - Every change comes with tests; a bug fix starts with a test that fails.
 - Names say the behaviour: `create_is_atomic`, `esc_clears_search_before_cancelling`.
 - Never touch real data: `db::open_in_memory()` per test (schema + seed), temp
