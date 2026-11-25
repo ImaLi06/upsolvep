@@ -340,3 +340,15 @@ fn draws_status_tree_and_saved_filters() {
     assert!(text.contains("│   ● Default"), "the active filter");
     assert!(text.contains("space tick   s status   tab saved"));
 }
+
+#[test]
+fn tree_rows_fill_the_column_but_one() {
+    let app = app();
+    let mut fv = FilterView::new(&app);
+    fv.work.toggle_topic(&app.topics, &app.topics[0]); // [x] and [-] rows too
+    let cols = 14; // a few columns for each name
+    for i in 0..fv.rows.len() {
+        let line = row_line(false, fv.tree_line(&app, i, cols));
+        assert_eq!(line.width(), cols - 1, "row {i}");
+    }
+}

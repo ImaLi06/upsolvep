@@ -15,9 +15,9 @@ use crate::app::App;
 use crate::error::Result;
 use crate::model::{Category, CategoryTick, Filter, Id, Selection, Topic, find};
 use crate::ui::message::{self, Action, Message};
-use crate::ui::render::text::fit;
+use crate::ui::render::text::{fit, width};
 use crate::ui::theme::{
-    ACCENT, ACTIVE_MARK, CHECKED, DIM, GREEN, ICON_COLS, PARTIAL, RED, RULE_V, SELECTED_BG,
+    ACCENT, ACTIVE_MARK, CHECKED, CURSOR, DIM, GREEN, ICON_COLS, PARTIAL, RED, RULE_V, SELECTED_BG,
     UNCHECKED, bold, cursor_mark, fg, message_style,
 };
 use crate::ui::views::popup;
@@ -382,47 +382,63 @@ impl FilterView {
 
         let cols = usize::from(w);
         for (r, i) in (self.row_top..self.rows.len()).take(rows).enumerate() {
-            let line = match self.rows[i] {
-                Row::Category(id) => {
-                    let tick = self.work.category_tick(&app.topics, id);
-                    let (mark, color) = match tick {
-                        CategoryTick::Full => (CHECKED, GREEN),
-                        CategoryTick::Partial => (PARTIAL, GREEN),
-                        CategoryTick::Empty => (UNCHECKED, DIM),
-                    };
-                    let cat = find(&app.categories, id);
-                    let icon = cat.and_then(|c| c.icon.as_deref()).unwrap_or("");
-                    let name = cat.map_or("?", |c| c.name.as_str());
-                    Line::from(vec![
-                        Span::raw(" "),
-                        Span::styled(mark, bold(color)),
-                        Span::raw(" "),
-                        Span::styled(fit(icon, ICON_COLS), fg(ACCENT)),
-                        Span::styled(
-                            fit(name, cols.saturating_sub(10)),
-                            Style::new().add_modifier(Modifier::BOLD),
-                        ),
-                    ])
-                }
-                Row::Topic(id) => {
-                    let t = find(&app.topics, id);
-                    let on = t.is_some_and(|t| self.work.topic_ticked(t));
-                    let (mark, color) = if on {
-                        (CHECKED, GREEN)
-                    } else {
-                        (UNCHECKED, DIM)
-                    };
-                    let name = t.map_or("?", |t| t.name.as_str());
-                    Line::from(vec![
-                        Span::raw("     "),
-                        Span::styled(mark, fg(color)),
-                        Span::raw(" "),
-                        Span::raw(fit(name, cols.saturating_sub(11))),
-                    ])
-                }
-            };
+            let line = self.tree_line(app, i, cols);
             let selected = !self.right && i == self.row;
             put(frame, x, y + r as u16, w, row_line(selected, line));
+        }
+    }
+
+    /// Row `i` of the category / topic tree; once `row_line` adds the
+    /// cursor, it fills `cols` columns but one.
+    fn tree_line(&self, app: &App, i: usize, cols: usize) -> Line<'static> {
+        match self.rows[i] {
+            Row::Category(id) => {
+                let tick = self.work.category_tick(&app.topics, id);
+                let (mark, color) = match tick {
+                    CategoryTick::Full => (CHECKED, GREEN),
+                    CategoryTick::Partial => (PARTIAL, GREEN),
+                    CategoryTick::Empty => (UNCHECKED, DIM),
+                };
+                let cat = find(&app.categories, id);
+                let icon = cat.and_then(|c| c.icon.as_deref()).unwrap_or("");
+                let name = cat.map_or("?", |c| c.name.as_str());
+                Line::from(vec![
+                    Span::raw(" "),
+                    Span::styled(mark, bold(color)),
+                    Span::raw(" "),
+                    Span::styled(fit(icon, ICON_COLS), fg(ACCENT)),
+                    Span::styled(
+                        // cursor, space, box, space, icon, then one spare column
+                        fit(
+                            name,
+                            cols.saturating_sub(
+                                width(CURSOR) + 1 + width(mark) + 1 + ICON_COLS + 1,
+                            ),
+                        ),
+                        Style::new().add_modifier(Modifier::BOLD),
+                    ),
+                ])
+            }
+            Row::Topic(id) => {
+                let t = find(&app.topics, id);
+                let on = t.is_some_and(|t| self.work.topic_ticked(t));
+                let (mark, color) = if on {
+                    (CHECKED, GREEN)
+                } else {
+                    (UNCHECKED, DIM)
+                };
+                let name = t.map_or("?", |t| t.name.as_str());
+                Line::from(vec![
+                    Span::raw("     "),
+                    Span::styled(mark, fg(color)),
+                    Span::raw(" "),
+                    // cursor, indent, box, space, then one spare column
+                    Span::raw(fit(
+                        name,
+                        cols.saturating_sub(width(CURSOR) + 5 + width(mark) + 1 + 1),
+                    )),
+                ])
+            }
         }
     }
 

@@ -73,6 +73,40 @@ fn draws_list_details_and_keybar() {
 }
 
 #[test]
+fn long_name_is_cut_before_the_platform_column() {
+    let message = Message::default();
+    let mut app = app();
+    let platform = app.platforms[0].clone();
+    let p = ProblemFields {
+        url: "https://example.com/long".into(),
+        ..ProblemFields::named(&"x".repeat(200), platform.id)
+    };
+    app.save_problem(None, &p).unwrap().fresh();
+
+    let screen = render(&mut ProblemsView::default(), &app, &message, 100, 16);
+    // The list row (the details show the name too): unsolved mark, then the name.
+    let row: Vec<char> = screen
+        .lines()
+        .find(|l| l.contains("○ xx"))
+        .unwrap()
+        .chars()
+        .collect();
+    // The list box, measured from its borders on screen.
+    let left = row.iter().position(|&c| c == '│').unwrap();
+    let right = left + 1 + row[left + 1..].iter().position(|&c| c == '│').unwrap();
+    let inner = right - left - 1;
+    // Cursor (1), mark (2) and three gaps (3) leave the rest to the name.
+    let topic_cols = (inner / 3).min(TOPIC_MAX_COLS);
+    let name_cols = inner - (1 + 2 + PLATFORM_COLS + topic_cols + 3);
+    let name_x = left + 1 + 1 + 2 + 1;
+    let name: String = row[name_x..name_x + name_cols].iter().collect();
+    assert_eq!(name, format!("{}…", "x".repeat(name_cols - 1)));
+    let platform_x = name_x + name_cols + 1;
+    let platform_cell: String = row[platform_x..platform_x + PLATFORM_COLS].iter().collect();
+    assert_eq!(platform_cell, fit(&platform.name, PLATFORM_COLS));
+}
+
+#[test]
 fn long_url_is_shown_whole_over_several_lines() {
     let message = Message::default();
     let mut app = app();

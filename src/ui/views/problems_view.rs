@@ -193,9 +193,12 @@ impl ProblemsView {
         // space between the last four.
         let w = usize::from(inner.width);
         let topic_cols = (w / 3).min(TOPIC_MAX_COLS);
-        let name_cols = w.saturating_sub(1 + 2 + PLATFORM_COLS + topic_cols + 3);
+        // One width for both marks: theme tests keep them one column each.
+        let mark_cols = 1 + width(SOLVED_MARK); // " ✓"
+        let name_cols =
+            w.saturating_sub(width(CURSOR) + mark_cols + PLATFORM_COLS + topic_cols + 3);
         let widths = [
-            Constraint::Length(2),
+            Constraint::Length(mark_cols as u16),
             Constraint::Length(name_cols as u16),
             Constraint::Length(PLATFORM_COLS as u16),
             Constraint::Length(topic_cols as u16),

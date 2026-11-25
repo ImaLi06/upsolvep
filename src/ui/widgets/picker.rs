@@ -11,9 +11,10 @@ use ratatui::{DefaultTerminal, Frame};
 
 use crate::error::Result;
 use crate::model::{Category, Id, IdSet, Rgb, Topic};
-use crate::ui::render::text::fit;
+use crate::ui::render::text::{fit, width};
 use crate::ui::theme::{
-    ACCENT, CHECKED, DIM, GREEN, ICON_COLS, SELECTED_BG, UNCHECKED, bold, cursor_mark, fg, rgb,
+    ACCENT, CHECKED, CURSOR, DIM, GREEN, ICON_COLS, SELECTED_BG, UNCHECKED, bold, cursor_mark, fg,
+    rgb,
 };
 use crate::ui::widgets::frame::popup_frame;
 use crate::ui::widgets::text_input::TextInput;
@@ -385,7 +386,7 @@ impl<'a, T> Picker<'a, T> {
     fn item_line(&self, row: usize, cols: usize) -> Line<'static> {
         let item = &self.items[self.visible[row]];
         let mut spans = vec![Span::styled(cursor_mark(row == self.cursor), fg(ACCENT))];
-        let mut used = 1;
+        let mut used = width(CURSOR);
         if let (Some(ticks), false) = (&self.ticks, item.header) {
             let (mark, color) = if item.id.is_some_and(|id| ticks.contains(id)) {
                 (CHECKED, GREEN)
@@ -395,7 +396,7 @@ impl<'a, T> Picker<'a, T> {
             spans.push(Span::raw("  "));
             spans.push(Span::styled(mark, fg(color)));
             spans.push(Span::raw(" "));
-            used += 6;
+            used += 2 + width(mark) + 1;
         }
         if let Some(icon) = &item.icon {
             spans.push(Span::styled(fit(icon, ICON_COLS), fg(ACCENT)));
@@ -553,6 +554,25 @@ mod tests {
         assert!(text.contains("│ ▸  [ ] DFS"), "the cursor row");
         assert!(text.contains("│    [x] BFS"));
         assert!(text.contains("/ search   space tick   enter accept   esc cancel"));
+    }
+
+    #[test]
+    fn long_labels_are_cut_to_the_row_width() {
+        let mut items = grouped();
+        for it in &mut items {
+            it.label = "a label far too long for the row".into();
+            it.icon = Some("*".into());
+        }
+        let ticks: IdSet<Topic> = [Id::new(11)].into_iter().collect();
+        let p = Picker::new("Topics", &items, 0, Some(ticks));
+        let cols = 20;
+        for row in 0..p.visible.len() {
+            let line = p.item_line(row, cols);
+            // Every row, header or item, fills the row but one spare column.
+            assert_eq!(line.width(), cols - 1, "row {row}");
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            assert!(text.ends_with('…'), "{text:?}");
+        }
     }
 
     fn type_text(p: &mut Picker<Topic>, text: &str) {
