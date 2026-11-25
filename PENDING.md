@@ -63,6 +63,14 @@ Proposal:
   than reading.
 - Find the new minimum width (the notes screen uses 40×8).
 
+### 4. Filter popup: `/` search
+
+The topic tree and the saved filters in the filter popup cannot be
+searched; every other list that pops up searches with `/` (UI
+Conventions). Proposal: as in the picker, `/` filters the topics by name,
+keeping their category rows and the ticks; `Esc` clears the search before
+closing.
+
 ### Later
 
 - Inline `$...$` formulas as images (now only `$$` ones are).
