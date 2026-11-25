@@ -110,7 +110,8 @@ upsolvep/
 ```
 
 Tests live next to the code they test (`#[cfg(test)] mod tests` at the end of
-each file); see [testing.md](testing.md).
+each file, or in `<module>/tests.rs` when they would make it too long); see
+[testing.md](testing.md).
 
 API documentation comes from the `//!` and `///` comments:
 `cargo doc --open --document-private-items`.

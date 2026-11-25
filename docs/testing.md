@@ -42,6 +42,18 @@ mod tests {
 module, it can test private functions too (`db::problem::load_query`,
 `paths::db_file_in`, the pickers' cursor logic, ...).
 
+When the tests would make a file longer than ~800 lines, they go in a file
+of their own, next to it: `views/note_editor.rs` ends with
+
+```rust
+#[cfg(test)]
+mod tests;
+```
+
+and the tests are in `views/note_editor/tests.rs`, starting with
+`use super::*;`. It is the same child module, only in another file, so it
+reaches the same private items.
+
 | Layer            | What the tests cover |
 |------------------|----------------------|
 | `paths`          | Directories created (also missing parents), private mode `0700`, dev directory in debug builds |

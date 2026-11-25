@@ -139,7 +139,8 @@ shared and belong to no layer. Details (module map, rendering, keys) are in
 - Every module starts with a `//!` comment saying what it holds; every `pub` item
   has a `///` comment saying what it does, not how.
 - Comments explain why, not what. Mark fallbacks and non-obvious choices.
-- Small functions, one job each. A file past ~800 lines is a sign to split it.
+- Small functions, one job each. A file past ~800 lines of code (tests not
+  counted) is a sign to split it.
 - Imports: `std`, then external crates, then `crate::`, in separate groups.
 - No `unsafe` (`#![forbid(unsafe_code)]`). No new dependency without asking.
 - Plain English in docs, comments and messages: short sentences, no jargon.
@@ -208,7 +209,9 @@ shared and belong to no layer. Details (module map, rendering, keys) are in
 ## Testing
 
 - Tests live at the end of the file they test (`#[cfg(test)] mod tests`), so they
-  can reach private functions. Details and helpers: `docs/testing.md`.
+  can reach private functions. When they would push the file past ~800 lines,
+  they move to `<module>/tests.rs` (`#[cfg(test)] mod tests;`): still a child
+  module, with the same access. Details and helpers: `docs/testing.md`.
 - Every change comes with tests; a bug fix starts with a test that fails.
 - Names say the behaviour: `create_is_atomic`, `esc_clears_search_before_cancelling`.
 - Never touch real data: `db::open_in_memory()` per test (schema + seed), temp
