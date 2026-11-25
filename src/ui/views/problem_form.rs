@@ -166,21 +166,34 @@ impl ProblemForm {
             return Step::Close { saved: false };
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        // Ctrl / Alt with Tab or an arrow: not a move (see `field_key`).
+        let plain = !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         match key.code {
             KeyCode::Char('s') if ctrl => {
                 if self.save(app, message) {
                     return Step::Close { saved: true };
                 }
             }
-            KeyCode::Tab | KeyCode::Down => self.field = self.field.step(1),
-            KeyCode::BackTab | KeyCode::Up => self.field = self.field.step(-1),
+            KeyCode::Tab | KeyCode::Down if plain => self.field = self.field.step(1),
+            KeyCode::BackTab | KeyCode::Up if plain => self.field = self.field.step(-1),
             _ => return self.field_key(app, key),
         }
         Step::Stay
     }
 
-    /// A key for the focused field.
+    /// A key for the focused field. Only the text fields take Ctrl / Alt
+    /// keys (Ctrl-A, Ctrl-U, ...); the others ignore them.
     fn field_key(&mut self, app: &App, key: KeyEvent) -> Step {
+        let is_text = matches!(self.field, Field::Name | Field::Url);
+        if !is_text
+            && key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return Step::Stay;
+        }
         let enter = key.code == KeyCode::Enter;
         let enter_or_space = enter || key.code == KeyCode::Char(' ');
         match self.field {
@@ -778,6 +791,44 @@ mod tests {
             form.handle_key(&mut app, &mut message, key(KeyCode::Esc)),
             Step::Close { saved: false }
         );
+    }
+
+    #[test]
+    fn ctrl_and_alt_keys_do_nothing_outside_text_fields() {
+        let mut message = Message::default();
+        let mut app = app();
+        let mut form = ProblemForm::new(&app, None);
+        let platform = form.p.platform_id;
+        form.field = Field::Platform;
+        for m in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            for c in ['h', 'l', ' '] {
+                let k = KeyEvent::new(KeyCode::Char(c), m);
+                assert_eq!(form.handle_key(&mut app, &mut message, k), Step::Stay);
+            }
+        }
+        assert_eq!(form.p.platform_id, platform, "not cycled");
+        form.field = Field::Status;
+        let ctrl_space = KeyEvent::new(KeyCode::Char(' '), KeyModifiers::CONTROL);
+        form.handle_key(&mut app, &mut message, ctrl_space);
+        assert!(!form.p.solved, "not toggled");
+        let ctrl_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+        for field in [Field::Contest, Field::Topics] {
+            form.field = field;
+            assert_eq!(
+                form.handle_key(&mut app, &mut message, ctrl_enter),
+                Step::Stay
+            );
+        }
+        let ctrl_down = KeyEvent::new(KeyCode::Down, KeyModifiers::CONTROL);
+        form.handle_key(&mut app, &mut message, ctrl_down);
+        assert_eq!(form.field, Field::Topics, "not a move");
+
+        // The text fields still take them: Ctrl-U clears the line.
+        form.field = Field::Name;
+        type_text(&mut form, &mut app, &mut message, "Two Sum");
+        let ctrl_u = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+        form.handle_key(&mut app, &mut message, ctrl_u);
+        assert_eq!(form.name.text(), "");
     }
 
     #[test]

@@ -255,6 +255,19 @@ impl NoteEditor {
             self.preview_scroll = 0;
             return Step::Stay;
         }
+        // Only the text fields (title, body) take other Ctrl / Alt keys.
+        let is_text = match self.focus {
+            Focus::Title => true,
+            Focus::Body => !self.only_preview(), // hidden body: keys scroll
+            Focus::Topics | Focus::Problems => false,
+        };
+        if !is_text
+            && key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return Step::Stay;
+        }
         if self.focus == Focus::Body && self.only_preview() {
             // The body is hidden: keys scroll the preview, they never edit.
             let scroll = |s: &mut Self, d: isize| {
@@ -919,6 +932,47 @@ mod tests {
         ed.handle_key(&mut app, &mut message, key(KeyCode::F(2)));
         let screen = render(&mut ed, &app, &message, 130, 14);
         assert!(!screen.contains("• push down") && screen.contains("f2 preview"));
+    }
+
+    #[test]
+    fn ctrl_and_alt_keys_do_nothing_outside_text_fields() {
+        let mut message = Message::default();
+        let mut app = app();
+        let mut ed = NoteEditor::new(None);
+        let ctrl_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL);
+        let alt_enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT);
+        for focus in [Focus::Topics, Focus::Problems] {
+            ed.focus = focus;
+            for k in [ctrl_enter, alt_enter] {
+                assert_eq!(ed.handle_key(&mut app, &mut message, k), Step::Stay);
+            }
+            // Ctrl-E (and Ctrl-S) still work from every field.
+            assert_eq!(
+                ed.handle_key(&mut app, &mut message, ctrl('e')),
+                Step::External
+            );
+        }
+
+        // The preview alone (narrow, F2): Ctrl-j does not scroll it.
+        ed.focus = Focus::Body;
+        ed.preview_toggled = true;
+        ed.preview_max = 10;
+        assert!(ed.only_preview());
+        let ctrl_j = KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL);
+        ed.handle_key(&mut app, &mut message, ctrl_j);
+        assert_eq!(ed.preview_scroll, 0);
+        ed.handle_key(&mut app, &mut message, key(KeyCode::Char('j')));
+        assert_eq!(ed.preview_scroll, 1);
+        assert_eq!(
+            ed.handle_key(&mut app, &mut message, ctrl('e')),
+            Step::External
+        );
+
+        // The title still takes them, even with the preview alone.
+        ed.focus = Focus::Title;
+        type_text(&mut ed, &mut app, &mut message, "Segment tree");
+        ed.handle_key(&mut app, &mut message, ctrl('u'));
+        assert_eq!(ed.title.text(), "");
     }
 
     #[test]
