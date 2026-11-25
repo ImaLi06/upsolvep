@@ -20,13 +20,24 @@ use ratatui::layout::Rect;
 use crate::error::Result;
 use crate::ui::render::formula;
 
+/// Why an edit did not come back.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// The editor could not run or failed, and the text did not change. A
+    /// short message for the key bar.
+    Message(String),
+    /// The editor saved, but the file cannot be read back as text. It is
+    /// kept at `path`, so what the user typed is not lost; `reason` says why.
+    Kept { path: PathBuf, reason: String },
+}
+
 /// Edit `text` in the user's editor. `Ok(Ok(text))`: the edited text;
-/// `Ok(Err(message))`: the editor could not run or failed, and the text did
-/// not change. `Err` only if the terminal could not be taken back.
+/// `Ok(Err(failure))`: no text came back (see `Failure`). `Err` only if the
+/// terminal could not be taken back.
 pub fn edit(
     terminal: &mut DefaultTerminal,
     text: &str,
-) -> Result<std::result::Result<String, String>> {
+) -> Result<std::result::Result<String, Failure>> {
     let visual = std::env::var("VISUAL").ok();
     let editor = std::env::var("EDITOR").ok();
     let command = editor_command(visual, editor);
@@ -67,29 +78,43 @@ fn editor_command(visual: Option<String>, editor: Option<String>) -> Vec<String>
 }
 
 /// Write `text` to a temporary file, run `command` on it and read it back.
-fn edit_file(command: &[String], text: &str) -> std::result::Result<String, String> {
+fn edit_file(command: &[String], text: &str) -> std::result::Result<String, Failure> {
     let (program, args) = command
         .split_first()
-        .ok_or("No editor: set $EDITOR".to_string())?;
-    let (temp, mut file) =
-        TempFile::create().map_err(|e| format!("Cannot create a temporary file: {e}"))?;
+        .ok_or_else(|| Failure::Message("No editor: set $EDITOR".to_string()))?;
+    let (temp, mut file) = TempFile::create()
+        .map_err(|e| Failure::Message(format!("Cannot create a temporary file: {e}")))?;
     // Ending with a newline, as editors save text files.
     file.write_all(format!("{text}\n").as_bytes())
         .and_then(|()| file.sync_all())
-        .map_err(|e| format!("Cannot write the temporary file: {e}"))?;
+        .map_err(|e| Failure::Message(format!("Cannot write the temporary file: {e}")))?;
     drop(file);
 
     let status = Command::new(program)
         .args(args)
         .arg(&temp.path)
         .status()
-        .map_err(|e| format!("Cannot run {program}: {e}"))?;
+        .map_err(|e| Failure::Message(format!("Cannot run {program}: {e}")))?;
     if !status.success() {
         // Short: it shares the key bar with the hints.
-        return Err(format!("{program} failed: {status}"));
+        return Err(Failure::Message(format!("{program} failed: {status}")));
     }
-    let edited =
-        fs::read_to_string(&temp.path).map_err(|e| format!("Cannot read the edited note: {e}"))?;
+    let edited = match fs::read_to_string(&temp.path) {
+        Ok(edited) => edited,
+        // Gone (the editor moved or removed it): nothing to keep.
+        Err(e) if !temp.path.exists() => {
+            return Err(Failure::Message(format!(
+                "Cannot read the edited note: {e}"
+            )));
+        }
+        // The file holds what the user typed: keep it and say where it is.
+        Err(e) => {
+            return Err(Failure::Kept {
+                path: temp.keep(),
+                reason: e.to_string(),
+            });
+        }
+    };
     // Remove the final newline added above (or by the editor).
     let edited = edited
         .strip_suffix("\r\n")
@@ -98,7 +123,7 @@ fn edit_file(command: &[String], text: &str) -> std::result::Result<String, Stri
     Ok(edited.to_string())
 }
 
-/// A temporary file, removed when this is dropped (whatever happens).
+/// A temporary file, removed when this is dropped unless it is kept.
 struct TempFile {
     path: PathBuf,
 }
@@ -127,6 +152,14 @@ impl TempFile {
             }
         }
         Err(io::Error::other("no free temporary file name"))
+    }
+
+    /// Leave the file in place and return its path, so it survives the drop.
+    fn keep(mut self) -> PathBuf {
+        let path = std::mem::take(&mut self.path);
+        // Skips `Drop`, which would remove the file; nothing else to free.
+        std::mem::forget(self);
+        path
     }
 }
 
@@ -201,13 +234,44 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failing_editor_changes_nothing() {
-        let err = edit_file(&sh("exit 3"), "text").unwrap_err();
+        let message = |failure| match failure {
+            Failure::Message(text) => text,
+            Failure::Kept { .. } => panic!("nothing to keep: {failure:?}"),
+        };
+        let err = message(edit_file(&sh("exit 3"), "text").unwrap_err());
         assert_eq!(err, "sh failed: exit status: 3");
-        let err = edit_file(&["no-such-editor-xyz".to_string()], "text").unwrap_err();
+        let err = message(edit_file(&["no-such-editor-xyz".to_string()], "text").unwrap_err());
         assert!(err.starts_with("Cannot run no-such-editor-xyz"), "{err}");
         assert_eq!(
-            edit_file(&[], "text").unwrap_err(),
+            message(edit_file(&[], "text").unwrap_err()),
             "No editor: set $EDITOR"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_removed_file_is_not_said_to_be_kept() {
+        let failure = edit_file(&sh(r#"rm "$0""#), "text").unwrap_err();
+        let Failure::Message(text) = failure else {
+            panic!("nothing to keep: {failure:?}");
+        };
+        assert!(text.starts_with("Cannot read the edited note"), "{text}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_edit_keeps_the_file() {
+        // Not UTF-8: saved by the editor, but it cannot be read back as text.
+        let failure = edit_file(&sh(r#"printf 'kept\377' > "$0""#), "text").unwrap_err();
+        let Failure::Kept { path, reason } = failure else {
+            panic!("not kept: {failure:?}");
+        };
+        assert!(reason.contains("UTF-8"), "{reason}");
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            b"kept\xff",
+            "the user's text is still there"
+        );
+        fs::remove_file(path).unwrap();
     }
 }

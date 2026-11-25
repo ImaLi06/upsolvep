@@ -33,6 +33,7 @@ use ratatui_textarea::{CursorMove, TextArea, WrapMode};
 use crate::app::App;
 use crate::error::{Error, Result};
 use crate::model::{Id, IdSet, Note, NoteFields, Problem, Topic, find};
+use crate::ui::external::Failure;
 use crate::ui::message::{self, Action, Message};
 use crate::ui::render::markdown;
 use crate::ui::render::text::fit;
@@ -70,7 +71,11 @@ pub fn run(
             Step::Pick(links) => editor.pick(terminal, app, message, links)?,
             Step::External => match external::edit(terminal, &editor.body_text())? {
                 Ok(text) => editor.set_body(&text),
-                Err(text) => message.error(text),
+                Err(Failure::Message(text)) => message.error(text),
+                // Too long for the key bar, and needed whole: a popup.
+                Err(Failure::Kept { path, reason }) => {
+                    popup::kept_file(terminal, |f| editor.draw(f, app, message), &path, &reason)?
+                }
             },
             Step::AskUnsaved => match popup::unsaved(terminal, |f| editor.draw(f, app, message))? {
                 Unsaved::Save => {

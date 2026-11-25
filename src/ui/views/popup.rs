@@ -4,6 +4,8 @@
 //! underneath (so a terminal resize keeps the screen right), then draws
 //! itself on top.
 
+use std::path::Path;
+
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -12,7 +14,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::error::Result;
-use crate::ui::render::text::{fit, width};
+use crate::ui::render::text::{fit, width, wrap_columns};
 use crate::ui::theme::{ACCENT, DIM, RED, fg};
 use crate::ui::widgets::frame::{hints, popup_box};
 use crate::ui::widgets::text_input::TextInput;
@@ -26,6 +28,8 @@ const CONFIRM_HEIGHT: u16 = 7;
 const UNSAVED_WIDTH: u16 = 52;
 /// Rows of the "Unsaved changes" box; see `UNSAVED_WIDTH`.
 const UNSAVED_HEIGHT: u16 = 6;
+/// Columns of the "Edit kept" box, at most: a long path wraps inside it.
+const KEPT_WIDTH: u16 = 72;
 /// Columns of the one-field text prompt (e.g. a filter name).
 const PROMPT_WIDTH: u16 = 56;
 /// Rows of the one-field text prompt; see `PROMPT_WIDTH`.
@@ -132,6 +136,76 @@ fn draw_unsaved(frame: &mut Frame) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+/* ---- Edit kept in a file ------------------------------------------ */
+
+/// Tell the user their edit could not be read back and where its file was
+/// kept, until any key is pressed. The path is shown whole (over several
+/// lines if needed): the user needs all of it to find the file.
+pub fn kept_file(
+    terminal: &mut DefaultTerminal,
+    mut background: impl FnMut(&mut Frame),
+    path: &Path,
+    reason: &str,
+) -> Result<()> {
+    let path = path.display().to_string();
+    loop {
+        terminal.draw(|frame| {
+            background(frame);
+            draw_kept_file(frame, &path, reason);
+        })?;
+        if read_key()?.is_some() {
+            return Ok(());
+        }
+    }
+}
+
+fn draw_kept_file(frame: &mut Frame, path: &str, reason: &str) {
+    let screen = frame.area();
+    let width = KEPT_WIDTH.min(screen.width);
+    // Border (2) and the box padding (2 + 2) around the text.
+    let text_cols = usize::from(width.saturating_sub(6)).max(1);
+    // Border (2) and the top padding (1) around the lines.
+    let rows = usize::from(screen.height).saturating_sub(3);
+    let lines = kept_file_lines(path, reason, text_cols, rows);
+    let height = u16::try_from(lines.len() + 3).unwrap_or(u16::MAX);
+    let inner = popup_box(frame, height, width, RED, "Edit kept");
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The lines of the "Edit kept" box in at most `rows` rows (if they fit
+/// at all). The path matters most: on a short screen the explanation, then
+/// the hint, are left out before any of it.
+fn kept_file_lines(path: &str, reason: &str, cols: usize, rows: usize) -> Vec<Line<'static>> {
+    let path_lines: Vec<Line> = wrap_columns(path, cols)
+        .into_iter()
+        .map(|piece| Line::styled(piece, fg(ACCENT)))
+        .collect();
+    let label = || Line::raw(fit("It is kept in this file:", cols));
+    let close = || hints(&[("any key", "close", ACCENT)]);
+    let full: Vec<Line> = [
+        Line::raw(fit("The edited note cannot be read back:", cols)),
+        Line::styled(fit(reason, cols), fg(DIM)),
+        Line::raw(""),
+        label(),
+    ]
+    .into_iter()
+    .chain(path_lines.iter().cloned())
+    .chain([Line::raw(""), close()])
+    .collect();
+    if full.len() <= rows {
+        return full;
+    }
+    let short: Vec<Line> = [label()]
+        .into_iter()
+        .chain(path_lines.iter().cloned())
+        .chain([close()])
+        .collect();
+    if short.len() <= rows {
+        return short;
+    }
+    path_lines
+}
+
 /* ---- One line of text --------------------------------------------- */
 
 /// Ask for one line of text: `label` followed by an editable field. Enter
@@ -227,6 +301,63 @@ mod tests {
         println!("{screen}");
         assert!(screen.contains("│  Name  Graphs"));
         assert!(screen.contains("enter save   esc cancel"));
+    }
+
+    #[test]
+    fn kept_file_shows_the_whole_path() {
+        // Longer than the box: it wraps instead of being cut.
+        let path = format!("/tmp/{}upsolvep-note-1-2-0.md", "deep/".repeat(15));
+        let screen = render(|f| draw_kept_file(f, &path, "not valid UTF-8"));
+        println!("{screen}");
+        assert!(screen.contains("Edit kept") && screen.contains("not valid UTF-8"));
+        assert!(screen.contains("any key close"));
+        // The lines between the label and the blank line, read back in
+        // order, give the whole path.
+        let shown: String = screen
+            .lines()
+            .filter_map(|line| line.split('│').nth(1))
+            .map(str::trim)
+            .skip_while(|text| *text != "It is kept in this file:")
+            .skip(1)
+            .take_while(|text| !text.is_empty())
+            .collect();
+        assert_eq!(shown, path);
+    }
+
+    #[test]
+    fn kept_file_keeps_the_path_on_a_small_screen() {
+        let path = "/var/folders/xy/abcdefghijklmnop/T/upsolvep-note-12345-987654321-0.md";
+        // The note editor's smallest size: 40 x 10.
+        let mut terminal = Terminal::new(TestBackend::new(40, 10)).unwrap();
+        terminal
+            .draw(|f| draw_kept_file(f, path, "not valid UTF-8"))
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let screen: Vec<String> = (0..10)
+            .map(|y| (0..40).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        println!("{}", screen.join("\n"));
+        let shown: String = screen
+            .iter()
+            .filter_map(|line| line.split('│').nth(1))
+            .map(str::trim)
+            .skip_while(|text| *text != "It is kept in this file:")
+            .skip(1)
+            .take_while(|text| text.starts_with('/') || !text.contains(' '))
+            .collect();
+        assert_eq!(shown, path, "the whole path");
+        assert!(screen.iter().any(|line| line.contains("any key close")));
+        assert!(
+            !screen
+                .iter()
+                .any(|line| line.contains("cannot be read back")),
+            "explanation dropped first"
+        );
+
+        // Too short even for the label: the path alone, whole.
+        let lines = kept_file_lines(path, "x", 34, 3);
+        let shown: String = lines.iter().map(|l| l.to_string()).collect();
+        assert_eq!(shown, path);
     }
 
     #[test]
