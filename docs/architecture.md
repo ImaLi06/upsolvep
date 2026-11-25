@@ -329,7 +329,9 @@ connection). Every action follows the same pattern:
 1. Call the repository.
 2. On error, return it (`Result`) and leave the state as it was. `app` has
    no user-facing text: `ui::message` turns the error into the message line,
-   e.g. "Cannot save the filter: a filter with that name already exists".
+   e.g. "Cannot save the filter: a filter with that name already exists"
+   (what failed from `ui::message`, why from the error's `Display` in
+   `src/error.rs`).
 3. On success, reload what changed and return `Done { value, stale }`: the
    write is kept even if a reload fails, and `stale` holds that failure so
    the UI reports it. Every reload runs; `stale` is the first that failed.

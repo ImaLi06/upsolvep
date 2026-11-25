@@ -124,8 +124,12 @@ shared and belong to no layer. Details (module map, rendering, keys) are in
   `background` closure.
 - Modals edit a clone (problem, note, filter); nothing changes in `App` until
   the user saves.
-- All user-facing text lives here, including the wording of errors: one place
-  turns an `Error` into a message.
+- All user-facing text lives here, except the reason for a `crate::Error`.
+  `ui::message` is the one place that turns an `Error` into a message: what
+  failed ("Cannot save the filter"), or what was done when a reload fails
+  after a write, then the error's `Display` from `src/error.rs`. That part
+  says why ("a filter with that name already exists"). `main` prints the same
+  `Display`.
 - Text widths are measured in terminal columns (`text::width`), never `len()`.
 
 ## Code Style
