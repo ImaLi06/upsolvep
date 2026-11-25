@@ -6,11 +6,15 @@ use super::{Contest, HasId, Id, IdSet, Platform, Topic};
 /// create one and edited by the problem form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProblemFields {
+    /// Its name.
     pub name: String,
+    /// Its page.
     pub url: String,
+    /// The judge it is on.
     pub platform_id: Id<Platform>,
     /// `None` if it does not come from a contest.
     pub contest_id: Option<Id<Contest>>,
+    /// Marked solved.
     pub solved: bool,
     /// In the order they were added; the first one is shown in the list.
     pub topic_ids: IdSet<Topic>,

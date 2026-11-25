@@ -59,8 +59,11 @@ pub enum CategoryTick {
 /// whole catalog, used to know which topics belong to a category.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {
+    /// Solved, unsolved or all.
     pub status: FilterStatus,
+    /// Fully ticked categories.
     pub category_ids: IdSet<Category>,
+    /// Ticked topics of partly ticked categories.
     pub topic_ids: IdSet<Topic>,
 }
 

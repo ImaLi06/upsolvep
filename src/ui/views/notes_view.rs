@@ -67,6 +67,8 @@ pub struct NotesView {
 }
 
 impl NotesView {
+    /// Draw the notes screen, or a "too small" message below its minimum
+    /// size.
     pub fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
         let area = frame.area();
         if area.width < MIN_COLS || area.height < MIN_ROWS {

@@ -42,6 +42,7 @@ const NOTES_MIN_ROWS: u16 = 20;
 /// Height of the notes panel: 4 notes and the borders.
 const NOTES_ROWS: u16 = 6;
 
+/// The word shown for a status filter ("all", "unsolved", "solved").
 pub fn status_name(s: FilterStatus) -> &'static str {
     match s {
         FilterStatus::All => "all",
@@ -89,6 +90,8 @@ pub struct ProblemsView {
 }
 
 impl ProblemsView {
+    /// Draw the problems screen, or a "too small" message below its
+    /// minimum size.
     pub fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
         let area = frame.area();
         if area.width < MAIN_MIN_COLS || area.height < MAIN_MIN_ROWS {

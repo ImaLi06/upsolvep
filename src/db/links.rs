@@ -12,9 +12,11 @@ use crate::model::{Id, IdSet};
 /// every statement `?1` is the owner id; in `insert_sql`, `?2` is the linked
 /// id.
 pub struct Links<Owner, Linked> {
+    /// Adds one link.
     pub insert_sql: &'static str,
     /// Must `ORDER BY rowid`, so ids come back in insertion order.
     pub load_sql: &'static str,
+    /// Removes every link of the owner.
     pub delete_sql: &'static str,
     /// Ties the SQL to its two entities, so the ids cannot be swapped.
     pub entities: PhantomData<fn() -> (Owner, Linked)>,

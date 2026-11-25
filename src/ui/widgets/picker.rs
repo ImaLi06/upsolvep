@@ -25,6 +25,7 @@ const WIDTH: u16 = 56;
 /// One line of a picker of `T` items.
 #[derive(Debug, Clone)]
 pub struct PickerItem<T> {
+    /// The text shown.
     pub label: String,
     /// Drawn before the label (category icon).
     pub icon: Option<String>,

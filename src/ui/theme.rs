@@ -9,10 +9,14 @@ use ratatui::widgets::{Block, BorderType};
 use crate::model::Rgb;
 use crate::ui::message::Kind;
 
-/* Theme colours: xterm-256 palette indices. */
+// Theme colours: xterm-256 palette indices.
+/// Titles, keys, the cursor, icons and focus.
 pub const ACCENT: Color = Color::Indexed(75);
+/// Solved problems, ticks and the active filter.
 pub const GREEN: Color = Color::Indexed(114);
+/// Errors, warnings, unsolved problems and destructive actions.
 pub const RED: Color = Color::Indexed(203);
+/// Secondary text (hints, labels, empty values) and unfocused borders.
 pub const DIM: Color = Color::Indexed(244);
 /// Code and formulas in notes.
 pub const CODE: Color = Color::Indexed(180);
@@ -47,14 +51,17 @@ pub const ICON_COLS: usize = 3;
 /// Columns of a label before its value ("Topics    DFS, BFS").
 pub const LABEL_COLS: usize = 10;
 
+/// The first column of a list row: `CURSOR` if selected, else a space.
 pub fn cursor_mark(selected: bool) -> &'static str {
     if selected { CURSOR } else { " " }
 }
 
+/// Plain text in `color`.
 pub fn fg(color: Color) -> Style {
     Style::new().fg(color)
 }
 
+/// Bold text in `color`.
 pub fn bold(color: Color) -> Style {
     Style::new().fg(color).add_modifier(Modifier::BOLD)
 }

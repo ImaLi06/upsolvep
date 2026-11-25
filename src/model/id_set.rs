@@ -17,6 +17,7 @@ use super::Id;
 pub struct IdSet<T>(Vec<Id<T>>);
 
 impl<T> IdSet<T> {
+    /// An empty set.
     pub fn new() -> Self {
         Self::default()
     }
@@ -42,14 +43,17 @@ impl<T> IdSet<T> {
         }
     }
 
+    /// True if `id` is in the set.
     pub fn contains(&self, id: Id<T>) -> bool {
         self.0.contains(&id)
     }
 
+    /// Number of ids.
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
+    /// True if the set holds no ids.
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

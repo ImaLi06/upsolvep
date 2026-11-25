@@ -11,7 +11,9 @@ use super::{HasId, Id, IdSet, Problem, Topic};
 /// `NoteFields::default()` is a new, empty note.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NoteFields {
+    /// Its title.
     pub title: String,
+    /// Markdown text.
     pub body: String,
     /// Linked topics, in the order they were added.
     pub topic_ids: IdSet<Topic>,

@@ -34,6 +34,7 @@ impl TextInput {
         }
     }
 
+    /// The current text.
     pub fn text(&self) -> String {
         self.chars.iter().collect()
     }

@@ -51,7 +51,9 @@ pub fn render(text: &str, width: usize) -> Rendered {
 /// images over some of them.
 #[derive(Default)]
 pub struct Rendered {
+    /// One per row.
     pub lines: Vec<Line<'static>>,
+    /// Formulas to draw over `lines`.
     pub images: Vec<ImageSpot>,
 }
 
@@ -64,6 +66,7 @@ pub struct ImageSpot {
     /// The block of rows and columns it takes: its Unicode text, cleared
     /// before the image goes over it.
     pub block: Size,
+    /// The formula's source, without the `$$`.
     pub latex: String,
 }
 

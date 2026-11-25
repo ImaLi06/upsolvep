@@ -29,6 +29,7 @@ use crate::model::{Category, Contest, Filter, Id, Note, Platform, Problem, Topic
 #[derive(Debug)]
 #[must_use]
 pub struct Done<T = ()> {
+    /// What the action returns.
     pub value: T,
     /// The first reload that failed, if any.
     pub stale: Option<Error>,
@@ -52,15 +53,22 @@ impl<T> Done<T> {
     }
 }
 
+/// The whole app state: catalog, filters, problems and notes, plus the
+/// private connection every action writes through.
 pub struct App {
     /// Private: the UI can read the state but cannot reach the database.
     /// (`problems.rs` and `filters.rs` are child modules, so they can.)
     conn: Connection,
 
-    /// Catalog (seeded, read-only) and contests: loaded once at startup.
+    // Catalog (seeded, read-only): loaded once at startup. Contests:
+    // reloaded when one is created.
+    /// Every platform.
     pub platforms: Vec<Platform>,
+    /// Every category.
     pub categories: Vec<Category>,
+    /// Every topic.
     pub topics: Vec<Topic>,
+    /// Every contest.
     pub contests: Vec<Contest>,
 
     /// The active filter.

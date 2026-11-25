@@ -8,6 +8,7 @@ use crate::model::{Contest, ContestFields, Id, Problem, ProblemFields};
 /// A problem that was saved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Saved {
+    /// The saved problem.
     pub id: Id<Problem>,
     /// The active filter does not list it (e.g. marked solved while showing
     /// unsolved only). False if the list could not be reloaded.

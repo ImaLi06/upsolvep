@@ -12,6 +12,8 @@ use crate::ui::Screen;
 use crate::ui::render::text::width;
 use crate::ui::theme::{ACCENT, DIM, bold, fg};
 
+/// Draw the header line in `area`, with the `active` tab highlighted. The
+/// summary is left out if it does not fit.
 pub fn draw(frame: &mut Frame, area: Rect, active: Screen, summary: &str) {
     let tabs = tabs(active);
     let used = tabs.width() as u16;

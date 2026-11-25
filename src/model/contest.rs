@@ -8,7 +8,9 @@ use super::{HasId, Id};
 /// The same name repeats every year, so (name, year) identifies a contest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContestFields {
+    /// Its name.
     pub name: String,
+    /// The year it was held.
     pub year: i32,
     /// `None` if the contest has no official page.
     pub url: Option<String>,

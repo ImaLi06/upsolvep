@@ -132,6 +132,9 @@ impl TempFile {
 
 impl Drop for TempFile {
     fn drop(&mut self) {
+        // Drop cannot return an error, and a leftover file in the temp
+        // directory is harmless (private on Unix, 0600), so a failed remove
+        // is ignored.
         let _ = fs::remove_file(&self.path);
     }
 }
