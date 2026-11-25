@@ -199,6 +199,20 @@ mod tests {
     }
 
     #[test]
+    fn failed_list_reload_after_create_is_not_hidden() {
+        let mut app = app();
+        // The first save caches the topic insert. B has no topics, so its
+        // create takes the insert from the cache and never runs it: it works
+        // without the table. The reload loads each problem's topics and fails.
+        app.save_problem(None, &problem(&app, "A")).unwrap().fresh();
+        app.conn.execute_batch("DROP TABLE problem_topic").unwrap();
+        let done = app.save_problem(None, &problem(&app, "B")).unwrap();
+        assert!(matches!(done.stale, Some(Error::Db(_))), "{:?}", done.stale);
+        assert!(!done.value.hidden, "an old list cannot tell");
+        assert_eq!(app.problems.len(), 1, "the old list stays");
+    }
+
+    #[test]
     fn toggle_solved_with_status_filter() {
         let mut app = app();
         for name in ["A", "B", "C"] {

@@ -11,7 +11,7 @@ next, and how to work on this repo. Delete it (or move what is left to
   problems screen, Markdown, LaTeX in Unicode, `$EDITOR` with Ctrl-E, and
   `$$` formulas as images on Kitty-like terminals.
 - The refactor to follow `CLAUDE.md` (R0–R6) is done and committed; its plan
-  file is gone. What it left open is items 5 and 6 below.
+  file is gone. What it left open is item 5 below.
 
 ## Next
 
@@ -71,16 +71,6 @@ it cannot. The message then says "Cannot delete the filter: database error:
 ...", though the delete was never tried. A new `Error` variant saying the
 default filter could not be loaded would be clearer. A new variant changes
 `src/error.rs`: ask first.
-
-### 6. Test: a failed list reload after creating a problem
-
-`save_problem` only says the filter hides the new problem when the list
-reloaded (`listed.is_ok()` in `src/app/problems.rs`). No test fails if
-that check is removed. The refactor chose not to test it, since the write
-and the reload use the same tables. One way it can still be tested: save
-one problem (this caches its insert), `DROP TABLE problem_topic`, then
-create a problem with no topics. The create works, the reload fails:
-`hidden` must be false and `stale` an error. Decide whether to add it.
 
 ### Later
 
