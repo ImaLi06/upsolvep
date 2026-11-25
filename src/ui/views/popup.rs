@@ -40,7 +40,14 @@ pub fn confirm(
 }
 
 fn is_yes(key: KeyEvent) -> bool {
-    matches!(key.code, KeyCode::Char('y' | 'Y')) && !key.modifiers.contains(KeyModifiers::CONTROL)
+    matches!(key.code, KeyCode::Char('y' | 'Y')) && !has_ctrl_or_alt(key)
+}
+
+/// Ctrl or Alt held: such a key answers nothing (Alt-n is often what a
+/// terminal sends for Esc followed by n).
+fn has_ctrl_or_alt(key: KeyEvent) -> bool {
+    key.modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
 }
 
 fn draw_confirm(frame: &mut Frame, title: &str, question: &str) {
@@ -82,7 +89,7 @@ pub fn unsaved(
 }
 
 fn unsaved_answer(key: KeyEvent) -> Unsaved {
-    if key.modifiers.contains(KeyModifiers::CONTROL) {
+    if has_ctrl_or_alt(key) {
         return Unsaved::Keep;
     }
     match key.code {
@@ -207,11 +214,15 @@ mod tests {
     fn only_y_means_yes() {
         let k = |c| KeyEvent::from(KeyCode::Char(c));
         assert!(is_yes(k('y')) && is_yes(k('Y')));
-        assert!(!is_yes(k('n')) && !is_yes(KeyEvent::from(KeyCode::Enter)));
-        assert!(!is_yes(KeyEvent::new(
-            KeyCode::Char('y'),
-            KeyModifiers::CONTROL
+        // What a terminal sends for a capital: Shift is not Ctrl / Alt.
+        assert!(is_yes(KeyEvent::new(
+            KeyCode::Char('Y'),
+            KeyModifiers::SHIFT
         )));
+        assert!(!is_yes(k('n')) && !is_yes(KeyEvent::from(KeyCode::Enter)));
+        for m in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            assert!(!is_yes(KeyEvent::new(KeyCode::Char('y'), m)), "{m:?}-y");
+        }
     }
 
     #[test]
@@ -219,10 +230,17 @@ mod tests {
         let k = |c| KeyEvent::from(KeyCode::Char(c));
         assert_eq!(unsaved_answer(k('y')), Unsaved::Save);
         assert_eq!(unsaved_answer(k('n')), Unsaved::Discard);
+        let shift = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT);
+        assert_eq!(unsaved_answer(shift('Y')), Unsaved::Save);
+        assert_eq!(unsaved_answer(shift('N')), Unsaved::Discard);
         assert_eq!(unsaved_answer(KeyEvent::from(KeyCode::Esc)), Unsaved::Keep);
         assert_eq!(unsaved_answer(k('x')), Unsaved::Keep);
-        let ctrl_n = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
-        assert_eq!(unsaved_answer(ctrl_n), Unsaved::Keep);
+        for m in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            for c in ['y', 'n'] {
+                let k = KeyEvent::new(KeyCode::Char(c), m);
+                assert_eq!(unsaved_answer(k), Unsaved::Keep, "{m:?}-{c}");
+            }
+        }
 
         let screen = render(draw_unsaved);
         assert!(screen.contains("Unsaved changes") && screen.contains("Save the changes?"));
