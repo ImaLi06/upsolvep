@@ -5,6 +5,8 @@
 //! one, none, or create a new one), Topics (Enter: tick several), Status
 //! (space). Tab / ↑↓ move between fields, Ctrl-S saves, Esc cancels.
 
+use std::ops::RangeInclusive;
+
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::style::Style;
@@ -27,6 +29,12 @@ use crate::ui::{MAIN_MIN_COLS, MAIN_MIN_ROWS, is_cancel, read_key};
 
 const FORM_WIDTH: u16 = 76;
 const FORM_HEIGHT: u16 = 14;
+/// Columns of the "New contest" box opened from the form.
+const CONTEST_WIDTH: u16 = 56;
+/// Rows of the "New contest" box; see `CONTEST_WIDTH`.
+const CONTEST_HEIGHT: u16 = 10;
+/// Years a contest can have: whole numbers, at most four digits.
+const YEARS: RangeInclusive<i32> = 1..=9999;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Field {
@@ -562,7 +570,7 @@ impl ContestForm {
     }
 
     fn draw(&mut self, frame: &mut Frame, message: &Message) {
-        let inner = popup_box(frame, 10, 56, ACCENT, "New contest");
+        let inner = popup_box(frame, CONTEST_HEIGHT, CONTEST_WIDTH, ACCENT, "New contest");
         for (i, label) in CONTEST_LABELS.into_iter().enumerate() {
             let focused = i == self.field;
             let y = inner.y + i as u16;
@@ -599,7 +607,7 @@ impl ContestForm {
 
 /// A year like "2024": a whole number from 1 to 9999.
 fn parse_year(s: &str) -> Option<i32> {
-    s.parse().ok().filter(|y| (1..=9999).contains(y))
+    s.parse().ok().filter(|y| YEARS.contains(y))
 }
 
 #[cfg(test)]

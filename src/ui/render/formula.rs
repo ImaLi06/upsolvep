@@ -27,6 +27,10 @@ const QUERY_TIMEOUT: Duration = Duration::from_millis(500);
 /// Formulas kept at most; past this the cache starts over.
 const MAX_KEPT: usize = 256;
 
+/// Pixels RaTeX leaves on each side of a formula image, so glyphs at the
+/// edge are not cut.
+const IMAGE_PADDING: f32 = 2.0;
+
 /// The colour of the glyphs: `theme::CODE` (xterm 180, #d7af87), the colour
 /// of formulas in Unicode, so a formula looks the same either way.
 const COLOR: (f32, f32, f32) = (
@@ -166,7 +170,7 @@ fn typeset(latex: &str, em_px: f32) -> Result<DynamicImage, String> {
         .with_color(ratex_types::color::Color::rgb(r, g, b));
     let render_options = ratex_render::RenderOptions {
         font_size: em_px,
-        padding: 2.0,
+        padding: IMAGE_PADDING,
         background_color: ratex_types::color::Color::new(0.0, 0.0, 0.0, 0.0),
         device_pixel_ratio: 1.0,
         ..Default::default()

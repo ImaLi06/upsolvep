@@ -32,6 +32,10 @@ use crate::ui::widgets::{header, keybar};
 use crate::ui::{MAIN_MIN_COLS, MAIN_MIN_ROWS, Outcome, Screen};
 
 const PLATFORM_COLS: usize = 11;
+/// Widest the topic column gets; it takes a third of the list up to this.
+const TOPIC_MAX_COLS: usize = 24;
+/// Share of the width the problem list takes next to the details.
+const LIST_PERCENT: u16 = 60;
 /// The notes panel is shown from this many terminal rows; below, the
 /// details need all the height.
 const NOTES_MIN_ROWS: u16 = 20;
@@ -100,7 +104,8 @@ impl ProblemsView {
         ])
         .areas(area);
         let [list, right] =
-            Layout::horizontal([Constraint::Percentage(60), Constraint::Fill(1)]).areas(body);
+            Layout::horizontal([Constraint::Percentage(LIST_PERCENT), Constraint::Fill(1)])
+                .areas(body);
 
         draw_header(frame, header, app);
         self.draw_list(frame, list, app);
@@ -187,7 +192,7 @@ impl ProblemsView {
         // Columns: cursor mark (1) | " ✓" | name | platform | topics, one
         // space between the last four.
         let w = usize::from(inner.width);
-        let topic_cols = (w / 3).min(24);
+        let topic_cols = (w / 3).min(TOPIC_MAX_COLS);
         let name_cols = w.saturating_sub(1 + 2 + PLATFORM_COLS + topic_cols + 3);
         let widths = [
             Constraint::Length(2),

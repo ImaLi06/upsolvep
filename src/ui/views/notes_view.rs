@@ -33,6 +33,8 @@ const MIN_ROWS: u16 = 8;
 const SPLIT_COLS: u16 = 80;
 /// "2026-11-17".
 const DATE_COLS: usize = 10;
+/// Share of the width the note list takes next to the selected note.
+const LIST_PERCENT: u16 = 40;
 
 /// A modal the notes screen asks the loop to open (see `ProblemsView`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +90,8 @@ impl NotesView {
         header::draw(frame, top, Screen::Notes, &summary);
         if !self.narrow {
             let [list, note] =
-                Layout::horizontal([Constraint::Percentage(40), Constraint::Fill(1)]).areas(body);
+                Layout::horizontal([Constraint::Percentage(LIST_PERCENT), Constraint::Fill(1)])
+                    .areas(body);
             self.draw_list(frame, list, app);
             self.draw_note(frame, note, app);
         } else if self.is_reading(app) {

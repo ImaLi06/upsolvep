@@ -18,6 +18,19 @@ use crate::ui::widgets::frame::{hints, popup_box};
 use crate::ui::widgets::text_input::TextInput;
 use crate::ui::{is_cancel, read_key};
 
+/// Columns of the yes / no question box.
+const CONFIRM_WIDTH: u16 = 52;
+/// Rows of the yes / no question box; see `CONFIRM_WIDTH`.
+const CONFIRM_HEIGHT: u16 = 7;
+/// Columns of the "Unsaved changes" box.
+const UNSAVED_WIDTH: u16 = 52;
+/// Rows of the "Unsaved changes" box; see `UNSAVED_WIDTH`.
+const UNSAVED_HEIGHT: u16 = 6;
+/// Columns of the one-field text prompt (e.g. a filter name).
+const PROMPT_WIDTH: u16 = 56;
+/// Rows of the one-field text prompt; see `PROMPT_WIDTH`.
+const PROMPT_HEIGHT: u16 = 7;
+
 /* ---- Yes / no ------------------------------------------------------ */
 
 /// Ask a yes / no question. Returns true for 'y', false for any other key.
@@ -51,7 +64,7 @@ fn has_ctrl_or_alt(key: KeyEvent) -> bool {
 }
 
 fn draw_confirm(frame: &mut Frame, title: &str, question: &str) {
-    let inner = popup_box(frame, 7, 52, RED, title);
+    let inner = popup_box(frame, CONFIRM_HEIGHT, CONFIRM_WIDTH, RED, title);
     let lines = vec![
         Line::raw(fit(question, usize::from(inner.width))),
         Line::raw(""),
@@ -100,7 +113,13 @@ fn unsaved_answer(key: KeyEvent) -> Unsaved {
 }
 
 fn draw_unsaved(frame: &mut Frame) {
-    let inner = popup_box(frame, 6, 52, ACCENT, "Unsaved changes");
+    let inner = popup_box(
+        frame,
+        UNSAVED_HEIGHT,
+        UNSAVED_WIDTH,
+        ACCENT,
+        "Unsaved changes",
+    );
     let lines = vec![
         Line::raw("Save the changes?"),
         Line::raw(""),
@@ -143,7 +162,7 @@ pub fn prompt(
 }
 
 fn draw_prompt(frame: &mut Frame, title: &str, label: &str, field: &mut TextInput) {
-    let inner = popup_box(frame, 7, 56, ACCENT, title);
+    let inner = popup_box(frame, PROMPT_HEIGHT, PROMPT_WIDTH, ACCENT, title);
     let label_cols = (width(label) + 2) as u16;
     let lines = vec![
         Line::styled(label.to_string(), fg(DIM)),

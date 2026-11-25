@@ -47,6 +47,8 @@ const MIN_COLS: u16 = 40;
 const MIN_ROWS: u16 = 10;
 /// From this width the preview sits next to the body.
 const SPLIT_COLS: u16 = 120;
+/// Rows PageUp / PageDown scroll the preview.
+const PAGE_ROWS: isize = 10;
 
 /// Edit a note on its own screen until it is saved or closed. `existing`:
 /// `None` for a new note, otherwise a copy to edit (the app is not touched
@@ -274,8 +276,8 @@ impl NoteEditor {
             match key.code {
                 KeyCode::Char('j') | KeyCode::Down => scroll(self, 1),
                 KeyCode::Char('k') | KeyCode::Up => scroll(self, -1),
-                KeyCode::PageDown => scroll(self, 10),
-                KeyCode::PageUp => scroll(self, -10),
+                KeyCode::PageDown => scroll(self, PAGE_ROWS),
+                KeyCode::PageUp => scroll(self, -PAGE_ROWS),
                 KeyCode::Char('g') | KeyCode::Home => self.preview_scroll = 0,
                 KeyCode::Char('G') | KeyCode::End => self.preview_scroll = self.preview_max,
                 KeyCode::BackTab => self.focus = Focus::Problems,

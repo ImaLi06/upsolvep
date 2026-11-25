@@ -298,6 +298,9 @@ fn contest_form_validates_and_creates() {
 #[test]
 fn year_parsing() {
     assert_eq!(parse_year("2024"), Some(2024));
+    // Both ends of `YEARS` are accepted.
+    assert_eq!(parse_year("1"), Some(1));
+    assert_eq!(parse_year("9999"), Some(9999));
     for bad in ["", "0", "10000", "-5", "20x4", " 2024"] {
         assert_eq!(parse_year(bad), None, "{bad:?}");
     }

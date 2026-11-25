@@ -16,7 +16,9 @@ use crate::ui::widgets::frame::{BOX_PADDING, hints, popup_frame};
 use crate::ui::{is_cancel, read_key};
 
 /// Widest the window gets; it takes 4/5 of the screen up to this.
-const MAX_COLS: u16 = 100;
+const MAX_WIDTH: u16 = 100;
+/// Narrowest the window gets, if the screen allows.
+const MIN_WIDTH: u16 = 40;
 
 /// Show `note` over `background` until it is closed.
 pub fn show(
@@ -83,7 +85,7 @@ impl NotePopup {
 
     fn draw(&mut self, frame: &mut Frame, app: &App, note: &Note) {
         let screen = frame.area();
-        let width = (screen.width * 4 / 5).clamp(40, MAX_COLS);
+        let width = (screen.width * 4 / 5).clamp(MIN_WIDTH, MAX_WIDTH);
         let height = screen.height * 4 / 5;
         let inner = popup_frame(frame, height, width, ACCENT, "Note", BOX_PADDING);
         let [text, _, bar] = Layout::vertical([

@@ -25,6 +25,11 @@ use crate::ui::views::problems_view::{ProblemsView, status_name};
 use crate::ui::widgets::frame::{hints, popup_frame};
 use crate::ui::{MAIN_MIN_COLS, MAIN_MIN_ROWS, is_cancel, read_key};
 
+/// Widest the filter popup gets; on smaller screens it leaves a margin.
+const MAX_COLS: u16 = 84;
+/// Width of a heading: the status line and the "Topics" / "Saved filters" titles.
+const HEADING_COLS: u16 = 20;
+
 /// One line of the left column: a category or one of its topics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
@@ -281,7 +286,7 @@ impl FilterView {
         if screen.width < MAIN_MIN_COLS || screen.height < MAIN_MIN_ROWS {
             return; // the main screen already says "too small"
         }
-        let w = (screen.width - 6).min(84);
+        let w = (screen.width - 6).min(MAX_COLS);
         let h = screen.height - 4;
         let title = format!("Filter: {}", app.filter.name);
         let inner = popup_frame(frame, h, w, ACCENT, &title, Padding::ZERO);
@@ -296,7 +301,7 @@ impl FilterView {
             frame,
             x + 3,
             y + 2,
-            20,
+            HEADING_COLS,
             Line::from(vec![
                 Span::styled("Status  ", fg(DIM)),
                 Span::styled(
@@ -311,14 +316,14 @@ impl FilterView {
             frame,
             x + 3,
             list_y - 1,
-            20,
+            HEADING_COLS,
             Line::styled("Topics", bold(DIM)),
         );
         put(
             frame,
             x + left_w + 3,
             list_y - 1,
-            20,
+            HEADING_COLS,
             Line::styled("Saved filters", bold(DIM)),
         );
         for r in list_y - 1..list_y + list_rows {
