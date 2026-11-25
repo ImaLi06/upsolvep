@@ -85,7 +85,7 @@ upsolvep/
     │                        delete_saved_filter
     └── ui/
         ├── mod.rs           run(): terminal setup, main loop, read_key(); Screen, Ui
-        ├── theme.rs         colours, styles, rounded_box, platform colours, ▸ mark
+        ├── theme.rs         colours, styles, rounded_box, platform colours, glyphs, shared widths
         ├── time.rs          timestamps as local dates (jiff)
         ├── message.rs       Message (error or info line); an action's error or failed reload as its text
         ├── external.rs      editing a text in the user's $EDITOR
@@ -461,8 +461,13 @@ the UI.
   the filter popup. The mark keeps the selection visible without colours (`NO_COLOR`,
   monochrome terminals); the list reserves its column on every row, so the
   other columns never shift.
-- **Minimum size:** 80×14 for the problems screen, 40×8 for the notes
-  screen, 40×10 for the note editor. The problems screen shows its notes
+- **Glyphs and widths:** marks, checkboxes and rules (`CHECKED`,
+  `SOLVED_MARK`, `RULE_H`, ...) and the widths several views share
+  (`ICON_COLS`, `LABEL_COLS`) live in `theme.rs`; the box padding is
+  `frame::BOX_PADDING`. Views use these names, never the literals.
+- **Minimum size:** 80×14 for the problems screen (`ui::MAIN_MIN_COLS` /
+  `MAIN_MIN_ROWS`, also checked by the problem form and filter popup), 40×8
+  for the notes screen, 40×10 for the note editor. The problems screen shows its notes
   panel from 20 rows; below that the details need all the height, and `n`
   opens the notes in the popup directly. Smaller terminals get a message instead of the screen, and the
   problem form and filter popup are not drawn (the small popups still are,

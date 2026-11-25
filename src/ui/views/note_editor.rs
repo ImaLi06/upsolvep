@@ -36,7 +36,7 @@ use crate::model::{Id, IdSet, Note, NoteFields, Problem, Topic, find};
 use crate::ui::message::{self, Action, Message};
 use crate::ui::render::markdown;
 use crate::ui::render::text::fit;
-use crate::ui::theme::{ACCENT, DIM, RED, bold, fg, rounded_box};
+use crate::ui::theme::{ACCENT, DIM, LABEL_COLS, RED, RULE_H, RULE_V, bold, fg, rounded_box};
 use crate::ui::views::popup::{self, Unsaved};
 use crate::ui::widgets::picker::{self, PickerItem};
 use crate::ui::widgets::text_input::TextInput;
@@ -47,8 +47,6 @@ const MIN_COLS: u16 = 40;
 const MIN_ROWS: u16 = 10;
 /// From this width the preview sits next to the body.
 const SPLIT_COLS: u16 = 120;
-/// Width of the field labels ("Problems  ").
-const LABEL_COLS: usize = 10;
 
 /// Edit a note on its own screen until it is saved or closed. `existing`:
 /// `None` for a new note, otherwise a copy to edit (the app is not touched
@@ -390,7 +388,7 @@ impl NoteEditor {
         frame.render_widget(names_line(problems, usize::from(field.width)), field);
 
         frame.render_widget(
-            Line::styled("─".repeat(usize::from(rule.width)), fg(DIM)),
+            Line::styled(RULE_H.repeat(usize::from(rule.width)), fg(DIM)),
             rule,
         );
         // The cursor (reverse video) only shows in the focused field.
@@ -413,14 +411,14 @@ impl NoteEditor {
             // A vertical rule between them, joined to the one above.
             let x = gap.x + 1;
             let bar_col = Rect { x, width: 1, ..gap };
-            let bars = vec![Line::styled("│", fg(DIM)); usize::from(gap.height)];
+            let bars = vec![Line::styled(RULE_V, fg(DIM)); usize::from(gap.height)];
             frame.render_widget(Paragraph::new(bars), bar_col);
             let label = Rect {
                 x,
                 width: rule.right().saturating_sub(x),
                 ..rule
             };
-            frame.render_widget(Line::styled("┬─ preview ", fg(DIM)), label);
+            frame.render_widget(Line::styled(format!("┬{RULE_H} preview "), fg(DIM)), label);
             self.draw_preview(frame, preview, true);
         } else if self.only_preview() {
             let label = Rect {

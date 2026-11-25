@@ -21,8 +21,9 @@ use crate::model::{Id, Note, find};
 use crate::ui::message::{self, Action, Message};
 use crate::ui::render::markdown::{self, Rendered};
 use crate::ui::render::text::{fit, wrap_spans};
-use crate::ui::theme::{ACCENT, CURSOR, DIM, RED, SELECTED_BG, bold, fg, rounded_box};
+use crate::ui::theme::{ACCENT, CURSOR, DIM, LABEL_COLS, RED, SELECTED_BG, bold, fg, rounded_box};
 use crate::ui::views::{note_editor, popup};
+use crate::ui::widgets::frame::BOX_PADDING;
 use crate::ui::widgets::{header, keybar};
 use crate::ui::{Outcome, Screen, time};
 
@@ -246,7 +247,7 @@ impl NotesView {
     fn draw_note(&mut self, frame: &mut Frame, area: Rect, app: &App) {
         let reading = self.is_reading(app);
         let border = if reading { ACCENT } else { DIM };
-        let mut block = rounded_box("Note", border).padding(Padding::new(2, 2, 1, 0));
+        let mut block = rounded_box("Note", border).padding(BOX_PADDING);
         let inner = block.inner(area);
         let Some(n) = app.selected_note() else {
             frame.render_widget(block, area);
@@ -357,8 +358,13 @@ fn links_lines(label: &str, names: Vec<String>, width: usize) -> Vec<Line<'stati
     } else {
         Span::raw(names.join(", "))
     };
-    let label = Span::styled(format!("{label:<10}"), fg(DIM));
-    wrap_spans(&[value], width, &[label], &[Span::raw(" ".repeat(10))])
+    let label = Span::styled(format!("{label:<LABEL_COLS$}"), fg(DIM));
+    wrap_spans(
+        &[value],
+        width,
+        &[label],
+        &[Span::raw(" ".repeat(LABEL_COLS))],
+    )
 }
 
 fn topic_names(app: &App, n: &Note) -> Vec<String> {

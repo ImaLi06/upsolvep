@@ -12,7 +12,9 @@ use ratatui::{DefaultTerminal, Frame};
 use crate::error::Result;
 use crate::model::{Category, Id, IdSet, Rgb, Topic};
 use crate::ui::render::text::fit;
-use crate::ui::theme::{ACCENT, DIM, GREEN, SELECTED_BG, bold, cursor_mark, fg, rgb};
+use crate::ui::theme::{
+    ACCENT, CHECKED, DIM, GREEN, ICON_COLS, SELECTED_BG, UNCHECKED, bold, cursor_mark, fg, rgb,
+};
 use crate::ui::widgets::frame::popup_frame;
 use crate::ui::widgets::text_input::TextInput;
 use crate::ui::{is_ctrl_c, read_key};
@@ -386,9 +388,9 @@ impl<'a, T> Picker<'a, T> {
         let mut used = 1;
         if let (Some(ticks), false) = (&self.ticks, item.header) {
             let (mark, color) = if item.id.is_some_and(|id| ticks.contains(id)) {
-                ("[x]", GREEN)
+                (CHECKED, GREEN)
             } else {
-                ("[ ]", DIM)
+                (UNCHECKED, DIM)
             };
             spans.push(Span::raw("  "));
             spans.push(Span::styled(mark, fg(color)));
@@ -396,8 +398,8 @@ impl<'a, T> Picker<'a, T> {
             used += 6;
         }
         if let Some(icon) = &item.icon {
-            spans.push(Span::styled(fit(icon, 3), fg(ACCENT)));
-            used += 3;
+            spans.push(Span::styled(fit(icon, ICON_COLS), fg(ACCENT)));
+            used += ICON_COLS;
         }
         let style = if item.header {
             fg(ACCENT).add_modifier(Modifier::BOLD)

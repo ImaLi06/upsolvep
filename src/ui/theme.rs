@@ -1,4 +1,4 @@
-//! Colours and styles shared by every screen.
+//! Colours, styles, glyphs and shared column widths used by every screen.
 
 use std::sync::LazyLock;
 
@@ -22,6 +22,30 @@ pub const SELECTED_BG: Color = Color::Indexed(236);
 /// First column of a list row: "▸" on the selected row, a space on the
 /// others. The background alone is lost without colours (NO_COLOR).
 pub const CURSOR: &str = "▸";
+
+/// Ticked box in a checkbox list.
+pub const CHECKED: &str = "[x]";
+/// Box with only some of its children ticked (a category in the filter).
+pub const PARTIAL: &str = "[-]";
+/// Unticked box in a checkbox list.
+pub const UNCHECKED: &str = "[ ]";
+
+/// Mark of a solved problem.
+pub const SOLVED_MARK: &str = "✓";
+/// Mark of an unsolved problem.
+pub const UNSOLVED_MARK: &str = "○";
+/// Mark of the active saved filter.
+pub const ACTIVE_MARK: &str = "●";
+
+/// Horizontal rule: dividers, table rules, box titles.
+pub const RULE_H: &str = "─";
+/// Vertical rule: column dividers and quote bars.
+pub const RULE_V: &str = "│";
+
+/// Columns given to a topic or category icon.
+pub const ICON_COLS: usize = 3;
+/// Columns of a label before its value ("Topics    DFS, BFS").
+pub const LABEL_COLS: usize = 10;
 
 pub fn cursor_mark(selected: bool) -> &'static str {
     if selected { CURSOR } else { " " }
@@ -50,7 +74,7 @@ pub fn rounded_box(title: &str, border: Color) -> Block<'_> {
         .border_type(BorderType::Rounded)
         .border_style(fg(border))
         .title(Line::from(vec![
-            Span::styled("─", fg(border)),
+            Span::styled(RULE_H, fg(border)),
             Span::styled(format!(" {title} "), bold(ACCENT)),
         ]))
 }
@@ -109,6 +133,29 @@ fn xterm256(r: u8, g: u8, b: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::render::text::width;
+
+    #[test]
+    fn marks_and_rules_are_one_column_wide() {
+        // Row layouts count each of these as one column.
+        for glyph in [
+            CURSOR,
+            SOLVED_MARK,
+            UNSOLVED_MARK,
+            ACTIVE_MARK,
+            RULE_H,
+            RULE_V,
+        ] {
+            assert_eq!(width(glyph), 1, "{glyph:?}");
+        }
+    }
+
+    #[test]
+    fn checkboxes_have_the_same_width() {
+        // Ticking a box must not shift the rest of the row.
+        assert_eq!(width(CHECKED), width(UNCHECKED));
+        assert_eq!(width(PARTIAL), width(UNCHECKED));
+    }
 
     #[test]
     fn xterm256_nearest_colors() {

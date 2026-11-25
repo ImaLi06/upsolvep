@@ -24,7 +24,7 @@ use ratatui::widgets::{Clear, Paragraph};
 
 use crate::ui::render::text::{fit, width, wrap_columns, wrap_spans};
 use crate::ui::render::{formula, latex};
-use crate::ui::theme::{ACCENT, CODE, DIM, bold, fg};
+use crate::ui::theme::{ACCENT, CODE, DIM, RULE_H, RULE_V, bold, fg};
 
 /// Narrowest layout: below this, lines are laid out this wide anyway (and
 /// clipped by the screen).
@@ -192,7 +192,7 @@ impl Renderer {
                 let (first, _) = self.prefixes();
                 let cols = self.width.saturating_sub(spans_width(&first));
                 let mut line = first;
-                line.push(Span::styled("─".repeat(cols), fg(DIM)));
+                line.push(Span::styled(RULE_H.repeat(cols), fg(DIM)));
                 self.out.push(Line::from(line));
                 self.need_blank = true;
             }
@@ -363,7 +363,7 @@ impl Renderer {
                 .containers
                 .iter()
                 .filter(|c| matches!(c, Container::Quote))
-                .map(|_| Span::styled("│", fg(DIM)))
+                .map(|_| Span::styled(RULE_V, fg(DIM)))
                 .collect();
             self.out.push(Line::from(bars));
         }
@@ -386,7 +386,7 @@ impl Renderer {
         self.containers
             .iter()
             .map(|c| match c {
-                Container::Quote => Span::styled("│ ", fg(DIM)),
+                Container::Quote => Span::styled(format!("{RULE_V} "), fg(DIM)),
                 Container::Item {
                     marker,
                     used: false,
@@ -516,7 +516,7 @@ impl Renderer {
             widths[widest] -= 1;
         }
 
-        let sep = || Span::styled(" │ ", fg(DIM));
+        let sep = || Span::styled(format!(" {RULE_V} "), fg(DIM));
         let mut prefix = first;
         for (r, row) in table.rows.iter().enumerate() {
             let mut spans = std::mem::replace(&mut prefix, rest.clone());
@@ -534,9 +534,12 @@ impl Renderer {
             }
             self.out.push(Line::from(spans));
             if r == 0 {
-                let rule: Vec<String> = widths.iter().map(|w| "─".repeat(*w)).collect();
+                let rule: Vec<String> = widths.iter().map(|w| RULE_H.repeat(*w)).collect();
                 let mut spans = rest.clone();
-                spans.push(Span::styled(rule.join("─┼─"), fg(DIM)));
+                spans.push(Span::styled(
+                    rule.join(&format!("{RULE_H}┼{RULE_H}")),
+                    fg(DIM),
+                ));
                 self.out.push(Line::from(spans));
             }
         }

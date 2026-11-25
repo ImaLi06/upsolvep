@@ -9,18 +9,15 @@ use ratatui::widgets::{Clear, Padding};
 
 use crate::ui::theme::{DIM, bold, fg, rounded_box};
 
+/// Space between a box border and its content: two columns on each side,
+/// one row on top, none at the bottom (the key bar sits there).
+pub const BOX_PADDING: Padding = Padding::new(2, 2, 1, 0);
+
 /// Blank a `height` x `width` rectangle centred on the screen and draw a
 /// rounded border with a title. Returns the area inside it, 2 columns from
 /// the sides and 1 row from the top.
 pub fn popup_box(frame: &mut Frame, height: u16, width: u16, border: Color, title: &str) -> Rect {
-    popup_frame(
-        frame,
-        height,
-        width,
-        border,
-        title,
-        Padding::new(2, 2, 1, 0),
-    )
+    popup_frame(frame, height, width, border, title, BOX_PADDING)
 }
 
 /// Same as `popup_box`, with the given space between border and content.

@@ -16,12 +16,14 @@ use crate::error::{Error, Result};
 use crate::model::{Contest, ContestFields, Id, IdSet, Platform, Problem, ProblemFields, find};
 use crate::ui::message::{self, Action, Message};
 use crate::ui::render::text::fit;
-use crate::ui::theme::{ACCENT, DIM, GREEN, RED, bold, fg, message_style};
+use crate::ui::theme::{
+    ACCENT, DIM, GREEN, RED, SOLVED_MARK, UNSOLVED_MARK, bold, fg, message_style,
+};
 use crate::ui::views::problems_view::{ProblemsView, platform_style};
 use crate::ui::widgets::frame::{hints, popup_box};
 use crate::ui::widgets::picker::{self, PickerItem};
 use crate::ui::widgets::text_input::TextInput;
-use crate::ui::{is_cancel, read_key};
+use crate::ui::{MAIN_MIN_COLS, MAIN_MIN_ROWS, is_cancel, read_key};
 
 const FORM_WIDTH: u16 = 76;
 const FORM_HEIGHT: u16 = 14;
@@ -353,7 +355,7 @@ impl ProblemForm {
 
     fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
         let screen = frame.area();
-        if screen.width < 80 || screen.height < 14 {
+        if screen.width < MAIN_MIN_COLS || screen.height < MAIN_MIN_ROWS {
             return; // the main screen already says "too small"
         }
         let width = (screen.width - 8).min(FORM_WIDTH);
@@ -465,8 +467,10 @@ impl ProblemForm {
                     Line::raw(fit(&names.join(", "), cols))
                 }
             }
-            Field::Status if self.p.solved => Line::styled("✓ solved", fg(GREEN)),
-            Field::Status => Line::styled("○ unsolved", fg(RED)),
+            Field::Status if self.p.solved => {
+                Line::styled(format!("{SOLVED_MARK} solved"), fg(GREEN))
+            }
+            Field::Status => Line::styled(format!("{UNSOLVED_MARK} unsolved"), fg(RED)),
         };
         frame.render_widget(line, area);
     }

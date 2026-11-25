@@ -11,8 +11,8 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Block, BorderType, Cell, HighlightSpacing, List, ListItem, ListState, Padding, Paragraph, Row,
-    Table, TableState,
+    Block, BorderType, Cell, HighlightSpacing, List, ListItem, ListState, Paragraph, Row, Table,
+    TableState,
 };
 use ratatui::{DefaultTerminal, Frame};
 
@@ -21,14 +21,15 @@ use crate::error::Result;
 use crate::model::{FilterStatus, Id, Note, Platform, Problem, Topic, find};
 use crate::ui::message::{self, Action, Message};
 use crate::ui::render::text::{fit, width, wrap_columns};
-use crate::ui::theme::{ACCENT, CURSOR, DIM, GREEN, RED, SELECTED_BG, bold, fg, rgb, rounded_box};
+use crate::ui::theme::{
+    ACCENT, CURSOR, DIM, GREEN, ICON_COLS, LABEL_COLS, RED, RULE_H, SELECTED_BG, SOLVED_MARK,
+    UNSOLVED_MARK, bold, fg, rgb, rounded_box,
+};
 use crate::ui::views::{filter_view, note_popup, popup, problem_form};
+use crate::ui::widgets::frame::BOX_PADDING;
 use crate::ui::widgets::picker::{self, PickerItem};
 use crate::ui::widgets::{header, keybar};
-use crate::ui::{Outcome, Screen};
-
-const MIN_COLS: u16 = 80;
-const MIN_ROWS: u16 = 14;
+use crate::ui::{MAIN_MIN_COLS, MAIN_MIN_ROWS, Outcome, Screen};
 
 const PLATFORM_COLS: usize = 11;
 /// The notes panel is shown from this many terminal rows; below, the
@@ -86,8 +87,8 @@ pub struct ProblemsView {
 impl ProblemsView {
     pub fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
         let area = frame.area();
-        if area.width < MIN_COLS || area.height < MIN_ROWS {
-            let msg = format!("Terminal too small (min {MIN_COLS}x{MIN_ROWS})");
+        if area.width < MAIN_MIN_COLS || area.height < MAIN_MIN_ROWS {
+            let msg = format!("Terminal too small (min {MAIN_MIN_COLS}x{MAIN_MIN_ROWS})");
             frame.render_widget(Line::styled(msg, fg(RED)), area);
             return;
         }
@@ -127,7 +128,7 @@ impl ProblemsView {
             .border_type(BorderType::Rounded)
             .border_style(fg(border))
             .title(Line::from(vec![
-                Span::styled("─", fg(border)),
+                Span::styled(RULE_H, fg(border)),
                 Span::styled(" Notes ", bold(ACCENT)),
                 Span::styled(format!("({}) ", notes.len()), fg(DIM)),
             ]));
@@ -198,9 +199,9 @@ impl ProblemsView {
         let rows = app.problems.iter().enumerate().map(|(i, p)| {
             let selected = i == app.cursor;
             let mark = if p.fields.solved {
-                Cell::from(" ✓").style(bold(GREEN))
+                Cell::from(format!(" {SOLVED_MARK}")).style(bold(GREEN))
             } else {
-                Cell::from(" ○").style(fg(DIM))
+                Cell::from(format!(" {UNSOLVED_MARK}")).style(fg(DIM))
             };
             let mut name_style = Style::new();
             if selected {
@@ -448,9 +449,9 @@ fn topics_cell<'a>(app: &App, p: &Problem, cols: usize) -> Cell<'a> {
     } else {
         String::new()
     };
-    let name_cols = cols.saturating_sub(3 + width(&extra));
+    let name_cols = cols.saturating_sub(ICON_COLS + width(&extra));
     Cell::from(Line::from(vec![
-        Span::styled(fit(topic_icon(app, t), 3), fg(ACCENT)),
+        Span::styled(fit(topic_icon(app, t), ICON_COLS), fg(ACCENT)),
         Span::styled(fit(&t.name, name_cols), fg(DIM)),
         Span::styled(extra, fg(DIM)),
     ]))
@@ -469,13 +470,13 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
-    let block = rounded_box("Details", DIM).padding(Padding::new(2, 2, 1, 0));
+    let block = rounded_box("Details", DIM).padding(BOX_PADDING);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let Some(p) = app.selected() else { return };
     let w = usize::from(inner.width);
 
-    let label = |text: &str| Span::styled(format!("{text:<10}"), fg(DIM));
+    let label = |text: &str| Span::styled(format!("{text:<LABEL_COLS$}"), fg(DIM));
     let (platform, platform_style) = platform_style(app, p.fields.platform_id);
     let contest = p.fields.contest_id.and_then(|id| find(&app.contests, id));
 
@@ -506,9 +507,9 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
         Line::from(vec![
             label("Status"),
             if p.fields.solved {
-                Span::styled("✓ solved", fg(GREEN))
+                Span::styled(format!("{SOLVED_MARK} solved"), fg(GREEN))
             } else {
-                Span::styled("○ unsolved", fg(RED))
+                Span::styled(format!("{UNSOLVED_MARK} unsolved"), fg(RED))
             },
         ]),
         Line::raw(""),
@@ -526,7 +527,7 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
         let category = find(&app.categories, t.category_id).map_or("", |c| c.name.as_str());
         lines.push(Line::from(vec![
             Span::raw("  "),
-            Span::styled(fit(topic_icon(app, t), 3), fg(ACCENT)),
+            Span::styled(fit(topic_icon(app, t), ICON_COLS), fg(ACCENT)),
             Span::raw(t.name.clone()),
             Span::styled(format!("  {category}"), fg(DIM)),
         ]));

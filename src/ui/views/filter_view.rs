@@ -17,12 +17,13 @@ use crate::model::{Category, CategoryTick, Filter, Id, Selection, Topic, find};
 use crate::ui::message::{self, Action, Message};
 use crate::ui::render::text::fit;
 use crate::ui::theme::{
-    ACCENT, DIM, GREEN, RED, SELECTED_BG, bold, cursor_mark, fg, message_style,
+    ACCENT, ACTIVE_MARK, CHECKED, DIM, GREEN, ICON_COLS, PARTIAL, RED, RULE_V, SELECTED_BG,
+    UNCHECKED, bold, cursor_mark, fg, message_style,
 };
 use crate::ui::views::popup;
 use crate::ui::views::problems_view::{ProblemsView, status_name};
 use crate::ui::widgets::frame::{hints, popup_frame};
-use crate::ui::{is_cancel, read_key};
+use crate::ui::{MAIN_MIN_COLS, MAIN_MIN_ROWS, is_cancel, read_key};
 
 /// One line of the left column: a category or one of its topics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -277,7 +278,7 @@ impl FilterView {
 
     fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
         let screen = frame.area();
-        if screen.width < 80 || screen.height < 14 {
+        if screen.width < MAIN_MIN_COLS || screen.height < MAIN_MIN_ROWS {
             return; // the main screen already says "too small"
         }
         let w = (screen.width - 6).min(84);
@@ -321,7 +322,7 @@ impl FilterView {
             Line::styled("Saved filters", bold(DIM)),
         );
         for r in list_y - 1..list_y + list_rows {
-            put(frame, x + left_w, r, 1, Line::styled("│", fg(DIM)));
+            put(frame, x + left_w, r, 1, Line::styled(RULE_V, fg(DIM)));
         }
 
         self.draw_topics(frame, app, x + 2, list_y, left_w - 3);
@@ -380,9 +381,9 @@ impl FilterView {
                 Row::Category(id) => {
                     let tick = self.work.category_tick(&app.topics, id);
                     let (mark, color) = match tick {
-                        CategoryTick::Full => ("[x]", GREEN),
-                        CategoryTick::Partial => ("[-]", GREEN),
-                        CategoryTick::Empty => ("[ ]", DIM),
+                        CategoryTick::Full => (CHECKED, GREEN),
+                        CategoryTick::Partial => (PARTIAL, GREEN),
+                        CategoryTick::Empty => (UNCHECKED, DIM),
                     };
                     let cat = find(&app.categories, id);
                     let icon = cat.and_then(|c| c.icon.as_deref()).unwrap_or("");
@@ -391,7 +392,7 @@ impl FilterView {
                         Span::raw(" "),
                         Span::styled(mark, bold(color)),
                         Span::raw(" "),
-                        Span::styled(fit(icon, 3), fg(ACCENT)),
+                        Span::styled(fit(icon, ICON_COLS), fg(ACCENT)),
                         Span::styled(
                             fit(name, cols.saturating_sub(10)),
                             Style::new().add_modifier(Modifier::BOLD),
@@ -401,7 +402,11 @@ impl FilterView {
                 Row::Topic(id) => {
                     let t = find(&app.topics, id);
                     let on = t.is_some_and(|t| self.work.topic_ticked(t));
-                    let (mark, color) = if on { ("[x]", GREEN) } else { ("[ ]", DIM) };
+                    let (mark, color) = if on {
+                        (CHECKED, GREEN)
+                    } else {
+                        (UNCHECKED, DIM)
+                    };
                     let name = t.map_or("?", |t| t.name.as_str());
                     Line::from(vec![
                         Span::raw("     "),
@@ -429,7 +434,7 @@ impl FilterView {
             };
             let line = Line::from(vec![
                 Span::raw(" "),
-                Span::styled(if active { "●" } else { " " }, bold(GREEN)),
+                Span::styled(if active { ACTIVE_MARK } else { " " }, bold(GREEN)),
                 Span::raw(" "),
                 Span::styled(
                     fit(self.saved_name(app, i), cols.saturating_sub(5)),

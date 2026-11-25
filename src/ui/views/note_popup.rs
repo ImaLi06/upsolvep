@@ -5,7 +5,6 @@
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::text::Line;
-use ratatui::widgets::Padding;
 use ratatui::{DefaultTerminal, Frame};
 
 use crate::app::App;
@@ -13,7 +12,7 @@ use crate::error::Result;
 use crate::model::Note;
 use crate::ui::theme::{ACCENT, DIM, fg};
 use crate::ui::views::notes_view::note_lines;
-use crate::ui::widgets::frame::{hints, popup_frame};
+use crate::ui::widgets::frame::{BOX_PADDING, hints, popup_frame};
 use crate::ui::{is_cancel, read_key};
 
 /// Widest the window gets; it takes 4/5 of the screen up to this.
@@ -86,14 +85,7 @@ impl NotePopup {
         let screen = frame.area();
         let width = (screen.width * 4 / 5).clamp(40, MAX_COLS);
         let height = screen.height * 4 / 5;
-        let inner = popup_frame(
-            frame,
-            height,
-            width,
-            ACCENT,
-            "Note",
-            Padding::new(2, 2, 1, 0),
-        );
+        let inner = popup_frame(frame, height, width, ACCENT, "Note", BOX_PADDING);
         let [text, _, bar] = Layout::vertical([
             Constraint::Fill(1),
             Constraint::Length(1),
