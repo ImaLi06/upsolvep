@@ -82,8 +82,9 @@ closing.
 - Code, docs, comments, commit messages and the database are in English;
   the conversation is in Spanish.
 - One step at a time: explain the step, write it, run `cargo fmt`,
-  `cargo clippy --all-targets` and `cargo test`, then **suggest** a commit.
-  The user makes the commits; never commit for them.
+  `cargo clippy --all-targets` and `cargo test`.
+- During the refactor (`REFACTOR.md`), commit each step once the checks and
+  the reviewer pass, without asking. Otherwise suggest the commit.
 - Files may change between steps (the user edits too): read them again
   before editing.
 - No changes to finished files that were not asked for: explain and ask
