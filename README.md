@@ -121,7 +121,7 @@ sqlite3 ~/.local/share/upsolvep/problems.db ".backup problems-backup.db"
 ```sh
 cargo run                      # debug build, uses its own database (upsolvep-dev/)
 cargo test
-cargo clippy --all-targets
+cargo clippy --all-targets -- -D warnings
 cargo fmt
 ```
 

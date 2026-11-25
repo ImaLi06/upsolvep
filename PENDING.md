@@ -4,21 +4,14 @@ A hand-off note between work sessions: what is in progress, what comes
 next, and how to work on this repo. Delete it (or move what is left to
 `docs/scope.md`) once it is empty.
 
-## State (2026-11-19)
+## State (2026-11-24)
 
 - The Notes feature (steps N1–N8) is done: notes screen, editor with live
   preview, links to topics and problems, notes panel and popup on the
   problems screen, Markdown, LaTeX in Unicode, `$EDITOR` with Ctrl-E, and
   `$$` formulas as images on Kitty-like terminals.
-- The notes screen also lets you read a note and scroll it: `Enter` goes in,
-  `j/k` scroll, `Esc` back, `e` edits.
-- **Not committed yet:** the formula images, the note scrolling and their
-  docs (`git status`). Suggested commit:
-
-  ```sh
-  git add Cargo.toml Cargo.lock README.md docs/ src/ui/
-  git commit -m "Show display formulas as images and scroll notes on the notes screen"
-  ```
+- The refactor to follow `CLAUDE.md` (R0–R6) is done and committed; its plan
+  file is gone. What it left open is items 5 and 6 below.
 
 ## Next
 
@@ -71,6 +64,24 @@ Conventions). Proposal: as in the picker, `/` filters the topics by name,
 keeping their category rows and the ticks; `Esc` clears the search before
 closing.
 
+### 5. Deleting the active filter when the default cannot load
+
+`delete_saved_filter` loads the default filter first and deletes nothing if
+it cannot. The message then says "Cannot delete the filter: database error:
+...", though the delete was never tried. A new `Error` variant saying the
+default filter could not be loaded would be clearer. A new variant changes
+`src/error.rs`: ask first.
+
+### 6. Test: a failed list reload after creating a problem
+
+`save_problem` only says the filter hides the new problem when the list
+reloaded (`listed.is_ok()` in `src/app/problems.rs`). No test fails if
+that check is removed. The refactor chose not to test it, since the write
+and the reload use the same tables. One way it can still be tested: save
+one problem (this caches its insert), `DROP TABLE problem_topic`, then
+create a problem with no topics. The create works, the reload fails:
+`hidden` must be false and `stale` an error. Decide whether to add it.
+
 ### Later
 
 - Inline `$...$` formulas as images (now only `$$` ones are).
@@ -82,9 +93,8 @@ closing.
 - Code, docs, comments, commit messages and the database are in English;
   the conversation is in Spanish.
 - One step at a time: explain the step, write it, run `cargo fmt`,
-  `cargo clippy --all-targets` and `cargo test`.
-- During the refactor (`REFACTOR.md`), commit each step once the checks and
-  the reviewer pass, without asking. Otherwise suggest the commit.
+  `cargo clippy --all-targets -- -D warnings` and `cargo test`.
+- Suggest the commit; commit only when asked.
 - Files may change between steps (the user edits too): read them again
   before editing.
 - No changes to finished files that were not asked for: explain and ask

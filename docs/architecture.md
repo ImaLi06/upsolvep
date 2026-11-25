@@ -69,6 +69,7 @@ upsolvep/
     ├── db/
     │   ├── mod.rs           open(), open_in_memory() (tests), testing helpers
     │   ├── schema.sql       tables and indexes, embedded with include_str!
+    │   ├── id.rs            Id<T> to and from SQLite (ToSql / FromSql)
     │   ├── seed.rs          predefined platforms, categories, topics, default filter
     │   ├── links.rs         junction tables (problem_topic, saved_filter_*, note_*)
     │   ├── catalog.rs       load_platforms(), load_categories(), load_topics()
