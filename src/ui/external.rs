@@ -33,7 +33,7 @@ pub enum Failure {
 
 /// Edit `text` in the user's editor. `Ok(Ok(text))`: the edited text;
 /// `Ok(Err(failure))`: no text came back (see `Failure`). `Err` only if the
-/// terminal could not be taken back.
+/// terminal could not be handed over or taken back.
 pub fn edit(
     terminal: &mut DefaultTerminal,
     text: &str,
@@ -42,10 +42,24 @@ pub fn edit(
     let editor = std::env::var("EDITOR").ok();
     let command = editor_command(visual, editor);
 
-    // Hand the terminal over: the editor needs it as a normal one.
-    disable_raw_mode()?;
-    execute!(io::stdout(), LeaveAlternateScreen)?;
-    terminal.show_cursor()?;
+    // Hand the terminal over: the editor needs it as a normal one. If a
+    // change fails, the ones before it are undone, so `main` gives back a
+    // terminal in a known state.
+    run_all(vec![
+        Change {
+            apply: Box::new(disable_raw_mode),
+            undo: Box::new(enable_raw_mode),
+        },
+        Change {
+            apply: Box::new(|| execute!(io::stdout(), LeaveAlternateScreen)),
+            undo: Box::new(|| execute!(io::stdout(), EnterAlternateScreen)),
+        },
+        Change {
+            apply: Box::new(|| terminal.show_cursor()),
+            // Never runs: nothing comes after this change to fail.
+            undo: Box::new(|| Ok(())),
+        },
+    ])?;
 
     let result = edit_file(&command, text);
 
@@ -61,6 +75,33 @@ pub fn edit(
     // The images sent before may be gone: send them again when shown.
     formula::forget();
     Ok(result)
+}
+
+/// A terminal operation, run at most once.
+type Action<'a> = Box<dyn FnOnce() -> io::Result<()> + 'a>;
+
+/// One change to the terminal, and how to undo it.
+struct Change<'a> {
+    apply: Action<'a>,
+    undo: Action<'a>,
+}
+
+/// Apply `changes` in order. If one fails, undo the ones already applied,
+/// last first, and return its error.
+fn run_all(changes: Vec<Change<'_>>) -> io::Result<()> {
+    let mut undos: Vec<Action<'_>> = Vec::new();
+    for Change { apply, undo } in changes {
+        if let Err(e) = apply() {
+            for undo in undos.into_iter().rev() {
+                // Best effort: the first error is the one to report, and
+                // `main` restores the terminal again on its way out.
+                let _: io::Result<()> = undo();
+            }
+            return Err(e);
+        }
+        undos.push(undo);
+    }
+    Ok(())
 }
 
 /// The editor to run, with its arguments ("code --wait"): `$VISUAL`, else
@@ -178,6 +219,95 @@ mod tests {
 
     fn some(s: &str) -> Option<String> {
         Some(s.to_string())
+    }
+
+    /// Which part of a test change fails.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Fails {
+        Nothing,
+        Apply,
+        Undo,
+    }
+
+    /// A change that logs `name` when applied and `undo <name>` when undone,
+    /// and fails where `fails` says.
+    fn logged<'a>(
+        log: &'a std::cell::RefCell<Vec<String>>,
+        name: &'static str,
+        fails: Fails,
+    ) -> Change<'a> {
+        let outcome = move |part| {
+            if fails == part {
+                Err(io::Error::other(name))
+            } else {
+                Ok(())
+            }
+        };
+        Change {
+            apply: Box::new(move || {
+                log.borrow_mut().push(name.to_string());
+                outcome(Fails::Apply)
+            }),
+            undo: Box::new(move || {
+                log.borrow_mut().push(format!("undo {name}"));
+                outcome(Fails::Undo)
+            }),
+        }
+    }
+
+    #[test]
+    fn failed_change_undoes_the_ones_before_it() {
+        let log = std::cell::RefCell::new(Vec::new());
+        let err = run_all(vec![
+            logged(&log, "raw", Fails::Nothing),
+            logged(&log, "screen", Fails::Nothing),
+            logged(&log, "cursor", Fails::Apply),
+            logged(&log, "never", Fails::Nothing),
+        ])
+        .unwrap_err();
+        assert_eq!(err.to_string(), "cursor");
+        assert_eq!(
+            *log.borrow(),
+            ["raw", "screen", "cursor", "undo screen", "undo raw"]
+        );
+    }
+
+    #[test]
+    fn changes_that_all_work_undo_nothing() {
+        let log = std::cell::RefCell::new(Vec::new());
+        run_all(vec![
+            logged(&log, "raw", Fails::Nothing),
+            logged(&log, "screen", Fails::Nothing),
+        ])
+        .unwrap();
+        assert_eq!(*log.borrow(), ["raw", "screen"]);
+    }
+
+    #[test]
+    fn first_change_failing_undoes_nothing() {
+        let log = std::cell::RefCell::new(Vec::new());
+        run_all(vec![
+            logged(&log, "raw", Fails::Apply),
+            logged(&log, "screen", Fails::Nothing),
+        ])
+        .unwrap_err();
+        assert_eq!(*log.borrow(), ["raw"]);
+    }
+
+    #[test]
+    fn failed_undo_keeps_undoing_and_reports_the_first_error() {
+        let log = std::cell::RefCell::new(Vec::new());
+        let err = run_all(vec![
+            logged(&log, "raw", Fails::Nothing),
+            logged(&log, "screen", Fails::Undo),
+            logged(&log, "cursor", Fails::Apply),
+        ])
+        .unwrap_err();
+        assert_eq!(err.to_string(), "cursor");
+        assert_eq!(
+            *log.borrow(),
+            ["raw", "screen", "cursor", "undo screen", "undo raw"]
+        );
     }
 
     #[test]
