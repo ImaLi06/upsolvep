@@ -108,14 +108,66 @@ fn run_all(changes: Vec<Change<'_>>) -> io::Result<()> {
 /// `$EDITOR`, else vi (Notepad on Windows). Empty values are skipped.
 fn editor_command(visual: Option<String>, editor: Option<String>) -> Vec<String> {
     let fallback = if cfg!(windows) { "notepad" } else { "vi" };
-    [visual, editor]
+    let command = [visual, editor]
         .into_iter()
         .flatten()
         .find(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| fallback.to_string())
-        .split_whitespace()
-        .map(String::from)
-        .collect()
+        .unwrap_or_else(|| fallback.to_string());
+    split_words(&command)
+}
+
+/// Split `command` into words the way a shell would, so a quoted path with
+/// spaces stays one word: `'...'` keeps everything as written, `"..."` allows
+/// `\"`, and outside quotes `\` escapes a space or a quote.
+///
+/// Any other `\` is kept, `\\` included, so Windows paths (`C:\Tools\vim.exe`)
+/// work as written. This is where it differs from a shell: a quoted path
+/// cannot end in `\` (`"C:\Tools\"`), which an editor path never does.
+/// An unclosed quote runs to the end instead of failing: the editor
+/// then reports the wrong path, which says more than a parse error would.
+fn split_words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    // Separate from `word.is_empty()`: `""` is an empty word, not no word.
+    let mut in_word = false;
+    let mut chars = command.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            c if c.is_whitespace() => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            '\'' => {
+                in_word = true;
+                word.extend(chars.by_ref().take_while(|&c| c != '\''));
+            }
+            '"' => {
+                in_word = true;
+                while let Some(c) = chars.next() {
+                    match c {
+                        '"' => break,
+                        '\\' => word.push(chars.next_if_eq(&'"').unwrap_or('\\')),
+                        c => word.push(c),
+                    }
+                }
+            }
+            '\\' => {
+                in_word = true;
+                let escaped = chars.next_if(|&n| n.is_whitespace() || n == '"' || n == '\'');
+                word.push(escaped.unwrap_or('\\'));
+            }
+            c => {
+                in_word = true;
+                word.push(c);
+            }
+        }
+    }
+    if in_word {
+        words.push(word);
+    }
+    words
 }
 
 /// Write `text` to a temporary file, run `command` on it and read it back.
@@ -324,6 +376,55 @@ mod tests {
         );
         let fallback = if cfg!(windows) { "notepad" } else { "vi" };
         assert_eq!(editor_command(None, None), [fallback]);
+    }
+
+    #[test]
+    fn quoted_editor_path_stays_one_word() {
+        assert_eq!(
+            editor_command(None, some(r#""/opt/my editors/vim" -n"#)),
+            ["/opt/my editors/vim", "-n"]
+        );
+        assert_eq!(
+            editor_command(None, some("'/opt/my editors/vim' -n")),
+            ["/opt/my editors/vim", "-n"]
+        );
+        assert_eq!(
+            editor_command(None, some(r"/opt/my\ editors/vim")),
+            ["/opt/my editors/vim"]
+        );
+    }
+
+    #[test]
+    fn split_words_follows_shell_quoting() {
+        assert_eq!(split_words("  a   b  "), ["a", "b"], "extra spaces");
+        assert_eq!(split_words(r#"a"b c"d"#), ["ab cd"], "quotes inside a word");
+        assert_eq!(
+            split_words(r#"a "" b"#),
+            ["a", "", "b"],
+            "empty quoted word"
+        );
+        assert_eq!(split_words(r#""say \"hi\"""#), [r#"say "hi""#]);
+        assert_eq!(split_words(r"'a\ b'"), [r"a\ b"], "single quotes literal");
+        assert_eq!(split_words(r"\'x\'"), ["'x'"]);
+        assert_eq!(split_words("'open ended"), ["open ended"], "unclosed quote");
+        assert_eq!(split_words(r#""open ended"#), ["open ended"]);
+        assert_eq!(split_words(r#"\"x\""#), [r#""x""#]);
+        assert_eq!(split_words(r"vim\"), [r"vim\"], "backslash at the end");
+        assert_eq!(split_words(r"a\\ b"), [r"a\ b"], r"\\ is not an escape");
+        assert_eq!(split_words("a\tb\nc"), ["a", "b", "c"], "any whitespace");
+        assert!(split_words("").is_empty());
+    }
+
+    #[test]
+    fn windows_paths_keep_their_backslashes() {
+        assert_eq!(
+            split_words(r"C:\Tools\vim.exe -n"),
+            [r"C:\Tools\vim.exe", "-n"]
+        );
+        assert_eq!(
+            split_words(r#""C:\Program Files\Vim\vim.exe""#),
+            [r"C:\Program Files\Vim\vim.exe"]
+        );
     }
 
     /// A shell command as an editor: `script` runs with the file as `$0`.
