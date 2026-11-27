@@ -107,6 +107,66 @@ fn long_name_is_cut_before_the_platform_column() {
 }
 
 #[test]
+fn t_hides_and_shows_the_topics() {
+    let mut message = Message::default();
+    let mut app = app();
+    app.cursor = 1; // Two Sum: two topics
+    let topic = app.topics[0].name.clone();
+    let mut view = ProblemsView::default();
+    let screen = render(&mut view, &app, &message, 100, 16);
+    assert!(screen.contains(&topic));
+    assert!(screen.contains("+1"));
+
+    press(&mut view, &mut app, &mut message, KeyCode::Char('t'));
+    let screen = render(&mut view, &app, &message, 100, 16);
+    println!("{screen}");
+    assert!(!screen.contains(&topic), "not in the list nor the details");
+    assert!(!screen.contains(&app.topics[1].name));
+    assert!(!screen.contains("+1"));
+    assert!(screen.contains("Topics"), "the heading stays");
+    assert!(screen.contains("  hidden"));
+
+    press(&mut view, &mut app, &mut message, KeyCode::Char('t'));
+    let screen = render(&mut view, &app, &message, 100, 16);
+    assert!(screen.contains(&topic));
+    assert!(!screen.contains("hidden"));
+}
+
+#[test]
+fn hiding_topics_keeps_the_columns_in_place() {
+    let mut message = Message::default();
+    let mut app = app();
+    let platform = app.platforms[0].name.clone();
+    let mut view = ProblemsView::default();
+    let shown = render(&mut view, &app, &message, 100, 16);
+
+    press(&mut view, &mut app, &mut message, KeyCode::Char('t'));
+    let hidden = render(&mut view, &app, &message, 100, 16);
+    // Every list row is the same up to the end of the platform column.
+    for name in ["Graph walk", "Two Sum", "Zeta"] {
+        let platform_end = |screen: &str| {
+            let row = screen.lines().find(|l| l.contains(name)).unwrap();
+            let end = row.find(&platform).unwrap() + platform.len();
+            row[..end].to_string()
+        };
+        assert_eq!(platform_end(&shown), platform_end(&hidden), "{name}");
+    }
+}
+
+#[test]
+fn t_is_ignored_in_the_notes_panel() {
+    let mut message = Message::default();
+    let mut app = app_with_notes();
+    let mut view = ProblemsView::default();
+    render(&mut view, &app, &message, 100, 24);
+    press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
+    assert_eq!(view.focus, Focus::Notes);
+
+    press(&mut view, &mut app, &mut message, KeyCode::Char('t'));
+    assert!(!view.topics_hidden);
+}
+
+#[test]
 fn long_url_is_shown_whole_over_several_lines() {
     let message = Message::default();
     let mut app = app();

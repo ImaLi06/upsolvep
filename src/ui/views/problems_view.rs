@@ -5,6 +5,9 @@
 //! `NOTES_MIN_ROWS` rows. `n` moves the focus into it (j/k choose a note,
 //! Enter reads it in a popup, Esc goes back); with the panel hidden, `n`
 //! opens the notes directly.
+//!
+//! `t` hides the topics in the list and the details, so they do not give
+//! away how to solve a problem; they show again on the next start.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -87,6 +90,8 @@ pub struct ProblemsView {
     notes: ListState,
     /// The last frame showed the notes panel.
     notes_panel: bool,
+    /// The topics are left out of the list and the details.
+    topics_hidden: bool,
 }
 
 impl ProblemsView {
@@ -117,10 +122,10 @@ impl ProblemsView {
             let [details, notes] =
                 Layout::vertical([Constraint::Fill(1), Constraint::Length(NOTES_ROWS)])
                     .areas(right);
-            draw_details(frame, details, app);
+            draw_details(frame, details, app, self.topics_hidden);
             self.draw_notes(frame, notes, app);
         } else {
-            draw_details(frame, right, app);
+            draw_details(frame, right, app, self.topics_hidden);
         }
         self.draw_keybar(frame, bar, app, message);
     }
@@ -193,7 +198,8 @@ impl ProblemsView {
         }
 
         // Columns: cursor mark (1) | " ✓" | name | platform | topics, one
-        // space between the last four.
+        // space between the last four. Hidden topics keep their column,
+        // empty, so the name and platform do not move when `t` is pressed.
         let w = usize::from(inner.width);
         let topic_cols = (w / 3).min(TOPIC_MAX_COLS);
         // One width for both marks: theme tests keep them one column each.
@@ -219,12 +225,12 @@ impl ProblemsView {
                 name_style = name_style.add_modifier(Modifier::BOLD);
             }
             let name = Cell::from(fit(&p.fields.name, name_cols)).style(name_style);
-            Row::new([
-                mark,
-                name,
-                platform_cell(app, p),
-                topics_cell(app, p, topic_cols),
-            ])
+            let topics = if self.topics_hidden {
+                Cell::default()
+            } else {
+                topics_cell(app, p, topic_cols)
+            };
+            Row::new([mark, name, platform_cell(app, p), topics])
         });
 
         let table = Table::new(rows, widths)
@@ -286,6 +292,7 @@ impl ProblemsView {
             }
             // TEMPORARY: the filter popup comes in step 5d.
             KeyCode::Char('f') => return Outcome::Open(Modal::Filter),
+            KeyCode::Char('t') => self.topics_hidden = !self.topics_hidden,
             KeyCode::Char('n') if app.selected().is_some() => {
                 if selected_notes(app).is_empty() {
                     message.info("This problem has no notes".into());
@@ -402,6 +409,8 @@ impl ProblemsView {
             return;
         }
         // Short labels: everything must fit in 80 columns (j/k is obvious).
+        // `t` (hide topics) is left out: there is no room for it at 80
+        // columns; the `?` help screen will list it.
         let hints = [
             ("a", "add"),
             ("e", "edit"),
@@ -480,7 +489,9 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
     header::draw(frame, area, Screen::Problems, &summary);
 }
 
-fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
+/// Details of the selected problem; with `topics_hidden`, the Topics
+/// heading stays but its list does not.
+fn draw_details(frame: &mut Frame, area: Rect, app: &App, topics_hidden: bool) {
     let block = rounded_box("Details", DIM).padding(BOX_PADDING);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -526,25 +537,34 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App) {
         Line::raw(""),
         Line::styled("Topics", fg(DIM)),
     ]);
-    if p.fields.topic_ids.is_empty() {
-        lines.push(Line::styled("  —", fg(DIM)));
-    }
-    for t in p
-        .fields
-        .topic_ids
-        .iter()
-        .filter_map(|id| find(&app.topics, id))
-    {
-        let category = find(&app.categories, t.category_id).map_or("", |c| c.name.as_str());
-        lines.push(Line::from(vec![
-            Span::raw("  "),
-            Span::styled(fit(topic_icon(app, t), ICON_COLS), fg(ACCENT)),
-            Span::raw(t.name.clone()),
-            Span::styled(format!("  {category}"), fg(DIM)),
-        ]));
+    if topics_hidden {
+        lines.push(Line::styled("  hidden", fg(DIM)));
+    } else {
+        lines.extend(topic_lines(app, p));
     }
     // Lines longer than the box are clipped; rows past the bottom too.
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+/// One line per topic of `p` (icon, name, category), or "—" if it has none.
+fn topic_lines(app: &App, p: &Problem) -> Vec<Line<'static>> {
+    if p.fields.topic_ids.is_empty() {
+        return vec![Line::styled("  —", fg(DIM))];
+    }
+    p.fields
+        .topic_ids
+        .iter()
+        .filter_map(|id| find(&app.topics, id))
+        .map(|t| {
+            let category = find(&app.categories, t.category_id).map_or("", |c| c.name.as_str());
+            Line::from(vec![
+                Span::raw("  "),
+                Span::styled(fit(topic_icon(app, t), ICON_COLS), fg(ACCENT)),
+                Span::raw(t.name.clone()),
+                Span::styled(format!("  {category}"), fg(DIM)),
+            ])
+        })
+        .collect()
 }
 
 #[cfg(test)]

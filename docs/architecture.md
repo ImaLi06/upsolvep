@@ -529,7 +529,7 @@ over a background (a note can be long).
 | Module             | What it draws                                               |
 |--------------------|-------------------------------------------------------------|
 | `header.rs`        | App name, one tab per screen (active one reversed), a summary at the right if it fits |
-| `problems_view.rs` | Header summary (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem, the notes panel under them (its notes, newest first; a `List` with the `▸` only while it has the focus, accent border when focused, "n focus" on the bottom border otherwise), key bar for the focused part |
+| `problems_view.rs` | Header summary (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem (`t` hides the topics in both, a screen state not saved between runs), the notes panel under them (its notes, newest first; a `List` with the `▸` only while it has the focus, accent border when focused, "n focus" on the bottom border otherwise), key bar for the focused part |
 | `note_popup.rs`    | One note, read-only, in a window of 4/5 of the screen (at most 100 columns): the same lines as the notes screen, scrolled with j/k; "rows 1–14 of 46" when it does not fit |
 | `notes_view.rs`    | Header summary (note count), note list (title, local date of the last edit), the selected note (`note_lines`: title, dates, topics, problems, the body rendered from Markdown; accent border while reading it; "rows 1–15 of 46" on its bottom border when it does not fit), key bar; one pane at a time below 80 columns |
 | `note_editor.rs`   | Title (one-line field), Topics and Problems (the linked names, cut to the width; Enter opens a multi picker: topics by category, every problem by name, also those the filter hides), then the body (`ratatui-textarea`: word wrap, undo / redo, Tab indents). From 120 columns a live preview (the body rendered) sits at its right and scrolls with the cursor; F2 hides it. Narrower, F2 shows the preview instead of the body (j/k scroll it). `›` and the label colour mark the focused field; "unsaved" in the header summary; key bar for the focused field |
@@ -546,7 +546,7 @@ over a background (a note can be long).
 | Where        | Keys |
 |--------------|------|
 | Any screen   | `1` problems, `2` notes, `Tab`/`Shift-Tab` switch screen, `Ctrl-C` quit |
-| Problems     | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `d` delete, `n` the problem's notes, `q` quit |
+| Problems     | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `t` hide / show topics, `d` delete, `n` the problem's notes, `q` quit |
 | Notes panel  | `j/k` `↑↓` `g/G` `Home/End` move, `Enter`/`l`/`→` read the note, `Esc`/`n`/`q`/`h`/`←` back to the problem list |
 | Note popup   | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `Esc`/`q`/`Enter`/`Ctrl-C` close |
 | Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` new, `e` edit, `d` delete, `q` quit, `Enter`/`l`/`→` read the note |

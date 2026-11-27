@@ -41,6 +41,8 @@ random practice sets.
 - **Saved filters:** the current filter can be saved under a name, activated
   later and deleted. The default filter is restored on startup.
 - **Platform colours and category icons** in the problem list.
+- **Hidden topics:** `t` hides the topics in the problem list and the
+  details, so they do not give away the solution; not saved between runs.
 - **Separate development data:** debug builds use their own database, so
   development never touches the real one.
 - **Notes:** notes with a title and a Markdown text, on their
@@ -55,6 +57,8 @@ random practice sets.
 
 ## Future work
 
+- **Help screen:** `?` lists the keys of the screen it is pressed on,
+  including the ones the key bar has no room for (`t` hide topics).
 - **Inline formulas as images:** only `$$` formulas become images; `$...$`
   in the text stays Unicode (an image would not flow with the words).
 - **Random practice sets:** a list of N random problems chosen with filters

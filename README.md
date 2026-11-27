@@ -36,6 +36,9 @@ practice next.
 - **Filters** by status and by topic: tick whole categories or single topics
   in a checkbox tree. The default filter keeps its state between runs, and
   you can **save** filters under a name and switch between them.
+- **Hide topics**: `t` hides the topics in the problem list and the
+  details, so they do not tell you how to solve a problem. They show again
+  when the app starts.
 - **Notes**: write notes in Markdown on their own screen (a title and a
   text) and link them to topics and problems. A problem's notes are listed
   under its details, and each opens in a floating window to read. Notes stay
@@ -82,7 +85,7 @@ remove it, `cargo uninstall upsolvep` (your data is kept).
 | Where        | Keys |
 |--------------|------|
 | Anywhere     | `1` problems, `2` notes, `Tab` switch screen, `Ctrl-C` quit |
-| Main screen  | `j/k` or `↑↓` move, `g/G` first / last, `a` add, `e` or `Enter` edit, `space` solved / unsolved, `s` show all / unsolved / solved, `f` filter, `d` delete, `n` notes of the problem (`j/k` choose, `Enter` read, `Esc` back), `q` quit |
+| Main screen  | `j/k` or `↑↓` move, `g/G` first / last, `a` add, `e` or `Enter` edit, `space` solved / unsolved, `s` show all / unsolved / solved, `f` filter, `t` hide / show topics, `d` delete, `n` notes of the problem (`j/k` choose, `Enter` read, `Esc` back), `q` quit |
 | Notes        | `j/k` or `↑↓` move, `a` new, `e` edit, `d` delete, `q` quit; `Enter` goes into the note to read it (`j/k` scroll, `Esc` back) |
 | Note editor  | `Tab` / `Shift-Tab` move between title, topics, problems and text, `Enter` on Topics or Problems opens a list to tick them, `F2` show / hide the preview, `Ctrl-E` edit the text in your `$EDITOR`, `Ctrl-S` save, `Esc` close (asks first if there are unsaved changes) |
 | Problem form | `Tab` / `Shift-Tab` move between fields, `Enter` open a list (platform, contest, topics), `←/→` change platform, `space` solved, `Ctrl-S` save, `Esc` cancel |
