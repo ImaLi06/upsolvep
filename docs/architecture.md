@@ -546,7 +546,7 @@ over a background (a note can be long).
 | `popup.rs`         | Yes / no; save / discard / keep editing; where an unreadable edit was kept (the whole path); one line of text |
 | `frame.rs`         | Centred rounded box over a cleared area; key hints for a popup's bottom row |
 | `text_input.rs`    | One-line field: edits by character, scrolls horizontally, reverse-video cursor |
-| `keybar.rs`        | "key label" hints, the ones that don't fit left out; the message on the right (errors in red) |
+| `keybar.rs`        | "key label" hints; when they don't fit, the last stays and the ones before it are left out from the right; the message on the right (errors in red) |
 
 ## Keys
 
