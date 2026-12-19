@@ -25,6 +25,7 @@ use crate::ui::message::{self, Action, Message};
 use crate::ui::render::markdown::{self, Rendered};
 use crate::ui::render::text::{fit, wrap_spans};
 use crate::ui::theme::{ACCENT, CURSOR, DIM, LABEL_COLS, RED, SELECTED_BG, bold, fg, rounded_box};
+use crate::ui::views::help::{self, Page};
 use crate::ui::views::{note_editor, popup};
 use crate::ui::widgets::frame::BOX_PADDING;
 use crate::ui::widgets::{header, keybar};
@@ -46,6 +47,8 @@ pub enum Modal {
     ConfirmDelete,
     NewNote,
     EditNote,
+    /// The keys for the list, or for the note being read.
+    Help,
 }
 
 /// State of the screen that is not app state.
@@ -160,6 +163,16 @@ impl NotesView {
         frame.render_stateful_widget(table, inner, &mut self.table);
     }
 
+    /// The help for the list, or for the note being read.
+    fn help_page(&self, app: &App) -> Page {
+        let min = (MIN_COLS, MIN_ROWS);
+        if self.is_reading(app) {
+            Page::new("Reading a note", keymap::help_rows(READ_KEYS), min)
+        } else {
+            Page::new("Notes", keymap::help_rows(LIST_KEYS), min)
+        }
+    }
+
     /// The key bar hints for the list or the note being read.
     fn hints(&self, app: &App) -> Vec<Hint> {
         if self.is_reading(app) {
@@ -217,6 +230,7 @@ impl NotesView {
             ListAction::Edit => return Outcome::Open(Modal::EditNote),
             ListAction::Delete => return Outcome::Open(Modal::ConfirmDelete),
             ListAction::Quit => return Outcome::Quit,
+            ListAction::Help => return Outcome::Open(Modal::Help),
         }
         Outcome::Stay
     }
@@ -235,6 +249,7 @@ impl NotesView {
             ReadAction::Edit => return Outcome::Open(Modal::EditNote),
             ReadAction::Delete => return Outcome::Open(Modal::ConfirmDelete),
             ReadAction::Back => self.reading = false,
+            ReadAction::Help => return Outcome::Open(Modal::Help),
         }
         Outcome::Stay
     }
@@ -308,6 +323,11 @@ impl NotesView {
             }
             Modal::NewNote => {
                 note_editor::run(terminal, app, message, None)?;
+            }
+            Modal::Help => {
+                let page = self.help_page(app);
+                let app: &App = app;
+                help::show(terminal, |f| self.draw(f, app, message), &page)?;
             }
             Modal::EditNote => {
                 // A copy: the editor changes it, the list stays as it is.
@@ -584,7 +604,7 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_reading_bar_keeps_the_way_back() {
+    fn a_narrow_reading_bar_keeps_the_way_back_and_help() {
         let message = Message::default();
         let mut app = app();
         let mut view = NotesView::default();
@@ -593,8 +613,34 @@ mod tests {
         let screen = render(&mut view, &app, &message, 40, 16);
         println!("{screen}");
         let bar = screen.lines().last().unwrap();
-        assert!(bar.contains("e edit") && bar.contains("esc back"), "{bar}");
-        assert!(!bar.contains("d delete"), "dropped before the way back");
+        assert!(bar.contains("esc back") && bar.contains("? help"), "{bar}");
+        assert!(!bar.contains("e edit"), "dropped before the way back");
+    }
+
+    #[test]
+    fn question_mark_opens_the_help_for_the_list_or_the_note() {
+        let message = Message::default();
+        let mut app = app();
+        let mut view = NotesView::default();
+        render(&mut view, &app, &message, 100, 16);
+        let question = key(KeyCode::Char('?'));
+        let min = (MIN_COLS, MIN_ROWS);
+
+        assert_eq!(
+            view.handle_key(&mut app, question),
+            Outcome::Open(Modal::Help)
+        );
+        let list = Page::new("Notes", keymap::help_rows(LIST_KEYS), min);
+        assert_eq!(view.help_page(&app), list);
+
+        view.handle_key(&mut app, key(KeyCode::Enter));
+        assert_eq!(
+            view.handle_key(&mut app, question),
+            Outcome::Open(Modal::Help)
+        );
+        let reading = Page::new("Reading a note", keymap::help_rows(READ_KEYS), min);
+        assert_eq!(view.help_page(&app), reading);
+        assert!(view.reading, "still reading under the help");
     }
 
     #[test]

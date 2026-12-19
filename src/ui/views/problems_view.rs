@@ -31,6 +31,7 @@ use crate::ui::theme::{
     ACCENT, CURSOR, DIM, GREEN, ICON_COLS, LABEL_COLS, RED, RULE_H, SELECTED_BG, SOLVED_MARK,
     UNSOLVED_MARK, bold, fg, rgb, rounded_box,
 };
+use crate::ui::views::help::{self, Page};
 use crate::ui::views::{filter_view, note_popup, popup, problem_form};
 use crate::ui::widgets::frame::BOX_PADDING;
 use crate::ui::widgets::picker::{self, PickerItem};
@@ -71,6 +72,8 @@ pub enum Modal {
     /// The notes panel is hidden: choose one of the selected problem's
     /// notes (if it has more than one), then read it.
     ChooseNote,
+    /// The keys for the part of the screen that has the focus.
+    Help,
 }
 
 /// Which part of the screen gets the keys.
@@ -298,6 +301,7 @@ impl ProblemsView {
             ListAction::Edit => return Outcome::Open(Modal::EditProblem),
             ListAction::Filter => return Outcome::Open(Modal::Filter),
             ListAction::ToggleTopics => self.topics_hidden = !self.topics_hidden,
+            ListAction::Help => return Outcome::Open(Modal::Help),
             ListAction::Notes => {
                 if selected_notes(app).is_empty() {
                     message.info("This problem has no notes".into());
@@ -328,6 +332,7 @@ impl ProblemsView {
             PanelAction::Last => self.notes.select(Some(last)),
             PanelAction::Read => return Outcome::Open(Modal::ViewNote(notes[row].id)),
             PanelAction::Back => self.focus = Focus::List,
+            PanelAction::Help => return Outcome::Open(Modal::Help),
         }
         Outcome::Stay
     }
@@ -375,6 +380,11 @@ impl ProblemsView {
                     note_popup::show(terminal, |f| self.draw(f, app, message), app, n)?;
                 }
             }
+            Modal::Help => {
+                let page = self.help_page();
+                let app: &App = app;
+                help::show(terminal, |f| self.draw(f, app, message), &page)?;
+            }
             Modal::ChooseNote => {
                 let app: &App = app;
                 let notes = selected_notes(app);
@@ -400,6 +410,15 @@ impl ProblemsView {
             }
         }
         Ok(())
+    }
+
+    /// The help for the part of the screen that has the focus.
+    fn help_page(&self) -> Page {
+        let min = (MAIN_MIN_COLS, MAIN_MIN_ROWS);
+        match self.focus {
+            Focus::List => Page::new("Problems", keymap::help_rows(LIST_KEYS), min),
+            Focus::Notes => Page::new("Notes panel", keymap::help_rows(PANEL_KEYS), min),
+        }
     }
 
     fn draw_keybar(&self, frame: &mut Frame, area: Rect, app: &App, message: &Message) {

@@ -1,6 +1,7 @@
 //! Screens, forms and popups: each draws itself and handles its keys.
 
 pub(super) mod filter_view;
+pub(super) mod help;
 pub(super) mod note_editor;
 pub(super) mod note_popup;
 pub(super) mod notes_view;

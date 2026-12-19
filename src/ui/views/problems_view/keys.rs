@@ -23,6 +23,7 @@ pub(super) enum ListAction {
     ToggleTopics,
     Notes,
     Quit,
+    Help,
 }
 
 impl ListAction {
@@ -44,12 +45,13 @@ impl ListAction {
         Self::ToggleTopics,
         Self::Notes,
         Self::Quit,
+        Self::Help,
     ];
 }
 
-/// The problem list's keys. Hints in key bar order, with short labels:
-/// they must all fit in 80 columns (j/k is obvious). `t` (hide topics) has
-/// no room there; the `?` help screen will list it.
+/// The problem list's keys. Hints in key bar order, with short labels so
+/// that all but `q quit` fit in 80 columns (j/k is obvious); `? help` goes
+/// last, as the key bar keeps it, and lists the rest (`t`, `q`, ...).
 pub(super) const LIST_KEYS: &[Binding<ListAction>] = &[
     Binding {
         action: ListAction::Down,
@@ -172,6 +174,14 @@ pub(super) const LIST_KEYS: &[Binding<ListAction>] = &[
         section: Section::General,
         hint: Some(("q", "quit")),
     },
+    Binding {
+        action: ListAction::Help,
+        keys: &[KeyCode::Char('?')],
+        shown: "?",
+        label: "this help",
+        section: Section::General,
+        hint: Some(("?", "help")),
+    },
 ];
 
 /// What a key does while the notes panel has the focus.
@@ -183,6 +193,7 @@ pub(super) enum PanelAction {
     First,
     Last,
     Back,
+    Help,
 }
 
 impl PanelAction {
@@ -195,6 +206,7 @@ impl PanelAction {
         Self::First,
         Self::Last,
         Self::Back,
+        Self::Help,
     ];
 }
 
@@ -254,6 +266,14 @@ pub(super) const PANEL_KEYS: &[Binding<PanelAction>] = &[
         label: "back to the problems",
         section: Section::General,
         hint: Some(("esc", "back")),
+    },
+    Binding {
+        action: PanelAction::Help,
+        keys: &[KeyCode::Char('?')],
+        shown: "?",
+        label: "this help",
+        section: Section::General,
+        hint: Some(("?", "help")),
     },
 ];
 

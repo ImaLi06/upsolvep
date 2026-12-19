@@ -54,11 +54,15 @@ random practice sets.
   editor (`$EDITOR`). Formulas are shown in Unicode (`aᵢ ≤ 10⁹`); on
   terminals that show images (Kitty, Ghostty, WezTerm, iTerm2), `$$`
   formulas are typeset as images.
+- **Help:** `?` on the problems and notes screens lists every key of the
+  part that has the focus (the list, the notes panel, a note being read),
+  including the ones the key bar has no room for (`t` hide topics). The
+  keys are defined once, so the help and the key bar follow them. Forms,
+  the note editor, the filter popup and the pickers have only their key
+  bar for now.
 
 ## Future work
 
-- **Help screen:** `?` lists the keys of the screen it is pressed on,
-  including the ones the key bar has no room for (`t` hide topics).
 - **Inline formulas as images:** only `$$` formulas become images; `$...$`
   in the text stays Unicode (an image would not flow with the words).
 - **Random practice sets:** a list of N random problems chosen with filters

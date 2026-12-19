@@ -12,6 +12,30 @@ pub enum Section {
     Problems,
     Notes,
     General,
+    /// The keys every screen shares (switching screens, Ctrl-C).
+    Screens,
+}
+
+impl Section {
+    /// In the order the help lists them.
+    pub const ALL: [Section; 5] = [
+        Section::Move,
+        Section::Problems,
+        Section::Notes,
+        Section::General,
+        Section::Screens,
+    ];
+
+    /// Its heading in the help.
+    pub fn title(self) -> &'static str {
+        match self {
+            Section::Move => "Move",
+            Section::Problems => "Problems",
+            Section::Notes => "Notes",
+            Section::General => "General",
+            Section::Screens => "Screens",
+        }
+    }
 }
 
 /// A hint in the key bar: the key and a short label ("e", "edit").
@@ -24,13 +48,10 @@ pub struct Binding<A: 'static> {
     /// The keys that trigger it.
     pub keys: &'static [KeyCode],
     /// The keys as the help shows them ("e Enter").
-    #[expect(dead_code, reason = "the help popup (HELP-PLAN.md N3) reads it")]
     pub shown: &'static str,
     /// What the action does, as the help says it ("hide / show topics").
-    #[expect(dead_code, reason = "the help popup (HELP-PLAN.md N3) reads it")]
     pub label: &'static str,
     /// The help group it is listed under.
-    #[expect(dead_code, reason = "the help popup (HELP-PLAN.md N3) reads it")]
     pub section: Section,
     /// Shown in the key bar too, with this shorter text.
     pub hint: Option<Hint>,
@@ -50,6 +71,26 @@ pub fn hints<A: Copy>(table: &[Binding<A>]) -> impl Iterator<Item = (A, Hint)> +
     table
         .iter()
         .filter_map(|b| b.hint.map(|hint| (b.action, hint)))
+}
+
+/// One row of the help: keys, what they do and the group it goes in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HelpRow {
+    /// The keys, as `Binding::shown`.
+    pub shown: &'static str,
+    /// What they do, as `Binding::label`.
+    pub label: &'static str,
+    /// The group it is listed under.
+    pub section: Section,
+}
+
+/// Every row of `table` as the help lists it, in table order.
+pub fn help_rows<A>(table: &[Binding<A>]) -> impl Iterator<Item = HelpRow> + '_ {
+    table.iter().map(|b| HelpRow {
+        shown: b.shown,
+        label: b.label,
+        section: b.section,
+    })
 }
 
 /// Check a table against every action it must handle: each action has

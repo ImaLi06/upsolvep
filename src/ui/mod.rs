@@ -271,6 +271,22 @@ mod tests {
     }
 
     #[test]
+    fn question_mark_with_shift_opens_the_help_on_every_screen() {
+        let (mut app, mut ui) = (app(), Ui::default());
+        // Terminals send ? with Shift: only Ctrl and Alt are rejected.
+        let question = KeyEvent::new(KeyCode::Char('?'), KeyModifiers::SHIFT);
+        assert_eq!(
+            ui.handle_key(&mut app, question),
+            Outcome::Open(Modal::Problems(problems_view::Modal::Help))
+        );
+        ui.screen = Screen::Notes;
+        assert_eq!(
+            ui.handle_key(&mut app, question),
+            Outcome::Open(Modal::Notes(notes_view::Modal::Help))
+        );
+    }
+
+    #[test]
     fn esc_and_ctrl_c_cancel() {
         assert!(is_cancel(KeyEvent::from(KeyCode::Esc)));
         assert!(is_cancel(KeyEvent::new(

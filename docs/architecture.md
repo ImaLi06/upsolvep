@@ -99,6 +99,7 @@ upsolvep/
         │   ├── filter_view.rs   filter popup: checkbox tree + saved filters
         │   ├── note_editor.rs   full-screen note editor: title, links, ratatui-textarea body
         │   ├── note_popup.rs    one note, read-only, in a floating window
+        │   ├── help.rs          the ? help: Page (rows from the key tables), show()
         │   └── popup.rs         confirm(), unsaved(), kept_file(), prompt()
         ├── widgets/         reusable pieces of the views
         │   ├── header.rs        top line: app name, screen tabs, summary
@@ -507,9 +508,10 @@ over a background (a note can be long).
   should happen, and the loop that owns the terminal does it:
   - `ProblemsView::handle_key` → `Outcome<Modal>`: `Stay`, `Quit` (`q`),
     or `Open` a modal (`ConfirmDelete`, `AddProblem`, `EditProblem`, `Filter`, `ViewNote(id)`,
-    `ChooseNote`), opened by
+    `ChooseNote`, `Help`), opened by
     `ProblemsView::open`; `NotesView` likewise (`ConfirmDelete`, `NewNote`,
-    `EditNote`). `Ui` wraps them in its own `Modal` and sends each back to
+    `EditNote`, `Help`). `Help` takes its page from the view's focus when
+    it opens. `Ui` wraps them in its own `Modal` and sends each back to
     its view.
   - The problem form, contest form, filter popup, pickers and note editor
     have their own `Step` / `Outcome` enums (`Stay`, `Close`, `Pick(...)`,
@@ -525,8 +527,11 @@ over a background (a note can be long).
   does not build until it is handled. The key bar is the rows with a hint,
   in table order (`keymap::hints`); the view changes the hints that depend
   on the state (the status name on `s`, `e edit` only with a note
-  selected). A test per table checks that each action has one row and no
-  key is in two. Popups and forms still match keys directly.
+  selected). The help is the rows of the focused table plus the keys every
+  screen shares (`help::Page`), grouped by `Section`. A test per table
+  checks that each action has one row and no key is in two. Popups and
+  forms still match keys directly, and have no help (their key bar shows
+  their keys).
 - **Borrowing:** a background closure borrows the app (and the views it
   redraws) while the popup runs. A popup that changes the app while open (the
   new contest form creates the contest) receives its background as
@@ -551,6 +556,7 @@ over a background (a note can be long).
 |--------------------|-------------------------------------------------------------|
 | `header.rs`        | App name, one tab per screen (active one reversed), a summary at the right if it fits |
 | `problems_view.rs` | Header summary (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem (`t` hides the topics in both, a screen state not saved between runs), the notes panel under them (its notes, newest first; a `List` with the `▸` only while it has the focus, accent border when focused, "n focus" on the bottom border otherwise), key bar for the focused part |
+| `help.rs`          | Every key for where the user is, by section (bold heading, keys in the accent colour in one column, labels dimmed); 60 columns wide or the screen's width, as high as the page up to the screen minus 2 rows; j/k scroll and "rows 1–7 of 29" when it does not fit (the position left out where it would cover the hints). Below its screen's minimum size it draws nothing |
 | `note_popup.rs`    | One note, read-only, in a window of 4/5 of the screen (at most 100 columns): the same lines as the notes screen, scrolled with j/k; "rows 1–14 of 46" when it does not fit |
 | `notes_view.rs`    | Header summary (note count), note list (title, local date of the last edit), the selected note (`note_lines`: title, dates, topics, problems, the body rendered from Markdown; accent border while reading it; "rows 1–15 of 46" on its bottom border when it does not fit), key bar; one pane at a time below 80 columns |
 | `note_editor.rs`   | Title (one-line field), Topics and Problems (the linked names, cut to the width; Enter opens a multi picker: topics by category, every problem by name, also those the filter hides), then the body (`ratatui-textarea`: word wrap, undo / redo, Tab indents). From 120 columns a live preview (the body rendered) sits at its right and scrolls with the cursor; F2 hides it. Narrower, F2 shows the preview instead of the body (j/k scroll it). `›` and the label colour mark the focused field; "unsaved" in the header summary; key bar for the focused field |
@@ -566,9 +572,10 @@ over a background (a note can be long).
 
 | Where        | Keys |
 |--------------|------|
-| Any screen   | `1` problems, `2` notes, `Tab`/`Shift-Tab` switch screen, `Ctrl-C` quit |
+| Any screen   | `1` problems, `2` notes, `Tab`/`Shift-Tab` switch screen, `?` help (the keys for the focused part), `Ctrl-C` quit |
 | Problems     | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `t` hide / show topics, `d` delete, `n` the problem's notes, `q` quit |
 | Notes panel  | `j/k` `↑↓` `g/G` `Home/End` move, `Enter`/`l`/`→` read the note, `Esc`/`n`/`q`/`h`/`←` back to the problem list |
+| Help         | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `Esc`/`q`/`?`/`Enter`/`Ctrl-C` close |
 | Note popup   | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `Esc`/`q`/`Enter`/`Ctrl-C` close |
 | Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` new, `e` edit, `d` delete, `q` quit, `Enter`/`l`/`→` read the note |
 | Reading a note | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `a` new, `e` edit, `d` delete, `Esc`/`q`/`h`/`←` back to the list |

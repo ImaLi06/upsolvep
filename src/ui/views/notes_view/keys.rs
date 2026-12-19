@@ -19,6 +19,7 @@ pub(super) enum ListAction {
     Edit,
     Delete,
     Quit,
+    Help,
 }
 
 impl ListAction {
@@ -36,6 +37,7 @@ impl ListAction {
         Self::Edit,
         Self::Delete,
         Self::Quit,
+        Self::Help,
     ];
 }
 
@@ -129,6 +131,14 @@ pub(super) const LIST_KEYS: &[Binding<ListAction>] = &[
         section: Section::General,
         hint: Some(("q", "quit")),
     },
+    Binding {
+        action: ListAction::Help,
+        keys: &[KeyCode::Char('?')],
+        shown: "?",
+        label: "this help",
+        section: Section::General,
+        hint: Some(("?", "help")),
+    },
 ];
 
 /// What a key does while reading a note.
@@ -144,6 +154,7 @@ pub(super) enum ReadAction {
     Edit,
     Delete,
     Back,
+    Help,
 }
 
 impl ReadAction {
@@ -160,11 +171,13 @@ impl ReadAction {
         Self::Edit,
         Self::Delete,
         Self::Back,
+        Self::Help,
     ];
 }
 
 /// The keys while reading a note, hints in key bar order: the way back
-/// last, so it stays when the bar is narrow.
+/// right after scrolling, so a narrow bar drops edit and delete first (the
+/// last hint, `? help`, always stays).
 pub(super) const READ_KEYS: &[Binding<ReadAction>] = &[
     Binding {
         action: ReadAction::Down,
@@ -214,6 +227,20 @@ pub(super) const READ_KEYS: &[Binding<ReadAction>] = &[
         section: Section::Move,
         hint: None,
     },
+    // q backs out too: it never quits while reading.
+    Binding {
+        action: ReadAction::Back,
+        keys: &[
+            KeyCode::Esc,
+            KeyCode::Char('q'),
+            KeyCode::Char('h'),
+            KeyCode::Left,
+        ],
+        shown: "Esc q h ←",
+        label: "back to the list",
+        section: Section::General,
+        hint: Some(("esc", "back")),
+    },
     Binding {
         action: ReadAction::New,
         keys: &[KeyCode::Char('a')],
@@ -238,19 +265,13 @@ pub(super) const READ_KEYS: &[Binding<ReadAction>] = &[
         section: Section::Notes,
         hint: Some(("d", "delete")),
     },
-    // q backs out too: it never quits while reading.
     Binding {
-        action: ReadAction::Back,
-        keys: &[
-            KeyCode::Esc,
-            KeyCode::Char('q'),
-            KeyCode::Char('h'),
-            KeyCode::Left,
-        ],
-        shown: "Esc q h ←",
-        label: "back to the list",
+        action: ReadAction::Help,
+        keys: &[KeyCode::Char('?')],
+        shown: "?",
+        label: "this help",
         section: Section::General,
-        hint: Some(("esc", "back")),
+        hint: Some(("?", "help")),
     },
 ];
 

@@ -443,3 +443,60 @@ fn space_reports_a_problem_that_cannot_be_updated() {
         "Cannot update the problem: the problem no longer exists"
     );
 }
+
+#[test]
+fn question_mark_opens_the_help_for_the_focused_part() {
+    let mut message = Message::default();
+    let mut app = app_with_notes();
+    let mut view = ProblemsView::default();
+    render(&mut view, &app, &message, 100, 24);
+    let question = KeyEvent::from(KeyCode::Char('?'));
+    let min = (MAIN_MIN_COLS, MAIN_MIN_ROWS);
+
+    let outcome = view.handle_key(&mut app, &mut message, question);
+    assert_eq!(outcome, Outcome::Open(Modal::Help));
+    let list = Page::new("Problems", keymap::help_rows(LIST_KEYS), min);
+    assert_eq!(view.help_page(), list);
+
+    press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
+    let outcome = view.handle_key(&mut app, &mut message, question);
+    assert_eq!(outcome, Outcome::Open(Modal::Help));
+    let panel = Page::new("Notes panel", keymap::help_rows(PANEL_KEYS), min);
+    assert_eq!(view.help_page(), panel);
+}
+
+#[test]
+fn help_is_the_last_hint_at_80_columns() {
+    let message = Message::default();
+    let app = app();
+    let screen = render(&mut ProblemsView::default(), &app, &message, 80, 16);
+    let bar = screen.lines().last().unwrap();
+    println!("{bar}");
+    // Status "all": everything fits. With "unsolved", q quit would drop
+    // out before ? help (the help lists it).
+    assert!(bar.trim_end().ends_with("? help"), "{bar}");
+    assert!(bar.contains("d delete"), "{bar}");
+}
+
+#[test]
+fn the_help_lists_the_keys_the_bar_has_no_room_for() {
+    let page = ProblemsView::default().help_page();
+    let screen = help::render(&page, 80, 24);
+    println!("{screen}");
+    assert!(screen.contains("╭─ Keys · Problems "));
+    assert!(screen.contains("hide / show topics"));
+    let t = screen
+        .lines()
+        .find(|l| l.contains("hide / show topics"))
+        .unwrap();
+    assert!(t.contains("│  t "), "{t}");
+
+    // At the minimum size it fits on the screen and scrolls.
+    let screen = help::render(&page, 80, 14);
+    println!("{screen}");
+    assert!(screen.contains("╭─ Keys · Problems ") && screen.contains("rows 1–"));
+    assert!(
+        screen.lines().any(|l| l.contains('╰')),
+        "the bottom border shows"
+    );
+}
