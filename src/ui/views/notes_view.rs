@@ -8,7 +8,9 @@
 //! moving between notes, and Esc goes back to the list. Side by side, the
 //! note's border lights up; narrow, the note takes the screen.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+mod keys;
+
+use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -18,6 +20,7 @@ use ratatui::{DefaultTerminal, Frame};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{Id, Note, find};
+use crate::ui::keymap::{self, Hint};
 use crate::ui::message::{self, Action, Message};
 use crate::ui::render::markdown::{self, Rendered};
 use crate::ui::render::text::{fit, wrap_spans};
@@ -26,6 +29,7 @@ use crate::ui::views::{note_editor, popup};
 use crate::ui::widgets::frame::BOX_PADDING;
 use crate::ui::widgets::{header, keybar};
 use crate::ui::{Outcome, Screen, time};
+use keys::{LIST_KEYS, ListAction, READ_KEYS, ReadAction};
 
 const MIN_COLS: u16 = 40;
 const MIN_ROWS: u16 = 8;
@@ -156,25 +160,22 @@ impl NotesView {
         frame.render_stateful_widget(table, inner, &mut self.table);
     }
 
-    fn hints(&self, app: &App) -> Vec<(&'static str, &'static str)> {
-        let mut hints = Vec::new();
+    /// The key bar hints for the list or the note being read.
+    fn hints(&self, app: &App) -> Vec<Hint> {
         if self.is_reading(app) {
-            hints.push(("j/k", "scroll"));
-            hints.push(("esc", "back"));
-        } else if app.selected_note().is_some() {
-            hints.push(("enter", "open"));
+            return keymap::hints(READ_KEYS).map(|(_, h)| h).collect();
         }
-        if !self.is_reading(app) {
-            hints.push(("a", "new"));
-        }
-        if app.selected_note().is_some() {
-            hints.push(("e", "edit"));
-            hints.push(("d", "delete"));
-        }
-        if !self.is_reading(app) {
-            hints.push(("q", "quit")); // when reading, q goes back like esc
-        }
-        hints
+        let has_note = app.selected_note().is_some();
+        keymap::hints(LIST_KEYS)
+            .filter(|(action, _)| {
+                has_note
+                    || !matches!(
+                        action,
+                        ListAction::Open | ListAction::Edit | ListAction::Delete
+                    )
+            })
+            .map(|(_, h)| h)
+            .collect()
     }
 
     /// Apply a key through `app`, or return what the loop should do: open
@@ -186,57 +187,56 @@ impl NotesView {
         {
             return Outcome::Stay; // no Ctrl / Alt shortcuts on this screen
         }
-        let reading = self.is_reading(app);
-        if reading && self.scroll_key(key.code) {
-            return Outcome::Stay;
+        if self.is_reading(app) {
+            return match keymap::action(READ_KEYS, key.code) {
+                Some(action) => self.read_key(action),
+                None => Outcome::Stay,
+            };
         }
+        let Some(action) = keymap::action(LIST_KEYS, key.code) else {
+            return Outcome::Stay;
+        };
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
         let len = app.notes.len() as isize;
 
-        match key.code {
-            KeyCode::Char('j') | KeyCode::Down => app.move_note_cursor(1),
-            KeyCode::Char('k') | KeyCode::Up => app.move_note_cursor(-1),
-            KeyCode::PageDown => app.move_note_cursor(page),
-            KeyCode::PageUp => app.move_note_cursor(-page),
-            KeyCode::Char('g') | KeyCode::Home => app.move_note_cursor(-len),
-            KeyCode::Char('G') | KeyCode::End => app.move_note_cursor(len),
-            KeyCode::Char('a') => return Outcome::Open(Modal::NewNote),
-            KeyCode::Char('e') if app.selected_note().is_some() => {
-                return Outcome::Open(Modal::EditNote);
-            }
-            KeyCode::Char('d') if app.selected_note().is_some() => {
-                return Outcome::Open(Modal::ConfirmDelete);
-            }
-            // Back to the list. Esc never quits.
-            KeyCode::Esc | KeyCode::Char('q' | 'h') | KeyCode::Left if reading => {
-                self.reading = false;
-            }
-            KeyCode::Char('q') => return Outcome::Quit,
-            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right
-                if !reading && app.selected_note().is_some() =>
-            {
+        match action {
+            // These need a selected note.
+            ListAction::Open | ListAction::Edit | ListAction::Delete
+                if app.selected_note().is_none() => {}
+            ListAction::Down => app.move_note_cursor(1),
+            ListAction::Up => app.move_note_cursor(-1),
+            ListAction::PageDown => app.move_note_cursor(page),
+            ListAction::PageUp => app.move_note_cursor(-page),
+            ListAction::First => app.move_note_cursor(-len),
+            ListAction::Last => app.move_note_cursor(len),
+            ListAction::Open => {
                 self.reading = true;
                 self.scroll = 0;
             }
-            _ => {}
+            ListAction::New => return Outcome::Open(Modal::NewNote),
+            ListAction::Edit => return Outcome::Open(Modal::EditNote),
+            ListAction::Delete => return Outcome::Open(Modal::ConfirmDelete),
+            ListAction::Quit => return Outcome::Quit,
         }
         Outcome::Stay
     }
 
-    /// While reading: scroll the note. Returns false for keys that do not
-    /// scroll.
-    fn scroll_key(&mut self, code: KeyCode) -> bool {
+    /// While reading a note (so one is selected): scroll it, or act on it.
+    fn read_key(&mut self, action: ReadAction) -> Outcome<Modal> {
         let page = self.note_rows.saturating_sub(1).max(1) as isize;
-        match code {
-            KeyCode::Char('j') | KeyCode::Down => self.scroll_by(1),
-            KeyCode::Char('k') | KeyCode::Up => self.scroll_by(-1),
-            KeyCode::PageDown | KeyCode::Char(' ') => self.scroll_by(page),
-            KeyCode::PageUp => self.scroll_by(-page),
-            KeyCode::Char('g') | KeyCode::Home => self.scroll = 0,
-            KeyCode::Char('G') | KeyCode::End => self.scroll = self.max_scroll,
-            _ => return false,
+        match action {
+            ReadAction::Down => self.scroll_by(1),
+            ReadAction::Up => self.scroll_by(-1),
+            ReadAction::PageDown => self.scroll_by(page),
+            ReadAction::PageUp => self.scroll_by(-page),
+            ReadAction::Top => self.scroll = 0,
+            ReadAction::Bottom => self.scroll = self.max_scroll,
+            ReadAction::New => return Outcome::Open(Modal::NewNote),
+            ReadAction::Edit => return Outcome::Open(Modal::EditNote),
+            ReadAction::Delete => return Outcome::Open(Modal::ConfirmDelete),
+            ReadAction::Back => self.reading = false,
         }
-        true
+        Outcome::Stay
     }
 
     fn scroll_by(&mut self, delta: isize) {
@@ -393,6 +393,7 @@ fn problem_names(app: &App, n: &Note) -> Vec<String> {
 mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
+    use ratatui::crossterm::event::KeyCode;
 
     use super::*;
     use crate::db;
@@ -560,6 +561,40 @@ mod tests {
         );
         assert_eq!(view.handle_key(&mut empty, k('e')), Outcome::Stay);
         assert_eq!(view.handle_key(&mut empty, enter), Outcome::Stay);
+    }
+
+    #[test]
+    fn while_reading_a_writes_and_d_deletes() {
+        let message = Message::default();
+        let mut app = app();
+        let mut view = NotesView::default();
+        render(&mut view, &app, &message, 100, 16);
+        view.handle_key(&mut app, key(KeyCode::Enter));
+        assert!(view.reading);
+        let k = |c| key(KeyCode::Char(c));
+        assert_eq!(
+            view.handle_key(&mut app, k('a')),
+            Outcome::Open(Modal::NewNote)
+        );
+        assert_eq!(
+            view.handle_key(&mut app, k('d')),
+            Outcome::Open(Modal::ConfirmDelete)
+        );
+        assert!(view.reading, "still reading until the popup answers");
+    }
+
+    #[test]
+    fn a_narrow_reading_bar_keeps_the_way_back() {
+        let message = Message::default();
+        let mut app = app();
+        let mut view = NotesView::default();
+        render(&mut view, &app, &message, 40, 16);
+        view.handle_key(&mut app, key(KeyCode::Enter));
+        let screen = render(&mut view, &app, &message, 40, 16);
+        println!("{screen}");
+        let bar = screen.lines().last().unwrap();
+        assert!(bar.contains("e edit") && bar.contains("esc back"), "{bar}");
+        assert!(!bar.contains("d delete"), "dropped before the way back");
     }
 
     #[test]

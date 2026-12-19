@@ -9,7 +9,9 @@
 //! `t` hides the topics in the list and the details, so they do not give
 //! away how to solve a problem; they show again on the next start.
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+mod keys;
+
+use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -22,6 +24,7 @@ use ratatui::{DefaultTerminal, Frame};
 use crate::app::App;
 use crate::error::Result;
 use crate::model::{FilterStatus, Id, Note, Platform, Problem, Topic, find};
+use crate::ui::keymap::{self, Hint};
 use crate::ui::message::{self, Action, Message};
 use crate::ui::render::text::{fit, width, wrap_columns};
 use crate::ui::theme::{
@@ -33,6 +36,7 @@ use crate::ui::widgets::frame::BOX_PADDING;
 use crate::ui::widgets::picker::{self, PickerItem};
 use crate::ui::widgets::{header, keybar};
 use crate::ui::{MAIN_MIN_COLS, MAIN_MIN_ROWS, Outcome, Screen};
+use keys::{LIST_KEYS, ListAction, PANEL_KEYS, PanelAction};
 
 const PLATFORM_COLS: usize = 11;
 /// Widest the topic column gets; it takes a third of the list up to this.
@@ -264,36 +268,37 @@ impl ProblemsView {
         if self.focus == Focus::Notes {
             return self.notes_key(app, key);
         }
+        let Some(action) = keymap::action(LIST_KEYS, key.code) else {
+            return Outcome::Stay;
+        };
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
         let len = app.problems.len() as isize;
 
-        match key.code {
-            KeyCode::Char('j') | KeyCode::Down => app.move_cursor(1),
-            KeyCode::Char('k') | KeyCode::Up => app.move_cursor(-1),
-            KeyCode::PageDown => app.move_cursor(page),
-            KeyCode::PageUp => app.move_cursor(-page),
-            KeyCode::Char('g') | KeyCode::Home => app.move_cursor(-len),
-            KeyCode::Char('G') | KeyCode::End => app.move_cursor(len),
-            KeyCode::Char(' ') => {
+        match action {
+            // These need a selected problem.
+            ListAction::Edit | ListAction::Delete | ListAction::Notes
+                if app.selected().is_none() => {}
+            ListAction::Down => app.move_cursor(1),
+            ListAction::Up => app.move_cursor(-1),
+            ListAction::PageDown => app.move_cursor(page),
+            ListAction::PageUp => app.move_cursor(-page),
+            ListAction::First => app.move_cursor(-len),
+            ListAction::Last => app.move_cursor(len),
+            ListAction::ToggleSolved => {
                 let result = app.toggle_solved();
                 message::report(message, Action::UpdateProblem, result);
             }
-            KeyCode::Char('s') => {
+            ListAction::CycleStatus => {
                 let result = app.cycle_status();
                 message::report(message, Action::SaveFilter, result);
             }
-            KeyCode::Char('q') => return Outcome::Quit,
-            KeyCode::Char('d') if app.selected().is_some() => {
-                return Outcome::Open(Modal::ConfirmDelete);
-            }
-            KeyCode::Char('a') => return Outcome::Open(Modal::AddProblem),
-            KeyCode::Char('e') | KeyCode::Enter if app.selected().is_some() => {
-                return Outcome::Open(Modal::EditProblem);
-            }
-            // TEMPORARY: the filter popup comes in step 5d.
-            KeyCode::Char('f') => return Outcome::Open(Modal::Filter),
-            KeyCode::Char('t') => self.topics_hidden = !self.topics_hidden,
-            KeyCode::Char('n') if app.selected().is_some() => {
+            ListAction::Quit => return Outcome::Quit,
+            ListAction::Delete => return Outcome::Open(Modal::ConfirmDelete),
+            ListAction::Add => return Outcome::Open(Modal::AddProblem),
+            ListAction::Edit => return Outcome::Open(Modal::EditProblem),
+            ListAction::Filter => return Outcome::Open(Modal::Filter),
+            ListAction::ToggleTopics => self.topics_hidden = !self.topics_hidden,
+            ListAction::Notes => {
                 if selected_notes(app).is_empty() {
                     message.info("This problem has no notes".into());
                 } else if self.notes_panel {
@@ -303,31 +308,26 @@ impl ProblemsView {
                     return Outcome::Open(Modal::ChooseNote);
                 }
             }
-            _ => {}
         }
         Outcome::Stay
     }
 
     /// Keys while the notes panel has the focus.
     fn notes_key(&mut self, app: &App, key: KeyEvent) -> Outcome<Modal> {
+        let Some(action) = keymap::action(PANEL_KEYS, key.code) else {
+            return Outcome::Stay;
+        };
         let notes = selected_notes(app);
         let last = notes.len() - 1; // not empty: see handle_key
         let row = self.notes.selected().unwrap_or(0).min(last);
         let to = |row: usize| Some(row.min(last));
-        match key.code {
-            KeyCode::Char('j') | KeyCode::Down => self.notes.select(to(row + 1)),
-            KeyCode::Char('k') | KeyCode::Up => self.notes.select(to(row.saturating_sub(1))),
-            KeyCode::Char('g') | KeyCode::Home => self.notes.select(Some(0)),
-            KeyCode::Char('G') | KeyCode::End => self.notes.select(Some(last)),
-            KeyCode::Enter | KeyCode::Char('l') | KeyCode::Right => {
-                return Outcome::Open(Modal::ViewNote(notes[row].id));
-            }
-            // Back to the problem list. q backs out too: it never quits
-            // from inside a panel.
-            KeyCode::Esc | KeyCode::Char('n' | 'q' | 'h') | KeyCode::Left => {
-                self.focus = Focus::List
-            }
-            _ => {}
+        match action {
+            PanelAction::Down => self.notes.select(to(row + 1)),
+            PanelAction::Up => self.notes.select(to(row.saturating_sub(1))),
+            PanelAction::First => self.notes.select(Some(0)),
+            PanelAction::Last => self.notes.select(Some(last)),
+            PanelAction::Read => return Outcome::Open(Modal::ViewNote(notes[row].id)),
+            PanelAction::Back => self.focus = Focus::List,
         }
         Outcome::Stay
     }
@@ -404,22 +404,17 @@ impl ProblemsView {
 
     fn draw_keybar(&self, frame: &mut Frame, area: Rect, app: &App, message: &Message) {
         if self.focus == Focus::Notes {
-            let hints = [("enter", "read"), ("j/k", "move"), ("esc", "back")];
+            let hints: Vec<Hint> = keymap::hints(PANEL_KEYS).map(|(_, h)| h).collect();
             keybar::draw(frame, area, &hints, message);
             return;
         }
-        // Short labels: everything must fit in 80 columns (j/k is obvious).
-        // `t` (hide topics) is left out: there is no room for it at 80
-        // columns; the `?` help screen will list it.
-        let hints = [
-            ("a", "add"),
-            ("e", "edit"),
-            ("space", "solved"),
-            ("s", status_name(app.filter.selection.status)),
-            ("f", "filter"),
-            ("d", "delete"),
-            ("q", "quit"),
-        ];
+        let status = status_name(app.filter.selection.status);
+        let hints: Vec<Hint> = keymap::hints(LIST_KEYS)
+            .map(|(action, (key, label))| match action {
+                ListAction::CycleStatus => (key, status),
+                _ => (key, label),
+            })
+            .collect();
         keybar::draw(frame, area, &hints, message);
     }
 }

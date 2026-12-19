@@ -89,9 +89,12 @@ upsolvep/
         ├── time.rs          timestamps as local dates (jiff)
         ├── message.rs       Message (error or info line); an action's error or failed reload as its text
         ├── external.rs      editing a text in the user's $EDITOR
+        ├── keymap.rs        key tables: Binding, Section, action(), hints()
         ├── views/           screens, forms and popups
         │   ├── problems_view.rs problems screen: list, details, the problem's notes, keys
+        │   │   └── keys.rs      key tables of the problem list and the notes panel
         │   ├── notes_view.rs    notes screen: list, selected note (read and scrolled), keys
+        │   │   └── keys.rs      key tables of the note list and reading a note
         │   ├── problem_form.rs  add / edit problem, new contest form
         │   ├── filter_view.rs   filter popup: checkbox tree + saved filters
         │   ├── note_editor.rs   full-screen note editor: title, links, ratatui-textarea body
@@ -513,6 +516,17 @@ over a background (a note can be long).
     `SaveAs`, `AskUnsaved`, ...).
 
   This keeps all key handling testable without a terminal.
+- **Keys are defined once, in a table** (`ui/keymap.rs`), for each part of
+  the problems and notes screens: the problem list, the notes panel, the
+  note list, reading a note. A row (`Binding`) holds an action, the keys
+  that trigger it, how the help shows them, a label, a help section and an
+  optional key bar hint. `handle_key` looks the key up (`keymap::action`)
+  and matches on the action; the match covers every action, so a new one
+  does not build until it is handled. The key bar is the rows with a hint,
+  in table order (`keymap::hints`); the view changes the hints that depend
+  on the state (the status name on `s`, `e edit` only with a note
+  selected). A test per table checks that each action has one row and no
+  key is in two. Popups and forms still match keys directly.
 - **Borrowing:** a background closure borrows the app (and the views it
   redraws) while the popup runs. A popup that changes the app while open (the
   new contest form creates the contest) receives its background as
@@ -557,7 +571,7 @@ over a background (a note can be long).
 | Notes panel  | `j/k` `↑↓` `g/G` `Home/End` move, `Enter`/`l`/`→` read the note, `Esc`/`n`/`q`/`h`/`←` back to the problem list |
 | Note popup   | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `Esc`/`q`/`Enter`/`Ctrl-C` close |
 | Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` new, `e` edit, `d` delete, `q` quit, `Enter`/`l`/`→` read the note |
-| Reading a note | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `e` edit, `d` delete, `Esc`/`q`/`h`/`←` back to the list |
+| Reading a note | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `a` new, `e` edit, `d` delete, `Esc`/`q`/`h`/`←` back to the list |
 | Note editor  | Fields in order: Title, Topics, Problems, body. Title: `Enter`/`Tab`/`↓` next. Topics / Problems: `Enter` open the picker, `Tab`/`↓` next, `Shift-Tab`/`↑` previous. Body: `Shift-Tab`, or `↑` on the first line, back to Problems; `Tab` indents; the rest is `ratatui-textarea`'s editing (arrows, `Home/End`, `Ctrl-U`/`Ctrl-R` undo / redo, ...). Everywhere: `F2` show / hide the preview, `Ctrl-E` edit the body in `$EDITOR` (here Ctrl-E is not "end of line": End is), `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved). Narrow preview shown: `j/k` `↑↓` `PgUp/PgDn` `g/G` scroll it |
 | Unsaved      | `y` save, `n` discard, any other key keeps editing |
 | Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved) |
