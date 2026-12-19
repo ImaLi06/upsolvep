@@ -1,5 +1,7 @@
 //! The filter popup: status, a checkbox tree of categories / topics, and
-//! the saved filters (activate, save as, delete).
+//! the saved filters (activate, save as, delete). `/` searches the tree:
+//! only the topics whose name contains the typed text are shown, with
+//! their category; a category whose name contains it shows all its topics.
 //!
 //! It edits a copy of the active filter and stores it when it closes. If
 //! that fails it stays open with the edits; closing again discards them.
@@ -23,11 +25,12 @@ use crate::ui::theme::{
 use crate::ui::views::popup;
 use crate::ui::views::problems_view::{ProblemsView, status_name};
 use crate::ui::widgets::frame::{draw_too_small, fit_hints, popup_frame};
-use crate::ui::{POPUP_MIN, is_cancel, read_key};
+use crate::ui::widgets::text_input::TextInput;
+use crate::ui::{POPUP_MIN, is_cancel, is_ctrl_c, read_key};
 
 /// Widest the filter popup gets; on smaller screens it leaves a margin.
 const MAX_COLS: u16 = 84;
-/// Width of a heading: the status line and the "Topics" / "Saved filters" titles.
+/// Width of a heading: the status line and the "Saved filters" title.
 const HEADING_COLS: u16 = 20;
 
 /// One line of the left column: a category or one of its topics.
@@ -103,7 +106,11 @@ struct FilterView {
     work: Selection,
     /// Categories, each followed by its topics.
     rows: Vec<Row>,
-    /// Cursor and first visible row in the left column.
+    /// Indices in `rows` of the rows shown: all of them, or the ones that
+    /// match the search and their categories.
+    visible: Vec<usize>,
+    /// Cursor and first visible row in the left column, as positions in
+    /// `visible`.
     row: usize,
     row_top: usize,
     /// Rows the columns showed in the last frame, for PageUp / PageDown.
@@ -115,6 +122,10 @@ struct FilterView {
     /// The last key tried to close and the edits could not be stored: the
     /// next close discards them instead of trying again.
     close_failed: bool,
+    /// Search text for the tree.
+    query: TextInput,
+    /// Keys go to the search field (after `/`).
+    searching: bool,
 }
 
 impl FilterView {
@@ -131,6 +142,7 @@ impl FilterView {
         }
         let mut fv = FilterView {
             work: Selection::default(),
+            visible: (0..rows.len()).collect(),
             rows,
             row: 0,
             row_top: 0,
@@ -138,6 +150,8 @@ impl FilterView {
             saved: 0,
             right: false,
             close_failed: false,
+            query: TextInput::default(),
+            searching: false,
         };
         fv.reset_work(app);
         fv
@@ -173,6 +187,17 @@ impl FilterView {
     /* ---- Keys ------------------------------------------------------ */
 
     fn handle_key(&mut self, app: &mut App, message: &mut Message, key: KeyEvent) -> Step {
+        if self.searching && !is_ctrl_c(key) {
+            self.close_failed = false;
+            self.search_key(app, key);
+            return Step::Stay;
+        }
+        // Esc first clears the search, then closes.
+        if key.code == KeyCode::Esc && self.is_filtered() {
+            self.close_failed = false;
+            self.clear_search(app);
+            return Step::Stay;
+        }
         let plain = !key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
@@ -196,6 +221,7 @@ impl FilterView {
             KeyCode::Char('g') | KeyCode::Home => self.move_cursor(app, isize::MIN),
             KeyCode::Char('G') | KeyCode::End => self.move_cursor(app, isize::MAX),
             KeyCode::Char('s') => self.work.status = self.work.status.next(),
+            KeyCode::Char('/') if !self.right => self.searching = true,
             KeyCode::Char('n') => return Step::SaveAs,
             KeyCode::Char(' ') if !self.right => self.toggle_row(app),
             KeyCode::Enter if self.right => self.activate_selected(app, message),
@@ -209,6 +235,48 @@ impl FilterView {
             _ => {}
         }
         Step::Stay
+    }
+
+    /// A key while typing the search: Enter ends it, Esc clears it, the
+    /// arrows and PageUp / PageDown move; other keys edit the text.
+    fn search_key(&mut self, app: &App, key: KeyEvent) {
+        let page = self.list_rows.saturating_sub(1).max(1) as isize;
+        match key.code {
+            KeyCode::Esc => self.clear_search(app),
+            KeyCode::Enter => self.searching = false,
+            KeyCode::Down => self.move_cursor(app, 1),
+            KeyCode::Up => self.move_cursor(app, -1),
+            KeyCode::PageDown => self.move_cursor(app, page),
+            KeyCode::PageUp => self.move_cursor(app, -page),
+            _ => {
+                let before = self.query.text();
+                if self.query.handle_key(key) && self.query.text() != before {
+                    self.refilter(app);
+                }
+            }
+        }
+    }
+
+    /// True if the tree shows only the rows that match a search.
+    fn is_filtered(&self) -> bool {
+        !self.query.text().is_empty()
+    }
+
+    fn clear_search(&mut self, app: &App) {
+        self.query = TextInput::default();
+        self.searching = false;
+        self.refilter(app);
+    }
+
+    /// Recompute `visible` from the search text. The cursor stays on the
+    /// same row if it is still shown, else goes to the first one.
+    fn refilter(&mut self, app: &App) {
+        let current = self.visible.get(self.row).copied();
+        self.visible = matching_rows(&self.rows, app, &self.query.text());
+        self.row_top = 0;
+        self.row = current
+            .and_then(|i| self.visible.iter().position(|&v| v == i))
+            .unwrap_or(0);
     }
 
     /// Store the edits before the popup closes (only writes if something
@@ -231,7 +299,7 @@ impl FilterView {
         let (cursor, len) = if self.right {
             (&mut self.saved, Self::saved_count(app))
         } else {
-            (&mut self.row, self.rows.len())
+            (&mut self.row, self.visible.len())
         };
         if let Some(last) = len.checked_sub(1) {
             *cursor = cursor.saturating_add_signed(delta).min(last);
@@ -239,9 +307,9 @@ impl FilterView {
     }
 
     fn toggle_row(&mut self, app: &App) {
-        match self.rows.get(self.row) {
-            Some(&Row::Category(id)) => self.work.toggle_category(&app.topics, id),
-            Some(&Row::Topic(id)) => {
+        match self.visible.get(self.row).map(|&i| self.rows[i]) {
+            Some(Row::Category(id)) => self.work.toggle_category(&app.topics, id),
+            Some(Row::Topic(id)) => {
                 if let Some(t) = find(&app.topics, id) {
                     self.work.toggle_topic(&app.topics, t);
                 }
@@ -312,13 +380,7 @@ impl FilterView {
         );
 
         // Column titles and the divider between the columns.
-        put(
-            frame,
-            x + 3,
-            list_y - 1,
-            HEADING_COLS,
-            Line::styled("Topics", bold(DIM)),
-        );
+        self.draw_topics_heading(frame, x + 3, list_y - 1, left_w - 4);
         put(
             frame,
             x + left_w + 3,
@@ -336,12 +398,16 @@ impl FilterView {
         self.draw_saved(frame, app, x + left_w + 2, list_y, w - left_w - 4);
 
         let hint_y = y + h - 2;
-        let esc = if self.close_failed {
+        let esc = if self.is_filtered() {
+            ("esc", "clear", ACCENT)
+        } else if self.close_failed {
             ("esc", "discard", RED)
         } else {
             ("esc", "close", ACCENT)
         };
-        let keys = if self.right {
+        let mut keys = if self.searching {
+            vec![("enter", "done", ACCENT), ("esc", "clear", ACCENT)]
+        } else if self.right {
             vec![
                 ("enter", "activate", ACCENT),
                 ("n", "save as", ACCENT),
@@ -352,14 +418,22 @@ impl FilterView {
         } else {
             vec![
                 ("space", "tick", ACCENT),
+                ("/", "search", ACCENT),
                 ("s", "status", ACCENT),
                 ("tab", "saved", ACCENT),
                 ("n", "save as", ACCENT),
                 esc,
             ]
         };
-        // Narrow, the last hints before esc go first; esc always stays.
-        // Below about 74 columns some keys are then not shown (accepted:
+        // Filtered after a failed close, Esc clears the search but q, f
+        // and Ctrl-C discard. The warning goes first: narrow, the hints
+        // between it and esc are dropped before it.
+        if self.is_filtered() && self.close_failed {
+            keys.insert(0, ("q", "discard", RED));
+        }
+        // Narrow, the last hints before the way out go first; that one
+        // always stays. Below about 80 columns some keys are then not
+        // shown (accepted:
         // they still work, and the full row returns on a wider screen).
         let keys = fit_hints(&keys, usize::from(w - 6));
         put(frame, x + 3, hint_y, w - 6, keys);
@@ -375,6 +449,29 @@ impl FilterView {
         }
     }
 
+    /// "Topics", then " / text" while searching or filtered; `w` columns
+    /// wide from (x, y).
+    fn draw_topics_heading(&mut self, frame: &mut Frame, x: u16, y: u16, w: u16) {
+        const TITLE: &str = "Topics";
+        put(frame, x, y, w, Line::styled(TITLE, bold(DIM)));
+        if !self.searching && !self.is_filtered() {
+            return;
+        }
+        let slash_x = x + width(TITLE) as u16 + 2;
+        put(
+            frame,
+            slash_x,
+            y,
+            w.saturating_sub(slash_x - x),
+            Line::styled("/ ", bold(ACCENT)),
+        );
+        let field_x = slash_x + 2;
+        let field =
+            Rect::new(field_x, y, w.saturating_sub(field_x - x), 1).intersection(frame.area());
+        self.query
+            .render(frame, field, Style::new(), self.searching);
+    }
+
     /// The checkbox tree, `w` columns wide from (x, y).
     fn draw_topics(&mut self, frame: &mut Frame, app: &App, x: u16, y: u16, w: u16) {
         // Keep the cursor inside the visible rows.
@@ -386,10 +483,13 @@ impl FilterView {
             self.row_top = self.row + 1 - rows;
         }
 
+        if self.visible.is_empty() {
+            put(frame, x, y, w, Line::styled("  No matches", fg(DIM)));
+        }
         let cols = usize::from(w);
-        for (r, i) in (self.row_top..self.rows.len()).take(rows).enumerate() {
-            let line = self.tree_line(app, i, cols);
-            let selected = !self.right && i == self.row;
+        for (r, pos) in (self.row_top..self.visible.len()).take(rows).enumerate() {
+            let line = self.tree_line(app, self.visible[pos], cols);
+            let selected = !self.right && pos == self.row;
             put(frame, x, y + r as u16, w, row_line(selected, line));
         }
     }
@@ -472,6 +572,35 @@ impl FilterView {
             put(frame, x, y + i as u16, w, row_line(selected, line));
         }
     }
+}
+
+/// Indices in `rows` of the rows that match `query` (case ignored): each
+/// topic whose name contains it, under its category, and every topic of a
+/// category whose name contains it. An empty query matches every row.
+fn matching_rows(rows: &[Row], app: &App, query: &str) -> Vec<usize> {
+    let query = query.to_lowercase();
+    let contains = |name: &str| name.to_lowercase().contains(&query);
+    let mut visible = Vec::new();
+    let mut category = None; // the topics' category row, until it is shown
+    let mut whole_category = false;
+    for (i, row) in rows.iter().enumerate() {
+        match *row {
+            Row::Category(id) => {
+                whole_category = find(&app.categories, id).is_some_and(|c| contains(&c.name));
+                category = Some(i);
+                if whole_category {
+                    visible.extend(category.take());
+                }
+            }
+            Row::Topic(id) => {
+                if whole_category || find(&app.topics, id).is_some_and(|t| contains(&t.name)) {
+                    visible.extend(category.take());
+                    visible.push(i);
+                }
+            }
+        }
+    }
+    visible
 }
 
 /// A row: the cursor mark, then `line`; on the selected-row background

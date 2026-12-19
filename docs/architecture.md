@@ -237,6 +237,8 @@ In the filter popup, categories and topics behave like a **checkbox tree**
 - Unticking one topic of a ticked category unticks the category; its other
   topics stay ticked.
 - A partly ticked category is shown as `[-]`.
+- `/` searches the tree; ticks do not depend on what it shows, so ticking a
+  category while searching also ticks its hidden topics.
 
 **Canonical form**: a fully ticked category is stored as the category id
 alone, a partly ticked one as its ticked topic ids alone.
@@ -596,7 +598,8 @@ over a background (a note can be long).
 | Unsaved      | `y` save, `n` discard, any other key keeps editing |
 | Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved) |
 | Contest form | `Tab`/`↓`/`Enter` next field, `Shift-Tab`/`↑` previous, `Enter` on the last field or `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if something was typed) |
-| Filter popup | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Tab` `h/l` `←/→` switch column, `space` tick, `s` status, `n` save as, `Enter` activate, `x` delete, `Esc`/`Ctrl-C`/`q`/`f` close and store (if that fails: stay open, again to discard) |
+| Filter popup | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Tab` `h/l` `←/→` switch column, `space` tick, `/` search the topics, `s` status, `n` save as, `Enter` activate, `x` delete, `Esc` clear the search, else close and store; `Ctrl-C`/`q`/`f` close and store (if that fails: stay open, again to discard) |
+| Filter search | typing edits the search text (topics whose name contains it, under their category; a matching category shows all its topics), `↑↓` `PgUp/PgDn` move, `Enter` done (keeps the filter), `Esc` clear, `Ctrl-C` close the popup |
 | Pickers      | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Enter` choose / accept, `space` tick (multi), `/` search, `Esc` clear the search or cancel, `Ctrl-C`/`q` cancel |
 | Picker search | typing edits the search text, `↑↓` `PgUp/PgDn` move, `Enter` done (keeps the filter), `Esc` clear, `Ctrl-C` cancel the picker |
 | Confirm      | `y` yes, any other key cancels |

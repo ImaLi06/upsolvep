@@ -403,7 +403,7 @@ fn draws_status_tree_and_saved_filters() {
     assert!(text.contains("│ ▸ [-] "), "a partly ticked category");
     assert!(text.contains("│       [x] "), "the ticked topic");
     assert!(text.contains("│   ● Default"), "the active filter");
-    assert!(text.contains("space tick   s status   tab saved"));
+    assert!(text.contains("space tick   / search   s status   tab saved"));
 }
 
 #[test]
@@ -416,4 +416,246 @@ fn tree_rows_fill_the_column_but_one() {
         let line = row_line(false, fv.tree_line(&app, i, cols));
         assert_eq!(line.width(), cols - 1, "row {i}");
     }
+}
+
+fn type_text(fv: &mut FilterView, app: &mut App, message: &mut Message, text: &str) {
+    for c in text.chars() {
+        fv.handle_key(app, message, key(KeyCode::Char(c)));
+    }
+}
+
+/// The rows shown, in order.
+fn shown(fv: &FilterView) -> Vec<Row> {
+    fv.visible.iter().map(|&i| fv.rows[i]).collect()
+}
+
+/// The row under the cursor.
+fn cursor_row(fv: &FilterView) -> Option<Row> {
+    fv.visible.get(fv.row).map(|&i| fv.rows[i])
+}
+
+#[test]
+fn search_shows_matching_topics_under_their_category() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut fv = FilterView::new(&app);
+    let target = app.topics.last().unwrap().clone();
+    let query = target.name.to_lowercase();
+
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
+    assert!(fv.searching);
+    type_text(&mut fv, &mut app, &mut message, &target.name.to_uppercase()); // case ignored
+
+    let rows = shown(&fv);
+    assert!(rows.contains(&Row::Topic(target.id)));
+    assert!(rows.len() < fv.rows.len(), "some rows are hidden");
+    let mut category = None;
+    for row in &rows {
+        match *row {
+            Row::Category(id) => category = Some(id),
+            Row::Topic(id) => {
+                let t = find(&app.topics, id).unwrap();
+                assert_eq!(Some(t.category_id), category, "under its category");
+                let cat = find(&app.categories, t.category_id).unwrap();
+                assert!(
+                    t.name.to_lowercase().contains(&query)
+                        || cat.name.to_lowercase().contains(&query)
+                );
+            }
+        }
+    }
+    assert_eq!(fv.row, 0, "the cursor goes to the first row shown");
+}
+
+#[test]
+fn a_matching_category_shows_all_its_topics() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut fv = FilterView::new(&app);
+    let cat = app.categories[0].clone();
+
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
+    type_text(&mut fv, &mut app, &mut message, &cat.name);
+
+    let rows = shown(&fv);
+    assert!(rows.contains(&Row::Category(cat.id)));
+    for t in app.topics.iter().filter(|t| t.category_id == cat.id) {
+        assert!(rows.contains(&Row::Topic(t.id)), "{}", t.name);
+    }
+}
+
+#[test]
+fn keys_are_typed_while_searching() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut fv = FilterView::new(&app);
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
+    for c in ['j', 's', ' ', 'q', 'f', 'x', 'n'] {
+        assert_eq!(
+            fv.handle_key(&mut app, &mut message, key(KeyCode::Char(c))),
+            Step::Stay
+        );
+    }
+    assert_eq!(fv.query.text(), "js qfxn");
+    assert_eq!(fv.work, app.filter.selection, "nothing ticked, same status");
+}
+
+#[test]
+fn esc_clears_the_search_before_closing() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut fv = FilterView::new(&app);
+    let target = app.topics.last().unwrap().clone();
+
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
+    type_text(&mut fv, &mut app, &mut message, &target.name);
+    // Esc while typing clears the search too.
+    assert_eq!(
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Esc)),
+        Step::Stay
+    );
+    assert!(!fv.searching);
+    assert_eq!(fv.visible.len(), fv.rows.len());
+
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
+    type_text(&mut fv, &mut app, &mut message, &target.name);
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Enter)); // done typing
+    assert!(!fv.searching && fv.is_filtered());
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('G')));
+    assert_eq!(cursor_row(&fv), Some(Row::Topic(target.id)));
+
+    assert_eq!(
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Esc)),
+        Step::Stay
+    );
+    assert_eq!(fv.visible.len(), fv.rows.len(), "all rows again");
+    assert_eq!(cursor_row(&fv), Some(Row::Topic(target.id)), "same row");
+    assert_eq!(
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Esc)),
+        Step::Close
+    );
+
+    // Ctrl-C closes at once, even while typing.
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(fv.handle_key(&mut app, &mut message, ctrl_c), Step::Close);
+}
+
+#[test]
+fn q_and_f_close_while_filtered() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut fv = FilterView::new(&app);
+    let name = app.topics[0].name.clone();
+    for close in ['q', 'f'] {
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
+        type_text(&mut fv, &mut app, &mut message, &name);
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Enter));
+        assert!(fv.is_filtered());
+        assert_eq!(
+            fv.handle_key(&mut app, &mut message, key(KeyCode::Char(close))),
+            Step::Close,
+            "{close}"
+        );
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Esc)); // clear for the next round
+    }
+}
+
+#[test]
+fn esc_that_clears_the_search_after_a_failed_close_tries_again() {
+    let (mut app, mut message, mut fv) = failed_close();
+    let name = app.topics[0].name.clone();
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
+    type_text(&mut fv, &mut app, &mut message, &name);
+    assert!(!fv.close_failed, "typing is another key");
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Enter));
+
+    // A close that fails again while filtered: Esc says it clears the
+    // search, and the discard warning moves to q.
+    assert_eq!(
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char('q'))),
+        Step::Close
+    );
+    assert!(!fv.close(&mut app, &mut message));
+    let screen = render(&mut fv, &app, &message);
+    assert!(screen.contains("q discard   space tick"), "{screen}");
+    assert!(screen.contains("esc clear"), "{screen}");
+
+    message.clear();
+    assert_eq!(
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Esc)),
+        Step::Stay
+    );
+    assert!(!fv.is_filtered() && !fv.close_failed);
+    // So the next Esc tries to store again instead of discarding.
+    assert_eq!(
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Esc)),
+        Step::Close
+    );
+    assert!(!fv.close(&mut app, &mut message));
+    assert!(message.text().starts_with("Cannot save the filter"));
+}
+
+#[test]
+fn ticks_survive_the_search() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut fv = FilterView::new(&app);
+    let target = app.topics.last().unwrap().clone();
+
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
+    type_text(&mut fv, &mut app, &mut message, &target.name);
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Enter));
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('G')));
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char(' '))); // tick it
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Esc)); // clear the search
+    assert!(fv.work.topic_ticked(&target));
+
+    // Ticking a category while filtered ticks its hidden topics too.
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
+    type_text(&mut fv, &mut app, &mut message, &target.name);
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Enter));
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('g')));
+    let Some(Row::Category(cat)) = cursor_row(&fv) else {
+        panic!("the topic's category comes first")
+    };
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char(' ')));
+    assert_eq!(fv.work.category_tick(&app.topics, cat), CategoryTick::Full);
+}
+
+#[test]
+fn draws_the_search_and_no_matches_at_its_minimum() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut fv = FilterView::new(&app);
+    let (cols, rows) = POPUP_MIN;
+    let text_of = |fv: &mut FilterView, app: &App, message: &Message| {
+        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+        terminal.draw(|f| fv.draw(f, app, message)).unwrap();
+        let buf = terminal.backend().buffer();
+        let lines: Vec<String> = (0..rows)
+            .map(|y| (0..cols).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        println!("{}", lines.join("\n"));
+        lines.join("\n")
+    };
+
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
+    type_text(&mut fv, &mut app, &mut message, "zzzz");
+    let text = text_of(&mut fv, &app, &message);
+    assert!(text.contains("Topics  / zzzz"));
+    assert!(text.contains("No matches"));
+    assert!(text.contains("enter done   esc clear"));
+
+    // Done typing: the search stays shown, and Esc says it clears it.
+    fv.handle_key(&mut app, &mut message, key(KeyCode::Enter));
+    let text = text_of(&mut fv, &app, &message);
+    assert!(text.contains("Topics  / zzzz"));
+    assert!(text.contains("esc clear"));
+    assert_eq!(
+        fv.handle_key(&mut app, &mut message, key(KeyCode::Char(' '))),
+        Step::Stay,
+        "nothing to tick"
+    );
+    assert_eq!(fv.work, app.filter.selection);
 }

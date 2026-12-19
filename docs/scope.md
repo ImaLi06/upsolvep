@@ -37,7 +37,8 @@ random practice sets.
 - **Contests:** a problem can name the contest it comes from; new contests are
   created from the problem form.
 - **Categories:** topics are grouped into categories; filtering by a category
-  selects all its topics (checkbox tree in the filter popup).
+  selects all its topics (checkbox tree in the filter popup, searched with
+  `/`).
 - **Saved filters:** the current filter can be saved under a name, activated
   later and deleted. The default filter is restored on startup.
 - **Platform colours and category icons** in the problem list.
