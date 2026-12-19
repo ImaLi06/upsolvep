@@ -92,7 +92,7 @@ upsolvep/
         ├── keymap.rs        key tables: Binding, Section, action(), hints()
         ├── views/           screens, forms and popups
         │   ├── problems_view.rs problems screen: list, details, the problem's notes, keys
-        │   │   └── keys.rs      key tables of the problem list and the notes panel
+        │   │   └── keys.rs      key tables of the problem list, the details and the notes panel
         │   ├── notes_view.rs    notes screen: list, selected note (read and scrolled), keys
         │   │   └── keys.rs      key tables of the note list and reading a note
         │   ├── problem_form.rs  add / edit problem, new contest form
@@ -479,18 +479,22 @@ the UI.
 - **Minimum size:** 40×8 for the problems screen (`ui::MAIN_MIN_COLS` /
   `MAIN_MIN_ROWS`), 80×14 for the problem form and filter popup
   (`ui::POPUP_MIN`), 40×8 for the notes screen, 40×10 for the note editor.
-  The problems screen shows its notes panel from 20 rows and 80 columns;
-  below that the details need all the height (or are not shown), and `n`
-  opens the notes in the popup directly. If the panel had the focus, it
-  goes back to the list. Smaller terminals get a message instead of the screen; the
+  The problems screen shows its notes panel under the details from 20
+  rows, also when the details take a narrow screen; below that the details
+  need all the height, and `n` opens the notes in the popup directly. If
+  the panel had the focus, it goes back to the list (side by side) or the
+  details (narrow). Smaller terminals get a message instead of the screen; the
   problem form and filter popup clear the screen and show the same message
   (`frame::draw_too_small`). The small popups are still drawn, shrunk to the
   screen.
 - **Narrow terminals:** from 80 columns the notes list and the selected note
   are side by side; below that (a tmux split) they take the whole screen in
-  turn. The problems screen shows only the list below 80 columns, and a
-  list narrower than 46 columns inside its border drops the topic column
-  (`TOPIC_LIST_COLS`) so the names keep their room.
+  turn. The problems screen does the same: below 80 columns it shows the
+  list, and `l`/`→` shows the details (with the notes panel, if there is
+  room) until Esc. `Enter` still edits, as side by side. Widened, the
+  details go back beside the list. A list narrower than 46 columns inside
+  its border drops the topic column (`TOPIC_LIST_COLS`) so the names keep
+  their room.
 - **Reading a note:** on the notes screen Enter goes into the selected note:
   j/k then scroll it instead of moving between notes, and Esc or `q` goes
   back to the list. Side by side the note's border lights up; narrow, the
@@ -524,8 +528,8 @@ over a background (a note can be long).
 
   This keeps all key handling testable without a terminal.
 - **Keys are defined once, in a table** (`ui/keymap.rs`), for each part of
-  the problems and notes screens: the problem list, the notes panel, the
-  note list, reading a note. A row (`Binding`) holds an action, the keys
+  the problems and notes screens: the problem list, the details on a
+  narrow screen, the notes panel, the note list, reading a note. A row (`Binding`) holds an action, the keys
   that trigger it, how the help shows them, a label, a help section and an
   optional key bar hint. `handle_key` looks the key up (`keymap::action`)
   and matches on the action; the match covers every action, so a new one
@@ -560,7 +564,7 @@ over a background (a note can be long).
 | Module             | What it draws                                               |
 |--------------------|-------------------------------------------------------------|
 | `header.rs`        | App name, one tab per screen (active one reversed), a summary at the right if it fits |
-| `problems_view.rs` | Header summary (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem (`t` hides the topics in both, a screen state not saved between runs), the notes panel under them (its notes, newest first; a `List` with the `▸` only while it has the focus, accent border when focused, "n focus" on the bottom border otherwise), key bar for the focused part |
+| `problems_view.rs` | Header summary (filter name, status, counts), problem list (`Table` + `TableState`, which keeps the selected row visible), details of the selected problem (beside the list, or alone on a narrow screen; `t` hides the topics in both, a screen state not saved between runs), the notes panel under them (its notes, newest first; a `List` with the `▸` only while it has the focus, accent border when focused, "n focus" on the bottom border otherwise), key bar for the focused part |
 | `help.rs`          | Every key for where the user is, by section (bold heading, keys in the accent colour in one column, labels dimmed); 60 columns wide or the screen's width, as high as the page up to the screen minus 2 rows; j/k scroll and "rows 1–7 of 29" when it does not fit (the position left out where it would cover the hints). Below its screen's minimum size it draws nothing |
 | `note_popup.rs`    | One note, read-only, in a window of 4/5 of the screen (at most 100 columns): the same lines as the notes screen, scrolled with j/k; "rows 1–14 of 46" when it does not fit |
 | `notes_view.rs`    | Header summary (note count), note list (title, local date of the last edit), the selected note (`note_lines`: title, dates, topics, problems, the body rendered from Markdown; accent border while reading it; "rows 1–15 of 46" on its bottom border when it does not fit), key bar; one pane at a time below 80 columns |
@@ -578,8 +582,9 @@ over a background (a note can be long).
 | Where        | Keys |
 |--------------|------|
 | Any screen   | `1` problems, `2` notes, `Tab`/`Shift-Tab` switch screen, `?` help (the keys for the focused part), `Ctrl-C` quit |
-| Problems     | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `t` hide / show topics, `d` delete, `n` the problem's notes, `q` quit |
-| Notes panel  | `j/k` `↑↓` `g/G` `Home/End` move, `Enter`/`l`/`→` read the note, `Esc`/`n`/`q`/`h`/`←` back to the problem list |
+| Problems     | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` add, `e`/`Enter` edit, `space` solved, `s` status, `f` filter, `t` hide / show topics, `d` delete, `n` the problem's notes, `q` quit; below 80 columns `l`/`→` the details |
+| Details (narrow) | `j/k` `↑↓` next / previous problem, `e`/`Enter` edit, `space` solved, `n` the problem's notes, `d` delete, `t` hide / show topics, `Esc`/`q`/`h`/`←` back to the list |
+| Notes panel  | `j/k` `↑↓` `g/G` `Home/End` move, `Enter`/`l`/`→` read the note, `Esc`/`n`/`q`/`h`/`←` back to the problem list (narrow: to the details) |
 | Help         | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `Esc`/`q`/`?`/`Enter`/`Ctrl-C` close |
 | Note popup   | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `Esc`/`q`/`Enter`/`Ctrl-C` close |
 | Notes        | `j/k` `↑↓` move, `g/G` `Home/End`, `PgUp/PgDn`, `a` new, `e` edit, `d` delete, `q` quit, `Enter`/`l`/`→` read the note |

@@ -1,5 +1,5 @@
-//! The problems screen's key tables: the problem list and the notes panel
-//! (see `ui::keymap`).
+//! The problems screen's key tables: the problem list, the details shown
+//! alone on a narrow screen, and the notes panel (see `ui::keymap`).
 
 use ratatui::crossterm::event::KeyCode;
 
@@ -16,6 +16,7 @@ pub(super) enum ListAction {
     Last,
     Add,
     Edit,
+    Details,
     ToggleSolved,
     CycleStatus,
     Filter,
@@ -38,6 +39,7 @@ impl ListAction {
         Self::Last,
         Self::Add,
         Self::Edit,
+        Self::Details,
         Self::ToggleSolved,
         Self::CycleStatus,
         Self::Filter,
@@ -117,6 +119,16 @@ pub(super) const LIST_KEYS: &[Binding<ListAction>] = &[
         section: Section::Problems,
         hint: Some(("e", "edit")),
     },
+    // Side by side the details are always shown: the key does nothing
+    // there, and its hint is left out (see `list_hints`).
+    Binding {
+        action: ListAction::Details,
+        keys: &[KeyCode::Char('l'), KeyCode::Right],
+        shown: "l →",
+        label: "details (below 80 columns)",
+        section: Section::Problems,
+        hint: Some(("l", "details")),
+    },
     Binding {
         action: ListAction::ToggleSolved,
         keys: &[KeyCode::Char(' ')],
@@ -131,7 +143,7 @@ pub(super) const LIST_KEYS: &[Binding<ListAction>] = &[
         shown: "s",
         label: "show all / unsolved / solved",
         section: Section::Problems,
-        // The label is the status shown now (see `draw_keybar`).
+        // The label is the status shown now (see `list_hints`).
         hint: Some(("s", "status")),
     },
     Binding {
@@ -176,6 +188,119 @@ pub(super) const LIST_KEYS: &[Binding<ListAction>] = &[
     },
     Binding {
         action: ListAction::Help,
+        keys: &[KeyCode::Char('?')],
+        shown: "?",
+        label: "this help",
+        section: Section::General,
+        hint: Some(("?", "help")),
+    },
+];
+
+/// What a key does while the details of a problem take the narrow screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DetailsAction {
+    Next,
+    Previous,
+    Edit,
+    ToggleSolved,
+    Notes,
+    Delete,
+    ToggleTopics,
+    Back,
+    Help,
+}
+
+impl DetailsAction {
+    /// Every action, for the table tests.
+    #[cfg(test)]
+    const ALL: &[Self] = &[
+        Self::Next,
+        Self::Previous,
+        Self::Edit,
+        Self::ToggleSolved,
+        Self::Notes,
+        Self::Delete,
+        Self::ToggleTopics,
+        Self::Back,
+        Self::Help,
+    ];
+}
+
+/// The keys of the details on a narrow screen, hints in key bar order:
+/// the way back first, `? help` last (the key bar keeps it).
+pub(super) const DETAILS_KEYS: &[Binding<DetailsAction>] = &[
+    // q backs out too: it never quits from the details.
+    Binding {
+        action: DetailsAction::Back,
+        keys: &[
+            KeyCode::Esc,
+            KeyCode::Char('q'),
+            KeyCode::Char('h'),
+            KeyCode::Left,
+        ],
+        shown: "Esc q h ←",
+        label: "back to the list",
+        section: Section::General,
+        hint: Some(("esc", "back")),
+    },
+    Binding {
+        action: DetailsAction::Next,
+        keys: &[KeyCode::Char('j'), KeyCode::Down],
+        shown: "j ↓",
+        label: "next problem",
+        section: Section::Move,
+        hint: None,
+    },
+    Binding {
+        action: DetailsAction::Previous,
+        keys: &[KeyCode::Char('k'), KeyCode::Up],
+        shown: "k ↑",
+        label: "previous problem",
+        section: Section::Move,
+        hint: None,
+    },
+    Binding {
+        action: DetailsAction::Edit,
+        keys: &[KeyCode::Char('e'), KeyCode::Enter],
+        shown: "e Enter",
+        label: "edit",
+        section: Section::Problems,
+        hint: Some(("e", "edit")),
+    },
+    Binding {
+        action: DetailsAction::ToggleSolved,
+        keys: &[KeyCode::Char(' ')],
+        shown: "space",
+        label: "solved / unsolved",
+        section: Section::Problems,
+        hint: Some(("space", "solved")),
+    },
+    Binding {
+        action: DetailsAction::Notes,
+        keys: &[KeyCode::Char('n')],
+        shown: "n",
+        label: "the problem's notes",
+        section: Section::Notes,
+        hint: Some(("n", "notes")),
+    },
+    Binding {
+        action: DetailsAction::Delete,
+        keys: &[KeyCode::Char('d')],
+        shown: "d",
+        label: "delete",
+        section: Section::Problems,
+        hint: Some(("d", "delete")),
+    },
+    Binding {
+        action: DetailsAction::ToggleTopics,
+        keys: &[KeyCode::Char('t')],
+        shown: "t",
+        label: "hide / show topics",
+        section: Section::Problems,
+        hint: None,
+    },
+    Binding {
+        action: DetailsAction::Help,
         keys: &[KeyCode::Char('?')],
         shown: "?",
         label: "this help",
@@ -263,7 +388,7 @@ pub(super) const PANEL_KEYS: &[Binding<PanelAction>] = &[
             KeyCode::Left,
         ],
         shown: "Esc n q h ←",
-        label: "back to the problems",
+        label: "back to the list or the details",
         section: Section::General,
         hint: Some(("esc", "back")),
     },
@@ -285,6 +410,11 @@ mod tests {
     #[test]
     fn every_list_action_has_one_row_and_no_key_is_twice() {
         assert_complete(LIST_KEYS, ListAction::ALL);
+    }
+
+    #[test]
+    fn every_details_action_has_one_row_and_no_key_is_twice() {
+        assert_complete(DETAILS_KEYS, DetailsAction::ALL);
     }
 
     #[test]

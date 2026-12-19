@@ -467,20 +467,201 @@ fn n_without_notes_or_without_panel() {
 }
 
 #[test]
-fn focus_returns_when_the_panel_is_resized_away() {
+fn focus_follows_the_panel_when_resized() {
     let mut message = Message::default();
     let mut app = app_with_notes();
-    for (cols, rows) in [(60, 24), (100, 16)] {
+    for (cols, rows, focus, hint) in [
+        (60, 24, Focus::Notes, "enter read"), // narrow, the panel under the details
+        (60, 16, Focus::Details, "esc back"), // narrow, no room for the panel
+        (100, 16, Focus::List, "a add"),      // side by side, no room for it
+    ] {
         let mut view = ProblemsView::default();
         render(&mut view, &app, &message, 100, 24);
         press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
         assert_eq!(view.focus, Focus::Notes);
 
         let screen = render(&mut view, &app, &message, cols, rows);
-        assert_eq!(view.focus, Focus::List, "{cols}x{rows}");
+        println!("{screen}");
+        assert_eq!(view.focus, focus, "{cols}x{rows}");
         let bar = screen.lines().last().unwrap();
-        assert!(bar.contains("a add"), "the list keys: {bar}");
+        assert!(bar.contains(hint), "{cols}x{rows}: {bar}");
     }
+}
+
+#[test]
+fn l_shows_the_details_only_when_narrow() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut view = ProblemsView::default();
+
+    render(&mut view, &app, &message, 100, 16);
+    press(&mut view, &mut app, &mut message, KeyCode::Char('l'));
+    assert_eq!(view.focus, Focus::List, "side by side: nothing to show");
+
+    let screen = render(&mut view, &app, &message, 60, 16);
+    assert!(screen.contains("l details"), "the hint, only when narrow");
+    for code in [KeyCode::Char('l'), KeyCode::Right] {
+        view.focus = Focus::List;
+        press(&mut view, &mut app, &mut message, code);
+        assert_eq!(view.focus, Focus::Details, "{code:?}");
+    }
+    let screen = render(&mut view, &app, &message, 60, 16);
+    println!("{screen}");
+    assert!(screen.contains("╭─ Details "));
+    assert!(!screen.contains("╭─ Problems "), "the list is not shown");
+    assert!(screen.contains("Graph walk") && screen.contains("Platform"));
+    let bar = screen.lines().last().unwrap();
+    assert!(bar.starts_with("  esc back   e edit"), "{bar}");
+    assert!(bar.trim_end().ends_with("? help"), "{bar}");
+}
+
+#[test]
+fn the_wide_bar_has_no_details_hint() {
+    let screen = render(
+        &mut ProblemsView::default(),
+        &app(),
+        &Message::default(),
+        100,
+        16,
+    );
+    assert!(!screen.contains("l details"));
+}
+
+#[test]
+fn l_needs_a_selected_problem() {
+    let mut message = Message::default();
+    let mut app = App::new(db::open_in_memory().unwrap()).unwrap();
+    let mut view = ProblemsView::default();
+    render(&mut view, &app, &message, 60, 16);
+    press(&mut view, &mut app, &mut message, KeyCode::Char('l'));
+    assert_eq!(view.focus, Focus::List);
+}
+
+/// A view showing the details of the first problem on a 60x16 screen.
+fn narrow_details(app: &mut App, message: &mut Message) -> ProblemsView {
+    let mut view = ProblemsView::default();
+    render(&mut view, app, message, 60, 16);
+    press(&mut view, app, message, KeyCode::Char('l'));
+    assert_eq!(view.focus, Focus::Details);
+    view
+}
+
+#[test]
+fn details_keys_move_between_problems_and_go_back() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut view = narrow_details(&mut app, &mut message);
+
+    press(&mut view, &mut app, &mut message, KeyCode::Char('j'));
+    assert_eq!(app.cursor, 1);
+    let screen = render(&mut view, &app, &message, 60, 16);
+    assert!(screen.contains("Two Sum"), "the next problem's details");
+    press(&mut view, &mut app, &mut message, KeyCode::Down);
+    assert_eq!(app.cursor, 2);
+    press(&mut view, &mut app, &mut message, KeyCode::Char('k'));
+    press(&mut view, &mut app, &mut message, KeyCode::Up);
+    assert_eq!(app.cursor, 0);
+    assert_eq!(view.focus, Focus::Details, "still in the details");
+
+    for code in [
+        KeyCode::Esc,
+        KeyCode::Char('q'),
+        KeyCode::Char('h'),
+        KeyCode::Left,
+    ] {
+        view.focus = Focus::Details;
+        let outcome = view.handle_key(&mut app, &mut message, KeyEvent::from(code));
+        assert_eq!(outcome, Outcome::Stay, "{code:?} never quits");
+        assert_eq!(view.focus, Focus::List, "{code:?}");
+    }
+}
+
+#[test]
+fn details_keys_edit_toggle_and_delete() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut view = narrow_details(&mut app, &mut message);
+    let mut outcome = |view: &mut ProblemsView, app: &mut App, code| {
+        view.handle_key(app, &mut message, KeyEvent::from(code))
+    };
+
+    for code in [KeyCode::Char('e'), KeyCode::Enter] {
+        let got = outcome(&mut view, &mut app, code);
+        assert_eq!(got, Outcome::Open(Modal::EditProblem), "{code:?}");
+    }
+    let got = outcome(&mut view, &mut app, KeyCode::Char('d'));
+    assert_eq!(got, Outcome::Open(Modal::ConfirmDelete));
+    let got = outcome(&mut view, &mut app, KeyCode::Char('?'));
+    assert_eq!(got, Outcome::Open(Modal::Help));
+
+    assert!(!app.selected().unwrap().fields.solved);
+    outcome(&mut view, &mut app, KeyCode::Char(' '));
+    assert!(app.selected().unwrap().fields.solved);
+    outcome(&mut view, &mut app, KeyCode::Char('t'));
+    assert!(view.topics_hidden);
+    assert_eq!(view.focus, Focus::Details);
+}
+
+#[test]
+fn deleting_the_last_problem_goes_back_to_the_list() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut view = narrow_details(&mut app, &mut message);
+    while app.selected().is_some() {
+        app.delete_selected().unwrap().fresh(); // what `open` does after "y"
+    }
+    let screen = render(&mut view, &app, &message, 60, 16);
+    assert_eq!(view.focus, Focus::List);
+    assert!(screen.contains("No problems match the filter."));
+}
+
+#[test]
+fn details_go_beside_the_list_when_widened() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut view = narrow_details(&mut app, &mut message);
+    let screen = render(&mut view, &app, &message, 100, 16);
+    assert_eq!(view.focus, Focus::List);
+    assert!(screen.contains("╭─ Problems ") && screen.contains("╭─ Details "));
+}
+
+#[test]
+fn narrow_details_show_the_notes_panel_when_tall() {
+    let mut message = Message::default();
+    let mut app = app_with_notes();
+    let mut view = ProblemsView::default();
+    render(&mut view, &app, &message, 60, 24);
+    press(&mut view, &mut app, &mut message, KeyCode::Char('l'));
+    let screen = render(&mut view, &app, &message, 60, 24);
+    println!("{screen}");
+    assert!(screen.contains("╭─ Details ") && screen.contains("╭─ Notes (2) "));
+
+    // n into the panel; back out to the details, not the list.
+    press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
+    assert_eq!(view.focus, Focus::Notes);
+    press(&mut view, &mut app, &mut message, KeyCode::Esc);
+    assert_eq!(view.focus, Focus::Details);
+
+    // Short: no panel, n opens the notes in the popup.
+    render(&mut view, &app, &message, 60, 16);
+    let n = KeyEvent::from(KeyCode::Char('n'));
+    assert_eq!(
+        view.handle_key(&mut app, &mut message, n),
+        Outcome::Open(Modal::ChooseNote)
+    );
+}
+
+#[test]
+fn the_details_help_lists_their_keys() {
+    let mut message = Message::default();
+    let mut app = app();
+    let view = narrow_details(&mut app, &mut message);
+    let min = (MAIN_MIN_COLS, MAIN_MIN_ROWS);
+    let page = Page::new("Problem details", keymap::help_rows(DETAILS_KEYS), min);
+    assert_eq!(view.help_page(), page);
+    let screen = help::render(&page, 80, 24);
+    println!("{screen}");
+    assert!(screen.contains("next problem") && screen.contains("back to the list"));
 }
 
 #[test]
@@ -496,6 +677,46 @@ fn focus_returns_when_the_notes_are_gone() {
     press(&mut view, &mut app, &mut message, KeyCode::Char('j'));
     assert_eq!(view.focus, Focus::List);
     assert_eq!(app.cursor, 1, "j moved the problem list");
+}
+
+#[test]
+fn narrow_focus_returns_to_the_details_when_the_notes_are_gone() {
+    let mut message = Message::default();
+    let mut app = app_with_notes();
+    let mut view = ProblemsView::default();
+    render(&mut view, &app, &message, 60, 24);
+    press(&mut view, &mut app, &mut message, KeyCode::Char('l'));
+    render(&mut view, &app, &message, 60, 24);
+    press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
+    assert_eq!(view.focus, Focus::Notes);
+    while !app.notes.is_empty() {
+        app.delete_selected_note().unwrap().fresh(); // as on the notes screen
+    }
+    press(&mut view, &mut app, &mut message, KeyCode::Char('j'));
+    assert_eq!(view.focus, Focus::Details);
+    assert_eq!(app.cursor, 1, "j moved to the next problem");
+}
+
+#[test]
+fn narrow_focus_returns_to_the_list_when_no_problem_is_left() {
+    let mut message = Message::default();
+    let mut app = app_with_notes();
+    let mut view = ProblemsView::default();
+    render(&mut view, &app, &message, 60, 24);
+    press(&mut view, &mut app, &mut message, KeyCode::Char('l'));
+    render(&mut view, &app, &message, 60, 24);
+    press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
+    assert_eq!(view.focus, Focus::Notes);
+    while app.selected().is_some() {
+        app.delete_selected().unwrap().fresh();
+    }
+    let a = KeyEvent::from(KeyCode::Char('a'));
+    assert_eq!(
+        view.handle_key(&mut app, &mut message, a),
+        Outcome::Open(Modal::AddProblem),
+        "the list's keys"
+    );
+    assert_eq!(view.focus, Focus::List);
 }
 
 #[test]

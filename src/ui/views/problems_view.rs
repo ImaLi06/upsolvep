@@ -2,13 +2,14 @@
 //! its notes and the key bar.
 //!
 //! The notes panel sits under the details when the terminal has at least
-//! `NOTES_MIN_ROWS` rows and `SPLIT_COLS` columns. `n` moves the focus into it (j/k choose a note,
+//! `NOTES_MIN_ROWS` rows. `n` moves the focus into it (j/k choose a note,
 //! Enter reads it in a popup, Esc goes back); with the panel hidden, `n`
 //! opens the notes directly.
 //!
 //! From `SPLIT_COLS` columns the list and the details are side by side.
-//! Below that (a tmux split) only the list is shown, and a narrow list
-//! drops its topic column.
+//! Below that (a tmux split) they take the whole screen in turn: `l` shows
+//! the details (and the notes panel, if there is room), Esc goes back to
+//! the list. A narrow list drops its topic column.
 //!
 //! `t` hides the topics in the list and the details, so they do not give
 //! away how to solve a problem; they show again on the next start.
@@ -41,7 +42,7 @@ use crate::ui::widgets::frame::{BOX_PADDING, draw_too_small};
 use crate::ui::widgets::picker::{self, PickerItem};
 use crate::ui::widgets::{header, keybar};
 use crate::ui::{MAIN_MIN_COLS, MAIN_MIN_ROWS, Outcome, Screen};
-use keys::{LIST_KEYS, ListAction, PANEL_KEYS, PanelAction};
+use keys::{DETAILS_KEYS, DetailsAction, LIST_KEYS, ListAction, PANEL_KEYS, PanelAction};
 
 const PLATFORM_COLS: usize = 11;
 /// Widest the topic column gets; it takes a third of the list up to this.
@@ -91,6 +92,8 @@ pub enum Modal {
 enum Focus {
     #[default]
     List,
+    /// The details alone on a narrow screen.
+    Details,
     Notes,
 }
 
@@ -122,11 +125,7 @@ impl ProblemsView {
         }
         let area = frame.area();
         self.narrow = area.width < SPLIT_COLS;
-        // Without the panel, `n` opens the notes in a popup.
-        self.notes_panel = !self.narrow && area.height >= NOTES_MIN_ROWS;
-        if !self.notes_panel {
-            self.focus = Focus::List; // the panel it had is gone (resized)
-        }
+        self.keep_focus_shown(app, area.height);
 
         let [header, body, bar] = Layout::vertical([
             Constraint::Length(1),
@@ -137,7 +136,11 @@ impl ProblemsView {
         draw_header(frame, header, app);
         self.draw_keybar(frame, bar, app, message);
         if self.narrow {
-            self.draw_list(frame, body, app);
+            if self.focus == Focus::List {
+                self.draw_list(frame, body, app);
+            } else {
+                self.draw_problem(frame, body, app);
+            }
             return;
         }
 
@@ -145,14 +148,46 @@ impl ProblemsView {
             Layout::horizontal([Constraint::Percentage(LIST_PERCENT), Constraint::Fill(1)])
                 .areas(body);
         self.draw_list(frame, list, app);
+        self.draw_problem(frame, right, app);
+    }
+
+    /// Move the focus to a part this frame shows: the screen may have been
+    /// resized, or the selected problem or its notes may be gone. Also
+    /// decides whether the notes panel is shown.
+    fn keep_focus_shown(&mut self, app: &App, rows: u16) {
+        if app.selected().is_none() {
+            self.focus = Focus::List;
+        }
+        if !self.narrow && self.focus == Focus::Details {
+            self.focus = Focus::List; // the details are beside the list now
+        }
+        let details_shown = !self.narrow || self.focus != Focus::List;
+        // Without the panel, `n` opens the notes in a popup.
+        self.notes_panel = details_shown && rows >= NOTES_MIN_ROWS;
+        if self.focus == Focus::Notes && (!self.notes_panel || selected_notes(app).is_empty()) {
+            self.focus = self.out_of_notes();
+        }
+    }
+
+    /// Where the focus goes when it leaves the notes panel.
+    fn out_of_notes(&self) -> Focus {
+        if self.narrow {
+            Focus::Details
+        } else {
+            Focus::List
+        }
+    }
+
+    /// The details of the selected problem, with the notes panel under
+    /// them when it is shown.
+    fn draw_problem(&mut self, frame: &mut Frame, area: Rect, app: &App) {
         if self.notes_panel {
             let [details, notes] =
-                Layout::vertical([Constraint::Fill(1), Constraint::Length(NOTES_ROWS)])
-                    .areas(right);
+                Layout::vertical([Constraint::Fill(1), Constraint::Length(NOTES_ROWS)]).areas(area);
             draw_details(frame, details, app, self.topics_hidden);
             self.draw_notes(frame, notes, app);
         } else {
-            draw_details(frame, right, app, self.topics_hidden);
+            draw_details(frame, area, app, self.topics_hidden);
         }
     }
 
@@ -297,10 +332,15 @@ impl ProblemsView {
         }
         // The notes may have gone (deleted on the notes screen).
         if self.focus == Focus::Notes && selected_notes(app).is_empty() {
+            self.focus = self.out_of_notes();
+        }
+        if self.focus == Focus::Details && app.selected().is_none() {
             self.focus = Focus::List;
         }
-        if self.focus == Focus::Notes {
-            return self.notes_key(app, key);
+        match self.focus {
+            Focus::Notes => return self.notes_key(app, key),
+            Focus::Details => return self.details_key(app, message, key),
+            Focus::List => {}
         }
         let Some(action) = keymap::action(LIST_KEYS, key.code) else {
             return Outcome::Stay;
@@ -310,8 +350,11 @@ impl ProblemsView {
 
         match action {
             // These need a selected problem.
-            ListAction::Edit | ListAction::Delete | ListAction::Notes
+            ListAction::Edit | ListAction::Delete | ListAction::Notes | ListAction::Details
                 if app.selected().is_none() => {}
+            // Side by side the details are already shown.
+            ListAction::Details if !self.narrow => {}
+            ListAction::Details => self.focus = Focus::Details,
             ListAction::Down => app.move_cursor(1),
             ListAction::Up => app.move_cursor(-1),
             ListAction::PageDown => app.move_cursor(page),
@@ -333,16 +376,48 @@ impl ProblemsView {
             ListAction::Filter => return Outcome::Open(Modal::Filter),
             ListAction::ToggleTopics => self.topics_hidden = !self.topics_hidden,
             ListAction::Help => return Outcome::Open(Modal::Help),
-            ListAction::Notes => {
-                if selected_notes(app).is_empty() {
-                    message.info("This problem has no notes".into());
-                } else if self.notes_panel {
-                    self.focus = Focus::Notes;
-                    self.notes.select(Some(0));
-                } else {
-                    return Outcome::Open(Modal::ChooseNote);
-                }
+            ListAction::Notes => return self.open_notes(app, message),
+        }
+        Outcome::Stay
+    }
+
+    /// Keys while the details take the narrow screen.
+    fn details_key(
+        &mut self,
+        app: &mut App,
+        message: &mut Message,
+        key: KeyEvent,
+    ) -> Outcome<Modal> {
+        let Some(action) = keymap::action(DETAILS_KEYS, key.code) else {
+            return Outcome::Stay;
+        };
+        match action {
+            DetailsAction::Next => app.move_cursor(1),
+            DetailsAction::Previous => app.move_cursor(-1),
+            DetailsAction::Edit => return Outcome::Open(Modal::EditProblem),
+            DetailsAction::ToggleSolved => {
+                let result = app.toggle_solved();
+                message::report(message, Action::UpdateProblem, result);
             }
+            DetailsAction::Notes => return self.open_notes(app, message),
+            DetailsAction::Delete => return Outcome::Open(Modal::ConfirmDelete),
+            DetailsAction::ToggleTopics => self.topics_hidden = !self.topics_hidden,
+            DetailsAction::Back => self.focus = Focus::List,
+            DetailsAction::Help => return Outcome::Open(Modal::Help),
+        }
+        Outcome::Stay
+    }
+
+    /// `n`: into the notes panel, or the notes in a popup when the panel
+    /// is not shown. A problem must be selected.
+    fn open_notes(&mut self, app: &App, message: &mut Message) -> Outcome<Modal> {
+        if selected_notes(app).is_empty() {
+            message.info("This problem has no notes".into());
+        } else if self.notes_panel {
+            self.focus = Focus::Notes;
+            self.notes.select(Some(0));
+        } else {
+            return Outcome::Open(Modal::ChooseNote);
         }
         Outcome::Stay
     }
@@ -362,7 +437,7 @@ impl ProblemsView {
             PanelAction::First => self.notes.select(Some(0)),
             PanelAction::Last => self.notes.select(Some(last)),
             PanelAction::Read => return Outcome::Open(Modal::ViewNote(notes[row].id)),
-            PanelAction::Back => self.focus = Focus::List,
+            PanelAction::Back => self.focus = self.out_of_notes(),
             PanelAction::Help => return Outcome::Open(Modal::Help),
         }
         Outcome::Stay
@@ -448,24 +523,31 @@ impl ProblemsView {
         let min = (MAIN_MIN_COLS, MAIN_MIN_ROWS);
         match self.focus {
             Focus::List => Page::new("Problems", keymap::help_rows(LIST_KEYS), min),
+            Focus::Details => Page::new("Problem details", keymap::help_rows(DETAILS_KEYS), min),
             Focus::Notes => Page::new("Notes panel", keymap::help_rows(PANEL_KEYS), min),
         }
     }
 
     fn draw_keybar(&self, frame: &mut Frame, area: Rect, app: &App, message: &Message) {
-        if self.focus == Focus::Notes {
-            let hints: Vec<Hint> = keymap::hints(PANEL_KEYS).map(|(_, h)| h).collect();
-            keybar::draw(frame, area, &hints, message);
-            return;
-        }
+        let hints: Vec<Hint> = match self.focus {
+            Focus::Notes => keymap::hints(PANEL_KEYS).map(|(_, h)| h).collect(),
+            Focus::Details => keymap::hints(DETAILS_KEYS).map(|(_, h)| h).collect(),
+            Focus::List => self.list_hints(app),
+        };
+        keybar::draw(frame, area, &hints, message);
+    }
+
+    /// The list's hints: the status shown now, and `l details` only when
+    /// the details are not beside the list.
+    fn list_hints(&self, app: &App) -> Vec<Hint> {
         let status = status_name(app.filter.selection.status);
-        let hints: Vec<Hint> = keymap::hints(LIST_KEYS)
+        keymap::hints(LIST_KEYS)
+            .filter(|(action, _)| self.narrow || *action != ListAction::Details)
             .map(|(action, (key, label))| match action {
                 ListAction::CycleStatus => (key, status),
                 _ => (key, label),
             })
-            .collect();
-        keybar::draw(frame, area, &hints, message);
+            .collect()
     }
 }
 

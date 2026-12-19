@@ -86,7 +86,7 @@ remove it, `cargo uninstall upsolvep` (your data is kept).
 | Where        | Keys |
 |--------------|------|
 | Anywhere     | `1` problems, `2` notes, `Tab` switch screen, `?` all the keys for where you are, `Ctrl-C` quit |
-| Main screen  | `j/k` or `↑↓` move, `g/G` first / last, `a` add, `e` or `Enter` edit, `space` solved / unsolved, `s` show all / unsolved / solved, `f` filter, `t` hide / show topics, `d` delete, `n` notes of the problem (`j/k` choose, `Enter` read, `Esc` back), `q` quit |
+| Main screen  | `j/k` or `↑↓` move, `g/G` first / last, `a` add, `e` or `Enter` edit, `space` solved / unsolved, `s` show all / unsolved / solved, `f` filter, `t` hide / show topics, `d` delete, `n` notes of the problem (`j/k` choose, `Enter` read, `Esc` back), `q` quit. Below 80 columns only the list is shown: `l` or `→` shows the details (`j/k` next / previous problem, `e` or `Enter` edit, `space` solved, `n` notes, `d` delete, `t` hide / show topics, `Esc`, `q`, `h` or `←` back to the list; `q` does not quit there) |
 | Notes        | `j/k` or `↑↓` move, `a` new, `e` edit, `d` delete, `q` quit; `Enter` goes into the note to read it (`j/k` scroll, `Esc` back) |
 | Note editor  | `Tab` / `Shift-Tab` move between title, topics, problems and text, `Enter` on Topics or Problems opens a list to tick them, `F2` show / hide the preview, `Ctrl-E` edit the text in your `$EDITOR`, `Ctrl-S` save, `Esc` close (asks first if there are unsaved changes) |
 | Problem form | `Tab` / `Shift-Tab` move between fields, `Enter` open a list (platform, contest, topics), `←/→` change platform, `space` solved, `Ctrl-S` save, `Esc` close (asks first if there are unsaved changes; the new contest form too, when something was typed) |
