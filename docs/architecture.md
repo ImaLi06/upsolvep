@@ -373,7 +373,8 @@ the UI.
   terminal back on exit, also after an error.
 - **Handing the terminal to an editor** (`external::edit`, Ctrl-E in the note
   editor): the body goes to a temporary `.md` file (mode `0600`, removed
-  afterwards, except when the edited text cannot be read back: then it is
+  afterwards, except when the edited text cannot be read back, or the
+  editor fails after changing the file: then it is
   kept and a popup shows its whole path); raw mode and the alternate screen are turned
   off, `$VISUAL` / `$EDITOR` / `vi` runs on the file (split into words the
   way a shell would: `code --wait` and `"/path with spaces/vim"` both work,

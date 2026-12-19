@@ -26,8 +26,9 @@ pub enum Failure {
     /// The editor could not run or failed, and the text did not change. A
     /// short message for the key bar.
     Message(String),
-    /// The editor saved, but the file cannot be read back as text. It is
-    /// kept at `path`, so what the user typed is not lost; `reason` says why.
+    /// The editor saved, but the edit cannot be used: the file cannot be
+    /// read back as text, or the editor failed after saving it. It is kept
+    /// at `path`, so what the user typed is not lost; `reason` says why.
     Kept { path: PathBuf, reason: String },
 }
 
@@ -190,7 +191,19 @@ fn edit_file(command: &[String], text: &str) -> std::result::Result<String, Fail
         .map_err(|e| Failure::Message(format!("Cannot run {program}: {e}")))?;
     if !status.success() {
         // Short: it shares the key bar with the hints.
-        return Err(Failure::Message(format!("{program} failed: {status}")));
+        let failed = format!("{program} failed: {status}");
+        return Err(match fs::read_to_string(&temp.path) {
+            // Compared without the final newline: an editor may save it
+            // differently (`noeol`, `\r\n`) though nothing was typed.
+            Ok(edited) if without_final_newline(&edited) == text => Failure::Message(failed),
+            Err(_) if !temp.path.exists() => Failure::Message(failed),
+            // Saved before failing (vim's `:w` then `:cq`, a wrapper script
+            // that fails), or unreadable: it may hold what the user typed.
+            _ => Failure::Kept {
+                path: temp.keep(),
+                reason: failed,
+            },
+        });
     }
     let edited = match fs::read_to_string(&temp.path) {
         Ok(edited) => edited,
@@ -209,11 +222,14 @@ fn edit_file(command: &[String], text: &str) -> std::result::Result<String, Fail
         }
     };
     // Remove the final newline added above (or by the editor).
-    let edited = edited
-        .strip_suffix("\r\n")
-        .or_else(|| edited.strip_suffix('\n'))
-        .unwrap_or(&edited);
-    Ok(edited.to_string())
+    Ok(without_final_newline(&edited).to_string())
+}
+
+/// `text` without one final `\r\n` or `\n`, if it ends in one.
+fn without_final_newline(text: &str) -> &str {
+    text.strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .unwrap_or(text)
 }
 
 /// A temporary file, removed when this is dropped unless it is kept.
@@ -476,6 +492,63 @@ mod tests {
         assert_eq!(
             message(edit_file(&[], "text").unwrap_err()),
             "No editor: set $EDITOR"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_editor_failing_after_saving_keeps_the_file() {
+        let failure = edit_file(&sh(r#"echo more >> "$0"; exit 1"#), "text").unwrap_err();
+        let Failure::Kept { path, reason } = failure else {
+            panic!("not kept: {failure:?}");
+        };
+        assert_eq!(reason, "sh failed: exit status: 1");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "text\nmore\n",
+            "the user's text is still there"
+        );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_editor_failing_with_another_line_ending_keeps_nothing() {
+        // Saved again unchanged, but without the final newline or with
+        // `\r\n` (vim's `noeol`, `ff=dos`): nothing was typed.
+        for script in [
+            r#"printf text > "$0"; exit 1"#,
+            r#"printf 'text\r\n' > "$0"; exit 1"#,
+        ] {
+            let failure = edit_file(&sh(script), "text").unwrap_err();
+            assert_eq!(
+                failure,
+                Failure::Message("sh failed: exit status: 1".to_string()),
+                "{script}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_editor_failing_with_an_unreadable_file_keeps_it() {
+        // A directory where the file was: still there, but not readable as
+        // a file (a `chmod 000` would still be readable when run as root).
+        let failure = edit_file(&sh(r#"rm "$0"; mkdir "$0"; exit 1"#), "text").unwrap_err();
+        let Failure::Kept { path, reason } = failure else {
+            panic!("not kept: {failure:?}");
+        };
+        assert_eq!(reason, "sh failed: exit status: 1");
+        fs::remove_dir(path).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_editor_failing_after_removing_the_file_keeps_nothing() {
+        let failure = edit_file(&sh(r#"rm "$0"; exit 1"#), "text").unwrap_err();
+        assert_eq!(
+            failure,
+            Failure::Message("sh failed: exit status: 1".to_string())
         );
     }
 

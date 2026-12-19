@@ -138,7 +138,7 @@ fn draw_unsaved(frame: &mut Frame) {
 
 /* ---- Edit kept in a file ------------------------------------------ */
 
-/// Tell the user their edit could not be read back and where its file was
+/// Tell the user their edit was not loaded, why, and where its file was
 /// kept, until any key is pressed. The path is shown whole (over several
 /// lines if needed): the user needs all of it to find the file.
 pub fn kept_file(
@@ -183,7 +183,7 @@ fn kept_file_lines(path: &str, reason: &str, cols: usize, rows: usize) -> Vec<Li
     let label = || Line::raw(fit("It is kept in this file:", cols));
     let close = || hints(&[("any key", "close", ACCENT)]);
     let full: Vec<Line> = [
-        Line::raw(fit("The edited note cannot be read back:", cols)),
+        Line::raw(fit("The edited note was not loaded:", cols)),
         Line::styled(fit(reason, cols), fg(DIM)),
         Line::raw(""),
         label(),
@@ -310,6 +310,7 @@ mod tests {
         let screen = render(|f| draw_kept_file(f, &path, "not valid UTF-8"));
         println!("{screen}");
         assert!(screen.contains("Edit kept") && screen.contains("not valid UTF-8"));
+        assert!(screen.contains("The edited note was not loaded:"));
         assert!(screen.contains("any key close"));
         // The lines between the label and the blank line, read back in
         // order, give the whole path.
@@ -348,9 +349,7 @@ mod tests {
         assert_eq!(shown, path, "the whole path");
         assert!(screen.iter().any(|line| line.contains("any key close")));
         assert!(
-            !screen
-                .iter()
-                .any(|line| line.contains("cannot be read back")),
+            !screen.iter().any(|line| line.contains("was not loaded")),
             "explanation dropped first"
         );
 
