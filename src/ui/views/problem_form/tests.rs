@@ -364,6 +364,52 @@ fn contest_form_validates_and_creates() {
 }
 
 #[test]
+fn contest_form_esc_asks_only_with_text() {
+    let mut message = Message::default();
+    let mut app = app();
+    let esc = key(KeyCode::Esc);
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+
+    let mut form = ContestForm::default();
+    for k in [esc, ctrl_c] {
+        assert_eq!(
+            form.handle_key(&mut app, &mut message, k),
+            ContestStep::Done(None)
+        );
+    }
+
+    for field in [C_NAME, C_YEAR, C_URL] {
+        let mut form = ContestForm {
+            field,
+            ..Default::default()
+        };
+        form.handle_key(&mut app, &mut message, key(KeyCode::Char('1')));
+        for k in [esc, ctrl_c] {
+            assert_eq!(
+                form.handle_key(&mut app, &mut message, k),
+                ContestStep::AskUnsaved,
+                "field {field}"
+            );
+        }
+        // Erased again: nothing to lose.
+        form.handle_key(&mut app, &mut message, key(KeyCode::Backspace));
+        assert_eq!(
+            form.handle_key(&mut app, &mut message, esc),
+            ContestStep::Done(None)
+        );
+    }
+    assert!(app.contests.is_empty(), "nothing was created");
+}
+
+#[test]
+fn contest_form_draws_its_keys() {
+    let message = Message::default();
+    let mut form = ContestForm::default();
+    let text = screen(|f| form.draw(f, &message));
+    assert!(text.contains("tab next   ^s / enter save   esc close"));
+}
+
+#[test]
 fn year_parsing() {
     assert_eq!(parse_year("2024"), Some(2024));
     // Both ends of `YEARS` are accepted.
@@ -376,13 +422,19 @@ fn year_parsing() {
 
 /// Draw `form` on a fake 100x24 terminal and return its text.
 fn draw(form: &mut ProblemForm, app: &App, message: &Message) -> String {
+    screen(|f| form.draw(f, app, message))
+}
+
+/// Run `draw_frame` on a fake 100x24 terminal and return its text, one line
+/// per row.
+fn screen(draw_frame: impl FnOnce(&mut Frame)) -> String {
     let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
-    terminal.draw(|f| form.draw(f, app, message)).unwrap();
+    terminal.draw(draw_frame).unwrap();
     let buf = terminal.backend().buffer();
-    let screen: Vec<String> = (0..24)
+    let rows: Vec<String> = (0..24)
         .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect())
         .collect();
-    let text = screen.join("\n");
+    let text = rows.join("\n");
     println!("{text}");
     text
 }

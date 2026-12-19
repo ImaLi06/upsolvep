@@ -88,7 +88,7 @@ remove it, `cargo uninstall upsolvep` (your data is kept).
 | Main screen  | `j/k` or `↑↓` move, `g/G` first / last, `a` add, `e` or `Enter` edit, `space` solved / unsolved, `s` show all / unsolved / solved, `f` filter, `t` hide / show topics, `d` delete, `n` notes of the problem (`j/k` choose, `Enter` read, `Esc` back), `q` quit |
 | Notes        | `j/k` or `↑↓` move, `a` new, `e` edit, `d` delete, `q` quit; `Enter` goes into the note to read it (`j/k` scroll, `Esc` back) |
 | Note editor  | `Tab` / `Shift-Tab` move between title, topics, problems and text, `Enter` on Topics or Problems opens a list to tick them, `F2` show / hide the preview, `Ctrl-E` edit the text in your `$EDITOR`, `Ctrl-S` save, `Esc` close (asks first if there are unsaved changes) |
-| Problem form | `Tab` / `Shift-Tab` move between fields, `Enter` open a list (platform, contest, topics), `←/→` change platform, `space` solved, `Ctrl-S` save, `Esc` cancel |
+| Problem form | `Tab` / `Shift-Tab` move between fields, `Enter` open a list (platform, contest, topics), `←/→` change platform, `space` solved, `Ctrl-S` save, `Esc` close (asks first if there are unsaved changes; the new contest form too, when something was typed) |
 | Filter popup | `space` tick a category or topic, `s` status, `Tab` saved filters, `Enter` activate, `n` save as, `x` delete, `Esc` close (if the changes cannot be saved, it stays open: `Esc` again discards them) |
 
 In every list that pops up (platforms, contests, topics, problems), `/`

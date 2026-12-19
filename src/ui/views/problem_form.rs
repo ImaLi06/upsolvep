@@ -6,6 +6,7 @@
 //! (space). Tab / ↑↓ move between fields, Ctrl-S saves. Esc closes; with
 //! unsaved changes it first asks whether to save them, so the form also
 //! works where Ctrl-S never arrives (some terminal multiplexers take it).
+//! The contest form does the same when something was typed.
 
 use std::ops::RangeInclusive;
 
@@ -546,8 +547,25 @@ fn new_contest(
         })?;
         let Some(key) = read_key()? else { continue };
         message.clear();
-        if let ContestStep::Done(created) = form.handle_key(app, message, key) {
-            return Ok(created);
+        match form.handle_key(app, message, key) {
+            ContestStep::Stay => {}
+            ContestStep::Done(created) => return Ok(created),
+            ContestStep::AskUnsaved => {
+                let answer = popup::unsaved(terminal, |f| {
+                    background(f, app, message);
+                    form.draw(f, message);
+                })?;
+                match answer {
+                    Unsaved::Save => {
+                        if let ContestStep::Done(created) = form.save(app, message) {
+                            return Ok(created);
+                        }
+                        // Not saved (bad year...): the message says why.
+                    }
+                    Unsaved::Discard => return Ok(None),
+                    Unsaved::Keep => {}
+                }
+            }
         }
     }
 }
@@ -557,6 +575,8 @@ enum ContestStep {
     Stay,
     /// The new contest's id, or `None` if cancelled.
     Done(Option<Id<Contest>>),
+    /// Closing with something typed: ask first.
+    AskUnsaved,
 }
 
 #[derive(Default)]
@@ -566,9 +586,18 @@ struct ContestForm {
 }
 
 impl ContestForm {
+    /// Something was typed: the form always starts empty.
+    fn changed(&self) -> bool {
+        self.fields.iter().any(|f| !f.text().is_empty())
+    }
+
     fn handle_key(&mut self, app: &mut App, message: &mut Message, key: KeyEvent) -> ContestStep {
         if is_cancel(key) {
-            return ContestStep::Done(None);
+            return if self.changed() {
+                ContestStep::AskUnsaved
+            } else {
+                ContestStep::Done(None)
+            };
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let last = self.field == C_URL;
@@ -639,7 +668,7 @@ impl ContestForm {
             let msg = fit(message.text(), usize::from(inner.width));
             frame.render_widget(Line::styled(msg, message_style(kind)), row(5));
         }
-        let keys = "tab next   ^s / enter save   esc cancel";
+        let keys = "tab next   ^s / enter save   esc close";
         frame.render_widget(Line::styled(keys, fg(DIM)), row(6));
     }
 }
