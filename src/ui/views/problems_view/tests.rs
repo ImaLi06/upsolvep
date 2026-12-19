@@ -194,14 +194,73 @@ fn long_url_is_shown_whole_over_several_lines() {
 
 #[test]
 fn too_small_terminal() {
+    let (cols, rows) = (MAIN_MIN_COLS, MAIN_MIN_ROWS);
+    for (c, r) in [(cols - 1, rows), (cols, rows - 1)] {
+        let screen = render(
+            &mut ProblemsView::default(),
+            &app(),
+            &Message::default(),
+            c,
+            r,
+        );
+        assert!(
+            screen.starts_with("Terminal too small (min 40x8)"),
+            "{c}x{r}"
+        );
+    }
     let screen = render(
         &mut ProblemsView::default(),
         &app(),
         &Message::default(),
-        60,
-        10,
+        cols,
+        rows,
     );
-    assert!(screen.starts_with("Terminal too small (min 80x14)"));
+    assert!(screen.contains("╭─ Problems "), "it fits at the minimum");
+}
+
+#[test]
+fn narrow_shows_only_the_list() {
+    let message = Message::default();
+    let app = app();
+    let mut view = ProblemsView::default();
+    let screen = render(&mut view, &app, &message, 79, 24);
+    println!("{screen}");
+    assert!(screen.contains("╭─ Problems "));
+    assert!(!screen.contains("Details"));
+    assert!(!screen.contains("Notes ("), "no notes panel either");
+    assert!(screen.contains("+1"), "the topic column is still there");
+    assert!(view.narrow);
+
+    render(&mut view, &app, &message, 80, 24);
+    assert!(!view.narrow, "side by side again from 80 columns");
+}
+
+#[test]
+fn a_narrow_list_drops_the_topic_column() {
+    let message = Message::default();
+    let app = app();
+    // The list is 2 columns narrower than the screen (its border).
+    let cols = TOPIC_LIST_COLS as u16 + 2;
+    let screen = render(&mut ProblemsView::default(), &app, &message, cols, 16);
+    println!("{screen}");
+    assert!(screen.contains("+1"), "wide enough for topics");
+
+    let screen = render(&mut ProblemsView::default(), &app, &message, cols - 1, 16);
+    println!("{screen}");
+    assert!(!screen.contains("+1"), "no topic column");
+    let row = screen.lines().find(|l| l.contains("Two Sum")).unwrap();
+    assert!(row.contains("Two Sum") && row.contains("AOJ"), "{row}");
+
+    // At the minimum width the name still has room.
+    let screen = render(
+        &mut ProblemsView::default(),
+        &app,
+        &message,
+        MAIN_MIN_COLS,
+        MAIN_MIN_ROWS,
+    );
+    println!("{screen}");
+    assert!(screen.contains(" Graph walk "));
 }
 
 #[test]
@@ -398,6 +457,30 @@ fn n_without_notes_or_without_panel() {
         Outcome::Open(Modal::ChooseNote)
     );
     assert_eq!(view.focus, Focus::List);
+
+    // Narrow: no panel however tall the screen is.
+    render(&mut view, &app, &message, 60, 24);
+    assert_eq!(
+        view.handle_key(&mut app, &mut message, n),
+        Outcome::Open(Modal::ChooseNote)
+    );
+}
+
+#[test]
+fn focus_returns_when_the_panel_is_resized_away() {
+    let mut message = Message::default();
+    let mut app = app_with_notes();
+    for (cols, rows) in [(60, 24), (100, 16)] {
+        let mut view = ProblemsView::default();
+        render(&mut view, &app, &message, 100, 24);
+        press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
+        assert_eq!(view.focus, Focus::Notes);
+
+        let screen = render(&mut view, &app, &message, cols, rows);
+        assert_eq!(view.focus, Focus::List, "{cols}x{rows}");
+        let bar = screen.lines().last().unwrap();
+        assert!(bar.contains("a add"), "the list keys: {bar}");
+    }
 }
 
 #[test]
@@ -492,9 +575,10 @@ fn the_help_lists_the_keys_the_bar_has_no_room_for() {
     assert!(t.contains("│  t "), "{t}");
 
     // At the minimum size it fits on the screen and scrolls.
-    let screen = help::render(&page, 80, 14);
+    let screen = help::render(&page, MAIN_MIN_COLS, MAIN_MIN_ROWS);
     println!("{screen}");
-    assert!(screen.contains("╭─ Keys · Problems ") && screen.contains("rows 1–"));
+    // At 40 columns there is no room for "rows 1–…", only the keys.
+    assert!(screen.contains("╭─ Keys · Problems ") && screen.contains("j/k scroll"));
     assert!(
         screen.lines().any(|l| l.contains('╰')),
         "the bottom border shows"

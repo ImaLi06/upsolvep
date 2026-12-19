@@ -22,10 +22,11 @@ use render::formula;
 use views::notes_view::{self, NotesView};
 use views::problems_view::{self, ProblemsView};
 
-/// Smallest terminal the main screen fits in.
-const MAIN_MIN_COLS: u16 = 80;
+/// Smallest terminal the main screen fits in; below 80 columns it shows
+/// one pane at a time.
+const MAIN_MIN_COLS: u16 = 40;
 /// Fewest rows the main screen fits in; see `MAIN_MIN_COLS`.
-const MAIN_MIN_ROWS: u16 = 14;
+const MAIN_MIN_ROWS: u16 = 8;
 /// Smallest terminal the problem form and the filter popup fit in. Below
 /// it they say the terminal is too small, even where the screen under
 /// them still fits. Their layouts assume at least this size.

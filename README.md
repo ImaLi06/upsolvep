@@ -52,7 +52,8 @@ practice next.
 
 ## Requirements
 
-- A terminal of at least **80×14**.
+- A terminal of at least **40×8**; the problem form and the filter need
+  **80×14**. Below 80 columns the screens show one pane at a time.
 - Optional: a [Nerd Font](https://www.nerdfonts.com/) for the category icons.
   Without it the icons show as blanks or boxes; everything else works.
 - To build: **Rust** (install it with [rustup](https://rustup.rs/)) and a C

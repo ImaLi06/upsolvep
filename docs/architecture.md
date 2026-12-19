@@ -476,18 +476,21 @@ the UI.
   `SOLVED_MARK`, `RULE_H`, ...) and the widths several views share
   (`ICON_COLS`, `LABEL_COLS`) live in `theme.rs`; the box padding is
   `frame::BOX_PADDING`. Views use these names, never the literals.
-- **Minimum size:** 80×14 for the problems screen (`ui::MAIN_MIN_COLS` /
+- **Minimum size:** 40×8 for the problems screen (`ui::MAIN_MIN_COLS` /
   `MAIN_MIN_ROWS`), 80×14 for the problem form and filter popup
   (`ui::POPUP_MIN`), 40×8 for the notes screen, 40×10 for the note editor.
-  The problems screen shows its notes panel from 20 rows; below that the
-  details need all the height, and `n` opens the notes in the popup
-  directly. Smaller terminals get a message instead of the screen; the
+  The problems screen shows its notes panel from 20 rows and 80 columns;
+  below that the details need all the height (or are not shown), and `n`
+  opens the notes in the popup directly. If the panel had the focus, it
+  goes back to the list. Smaller terminals get a message instead of the screen; the
   problem form and filter popup clear the screen and show the same message
   (`frame::draw_too_small`). The small popups are still drawn, shrunk to the
   screen.
 - **Narrow terminals:** from 80 columns the notes list and the selected note
   are side by side; below that (a tmux split) they take the whole screen in
-  turn.
+  turn. The problems screen shows only the list below 80 columns, and a
+  list narrower than 46 columns inside its border drops the topic column
+  (`TOPIC_LIST_COLS`) so the names keep their room.
 - **Reading a note:** on the notes screen Enter goes into the selected note:
   j/k then scroll it instead of moving between notes, and Esc or `q` goes
   back to the list. Side by side the note's border lights up; narrow, the

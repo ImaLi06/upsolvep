@@ -2,9 +2,13 @@
 //! its notes and the key bar.
 //!
 //! The notes panel sits under the details when the terminal has at least
-//! `NOTES_MIN_ROWS` rows. `n` moves the focus into it (j/k choose a note,
+//! `NOTES_MIN_ROWS` rows and `SPLIT_COLS` columns. `n` moves the focus into it (j/k choose a note,
 //! Enter reads it in a popup, Esc goes back); with the panel hidden, `n`
 //! opens the notes directly.
+//!
+//! From `SPLIT_COLS` columns the list and the details are side by side.
+//! Below that (a tmux split) only the list is shown, and a narrow list
+//! drops its topic column.
 //!
 //! `t` hides the topics in the list and the details, so they do not give
 //! away how to solve a problem; they show again on the next start.
@@ -33,7 +37,7 @@ use crate::ui::theme::{
 };
 use crate::ui::views::help::{self, Page};
 use crate::ui::views::{filter_view, note_popup, popup, problem_form};
-use crate::ui::widgets::frame::BOX_PADDING;
+use crate::ui::widgets::frame::{BOX_PADDING, draw_too_small};
 use crate::ui::widgets::picker::{self, PickerItem};
 use crate::ui::widgets::{header, keybar};
 use crate::ui::{MAIN_MIN_COLS, MAIN_MIN_ROWS, Outcome, Screen};
@@ -42,6 +46,12 @@ use keys::{LIST_KEYS, ListAction, PANEL_KEYS, PanelAction};
 const PLATFORM_COLS: usize = 11;
 /// Widest the topic column gets; it takes a third of the list up to this.
 const TOPIC_MAX_COLS: usize = 24;
+/// The topic column is shown in a list at least this wide (inside its
+/// border): the list's width side by side at 80 columns. Narrower, the
+/// names need the room more.
+const TOPIC_LIST_COLS: usize = 46;
+/// From this width the list and the details are shown side by side.
+const SPLIT_COLS: u16 = 80;
 /// Share of the width the problem list takes next to the details.
 const LIST_PERCENT: u16 = 60;
 /// The notes panel is shown from this many terminal rows; below, the
@@ -97,6 +107,8 @@ pub struct ProblemsView {
     notes: ListState,
     /// The last frame showed the notes panel.
     notes_panel: bool,
+    /// The last frame was narrower than `SPLIT_COLS`: one pane at a time.
+    narrow: bool,
     /// The topics are left out of the list and the details.
     topics_hidden: bool,
 }
@@ -105,11 +117,15 @@ impl ProblemsView {
     /// Draw the problems screen, or a "too small" message below its
     /// minimum size.
     pub fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
-        let area = frame.area();
-        if area.width < MAIN_MIN_COLS || area.height < MAIN_MIN_ROWS {
-            let msg = format!("Terminal too small (min {MAIN_MIN_COLS}x{MAIN_MIN_ROWS})");
-            frame.render_widget(Line::styled(msg, fg(RED)), area);
+        if draw_too_small(frame, (MAIN_MIN_COLS, MAIN_MIN_ROWS)) {
             return;
+        }
+        let area = frame.area();
+        self.narrow = area.width < SPLIT_COLS;
+        // Without the panel, `n` opens the notes in a popup.
+        self.notes_panel = !self.narrow && area.height >= NOTES_MIN_ROWS;
+        if !self.notes_panel {
+            self.focus = Focus::List; // the panel it had is gone (resized)
         }
 
         let [header, body, bar] = Layout::vertical([
@@ -118,13 +134,17 @@ impl ProblemsView {
             Constraint::Length(1),
         ])
         .areas(area);
+        draw_header(frame, header, app);
+        self.draw_keybar(frame, bar, app, message);
+        if self.narrow {
+            self.draw_list(frame, body, app);
+            return;
+        }
+
         let [list, right] =
             Layout::horizontal([Constraint::Percentage(LIST_PERCENT), Constraint::Fill(1)])
                 .areas(body);
-
-        draw_header(frame, header, app);
         self.draw_list(frame, list, app);
-        self.notes_panel = area.height >= NOTES_MIN_ROWS;
         if self.notes_panel {
             let [details, notes] =
                 Layout::vertical([Constraint::Fill(1), Constraint::Length(NOTES_ROWS)])
@@ -134,7 +154,6 @@ impl ProblemsView {
         } else {
             draw_details(frame, right, app, self.topics_hidden);
         }
-        self.draw_keybar(frame, bar, app, message);
     }
 
     /// The notes of the selected problem. Focused: accent border and the
@@ -206,19 +225,28 @@ impl ProblemsView {
 
         // Columns: cursor mark (1) | " ✓" | name | platform | topics, one
         // space between the last four. Hidden topics keep their column,
-        // empty, so the name and platform do not move when `t` is pressed.
+        // empty, so the name and platform do not move when `t` is pressed;
+        // a narrow list has no topic column at all.
         let w = usize::from(inner.width);
-        let topic_cols = (w / 3).min(TOPIC_MAX_COLS);
+        let topic_cols = if w >= TOPIC_LIST_COLS {
+            (w / 3).min(TOPIC_MAX_COLS)
+        } else {
+            0
+        };
+        let has_topics = topic_cols > 0;
         // One width for both marks: theme tests keep them one column each.
         let mark_cols = 1 + width(SOLVED_MARK); // " ✓"
+        let spaces = if has_topics { 3 } else { 2 };
         let name_cols =
-            w.saturating_sub(width(CURSOR) + mark_cols + PLATFORM_COLS + topic_cols + 3);
-        let widths = [
+            w.saturating_sub(width(CURSOR) + mark_cols + PLATFORM_COLS + topic_cols + spaces);
+        let mut widths = vec![
             Constraint::Length(mark_cols as u16),
             Constraint::Length(name_cols as u16),
             Constraint::Length(PLATFORM_COLS as u16),
-            Constraint::Length(topic_cols as u16),
         ];
+        if has_topics {
+            widths.push(Constraint::Length(topic_cols as u16));
+        }
 
         let rows = app.problems.iter().enumerate().map(|(i, p)| {
             let selected = i == app.cursor;
@@ -232,12 +260,15 @@ impl ProblemsView {
                 name_style = name_style.add_modifier(Modifier::BOLD);
             }
             let name = Cell::from(fit(&p.fields.name, name_cols)).style(name_style);
-            let topics = if self.topics_hidden {
-                Cell::default()
-            } else {
-                topics_cell(app, p, topic_cols)
-            };
-            Row::new([mark, name, platform_cell(app, p), topics])
+            let mut cells = vec![mark, name, platform_cell(app, p)];
+            if has_topics {
+                cells.push(if self.topics_hidden {
+                    Cell::default()
+                } else {
+                    topics_cell(app, p, topic_cols)
+                });
+            }
+            Row::new(cells)
         });
 
         let table = Table::new(rows, widths)
