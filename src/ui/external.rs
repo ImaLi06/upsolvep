@@ -17,7 +17,7 @@ use ratatui::crossterm::terminal::{
 };
 use ratatui::layout::Rect;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::ui::render::formula;
 
 /// Why an edit did not come back.
@@ -35,6 +35,12 @@ pub enum Failure {
 /// Edit `text` in the user's editor. `Ok(Ok(text))`: the edited text;
 /// `Ok(Err(failure))`: no text came back (see `Failure`). `Err` only if the
 /// terminal could not be handed over or taken back.
+///
+/// # Errors
+///
+/// `EditKept` if the terminal cannot be taken back: the edit, or the text
+/// as it was if no edit came back, stays in a file. `Io` if the terminal
+/// cannot be handed over, or no file can be written to keep the text in.
 pub fn edit(
     terminal: &mut DefaultTerminal,
     text: &str,
@@ -62,12 +68,17 @@ pub fn edit(
         },
     ])?;
 
+    // The edit's file stays until the terminal is back, in case it is not.
     let result = edit_file(&command, text);
+    let taken_back = take_back(terminal);
+    finish(text, result, taken_back)
+}
 
-    // And take it back. The editor drew over everything: clear the screen
-    // and forget the last frame, so the next one is drawn whole. (Not
-    // `terminal.clear()`: it asks the terminal where the cursor is, and
-    // fails if no answer comes in time.)
+/// Take the terminal back from the editor. The editor drew over
+/// everything: clear the screen and forget the last frame, so the next one
+/// is drawn whole. (Not `terminal.clear()`: it asks the terminal where the
+/// cursor is, and fails if no answer comes in time.)
+fn take_back(terminal: &mut DefaultTerminal) -> io::Result<()> {
     enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen)?;
     terminal.hide_cursor()?;
@@ -75,7 +86,36 @@ pub fn edit(
     terminal.resize(Rect::new(0, 0, size.width, size.height))?;
     // The images sent before may be gone: send them again when shown.
     formula::forget();
-    Ok(result)
+    Ok(())
+}
+
+/// What `edit` of `text` returns, once `taken_back` says whether the
+/// terminal is back. If it is not, the app exits and the unsaved body would
+/// be lost, so it is kept in a file and the error names it.
+fn finish(
+    text: &str,
+    result: std::result::Result<Edited, Failure>,
+    taken_back: io::Result<()>,
+) -> Result<std::result::Result<String, Failure>> {
+    let Err(source) = taken_back else {
+        // Back: the file is removed as `Edited` is dropped.
+        return Ok(result.map(|edited| edited.text));
+    };
+    let path = match result {
+        Ok(edited) => edited.file.keep(),
+        // Its reason is left out: the exit message stays one line, and the
+        // file itself shows what the editor left.
+        Err(Failure::Kept { path, .. }) => path,
+        // No edit came back, but the body may hold unsaved changes: keep
+        // it as it was before the editor.
+        Err(Failure::Message(_)) => match TempFile::with_text(text) {
+            Ok(temp) => temp.keep(),
+            // Fallback: no file to keep it in; the terminal error still says
+            // why the app stopped.
+            Err(_) => return Err(Error::Io(source)),
+        },
+    };
+    Err(Error::EditKept { path, source })
 }
 
 /// A terminal operation, run at most once.
@@ -171,18 +211,21 @@ fn split_words(command: &str) -> Vec<String> {
     words
 }
 
+/// The text the editor saved, and the file it is in: removed when this is
+/// dropped, unless the file is kept.
+#[derive(Debug)]
+struct Edited {
+    text: String,
+    file: TempFile,
+}
+
 /// Write `text` to a temporary file, run `command` on it and read it back.
-fn edit_file(command: &[String], text: &str) -> std::result::Result<String, Failure> {
+fn edit_file(command: &[String], text: &str) -> std::result::Result<Edited, Failure> {
     let (program, args) = command
         .split_first()
         .ok_or_else(|| Failure::Message("No editor: set $EDITOR".to_string()))?;
-    let (temp, mut file) = TempFile::create()
-        .map_err(|e| Failure::Message(format!("Cannot create a temporary file: {e}")))?;
-    // Ending with a newline, as editors save text files.
-    file.write_all(format!("{text}\n").as_bytes())
-        .and_then(|()| file.sync_all())
-        .map_err(|e| Failure::Message(format!("Cannot write the temporary file: {e}")))?;
-    drop(file);
+    let temp = TempFile::with_text(text)
+        .map_err(|e| Failure::Message(format!("Cannot write a temporary file: {e}")))?;
 
     let status = Command::new(program)
         .args(args)
@@ -221,8 +264,11 @@ fn edit_file(command: &[String], text: &str) -> std::result::Result<String, Fail
             });
         }
     };
-    // Remove the final newline added above (or by the editor).
-    Ok(without_final_newline(&edited).to_string())
+    Ok(Edited {
+        // Remove the final newline added above (or by the editor).
+        text: without_final_newline(&edited).to_string(),
+        file: temp,
+    })
 }
 
 /// `text` without one final `\r\n` or `\n`, if it ends in one.
@@ -233,6 +279,7 @@ fn without_final_newline(text: &str) -> &str {
 }
 
 /// A temporary file, removed when this is dropped unless it is kept.
+#[derive(Debug)]
 struct TempFile {
     path: PathBuf,
 }
@@ -261,6 +308,15 @@ impl TempFile {
             }
         }
         Err(io::Error::other("no free temporary file name"))
+    }
+
+    /// A new temporary file holding `text`, ending with a newline as
+    /// editors save text files.
+    fn with_text(text: &str) -> io::Result<TempFile> {
+        let (temp, mut file) = TempFile::create()?;
+        file.write_all(format!("{text}\n").as_bytes())?;
+        file.sync_all()?;
+        Ok(temp)
     }
 
     /// Leave the file in place and return its path, so it survives the drop.
@@ -453,15 +509,15 @@ mod tests {
     #[test]
     fn edited_text_comes_back() {
         // Saved without changes: exactly the same text.
-        assert_eq!(edit_file(&sh("true"), "a\n\nb").unwrap(), "a\n\nb");
+        assert_eq!(edit_file(&sh("true"), "a\n\nb").unwrap().text, "a\n\nb");
         // A line added, the way an editor saves it (with a final newline).
         assert_eq!(
-            edit_file(&sh(r#"echo more >> "$0""#), "a").unwrap(),
+            edit_file(&sh(r#"echo more >> "$0""#), "a").unwrap().text,
             "a\nmore"
         );
         // Replaced, without a final newline.
         assert_eq!(
-            edit_file(&sh(r#"printf new > "$0""#), "old").unwrap(),
+            edit_file(&sh(r#"printf new > "$0""#), "old").unwrap().text,
             "new"
         );
     }
@@ -471,11 +527,76 @@ mod tests {
     fn the_file_is_private_and_removed() {
         // The "editor" writes the file's path and permissions into it.
         let script = r#"printf '%s %s' "$0" "$(ls -l "$0" | cut -c1-10)" > "$0""#;
-        let out = edit_file(&sh(script), "secret").unwrap();
-        let (path, mode) = out.split_once(' ').unwrap();
-        assert!(path.ends_with(".md"));
+        let edited = edit_file(&sh(script), "secret").unwrap();
+        let (path, mode) = edited.text.split_once(' ').unwrap();
+        let path = PathBuf::from(path);
+        assert!(path.extension().is_some_and(|e| e == "md"));
         assert_eq!(mode, "-rw-------");
-        assert!(!std::path::Path::new(path).exists(), "removed afterwards");
+        assert!(path.exists(), "there until the terminal is back");
+        drop(edited);
+        assert!(!path.exists(), "removed afterwards");
+    }
+
+    /// A finished edit, the way `edit_file` returns it.
+    fn edited(text: &str) -> Edited {
+        let (file, mut handle) = TempFile::create().unwrap();
+        handle.write_all(text.as_bytes()).unwrap();
+        Edited {
+            text: text.to_string(),
+            file,
+        }
+    }
+
+    fn lost_terminal() -> io::Result<()> {
+        Err(io::Error::other("no tty"))
+    }
+
+    #[test]
+    fn terminal_back_removes_the_file() {
+        let edit = edited("text");
+        let path = edit.file.path.clone();
+        assert_eq!(
+            finish("old", Ok(edit), Ok(())).unwrap(),
+            Ok("text".to_string())
+        );
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn terminal_lost_after_an_edit_keeps_the_file() {
+        let err = finish("old", Ok(edited("my note")), lost_terminal()).unwrap_err();
+        let Error::EditKept { path, source } = &err else {
+            panic!("not kept: {err:?}");
+        };
+        assert_eq!(source.to_string(), "no tty");
+        assert_eq!(fs::read_to_string(path).unwrap(), "my note");
+        assert!(err.to_string().ends_with(&path.display().to_string()));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn terminal_lost_after_a_kept_edit_names_its_file() {
+        let kept = Failure::Kept {
+            path: PathBuf::from("/tmp/kept.md"),
+            reason: "not valid UTF-8".to_string(),
+        };
+        let err = finish("old", Err(kept), lost_terminal()).unwrap_err();
+        assert!(
+            matches!(&err, Error::EditKept { path, .. } if path == &PathBuf::from("/tmp/kept.md")),
+            "{err:?}"
+        );
+    }
+
+    #[test]
+    fn terminal_lost_with_no_edit_keeps_the_text_as_it_was() {
+        // The body may hold unsaved changes made in the app.
+        let failure = Failure::Message("vi failed".to_string());
+        let err = finish("unsaved body", Err(failure), lost_terminal()).unwrap_err();
+        let Error::EditKept { path, .. } = &err else {
+            panic!("not kept: {err:?}");
+        };
+        assert_eq!(fs::read_to_string(path).unwrap(), "unsaved body\n");
+        fs::remove_file(path).unwrap();
     }
 
     #[cfg(unix)]

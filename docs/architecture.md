@@ -385,7 +385,11 @@ the UI.
   formula images are forgotten too (`formula::forget`), since the terminal
   may have dropped them, and sent again when shown. The
   final newline editors add is removed; an editor that fails or cannot run
-  leaves the body as it was and says so in the key bar.
+  leaves the body as it was and says so in the key bar. The temporary file
+  stays until the terminal is back: if it cannot be taken back, the app
+  exits with `Error::EditKept`, which keeps the file (or, if no edit came
+  back, writes the body as it was to a new one) and names it, so `main`
+  prints where the note text is.
 - **Input:** `read_key()` blocks for the next event and returns only key
   presses; anything else (a resize) returns `None` and the loop just draws
   again.

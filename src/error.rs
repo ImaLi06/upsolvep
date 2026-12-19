@@ -22,6 +22,19 @@ pub enum Error {
         #[source]
         source: Box<Error>,
     },
+    /// The terminal cannot be taken back after the user's editor, so the
+    /// app exits; the note's text (edited or not) is kept in the file at
+    /// `path`.
+    #[error(
+        "cannot take the terminal back after the editor ({source}); \
+         the note text is kept in {}",
+        path.display()
+    )]
+    EditKept {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
     /// The user's data directory is unknown (e.g. `$HOME` is not set).
     #[error("cannot find the data directory (is $HOME set?)")]
     NoDataDir,
@@ -173,6 +186,20 @@ mod tests {
         for e in [Error::NoDataDir, not_found, Error::DefaultFilter] {
             assert!(e.source().is_none(), "{e}");
         }
+    }
+
+    #[test]
+    fn edit_kept_names_the_file_and_keeps_its_source() {
+        let err = Error::EditKept {
+            path: PathBuf::from("/tmp/upsolvep-note-1-2-0.md"),
+            source: std::io::Error::other("no tty"),
+        };
+        assert_eq!(
+            err.to_string(),
+            "cannot take the terminal back after the editor (no tty); \
+             the note text is kept in /tmp/upsolvep-note-1-2-0.md"
+        );
+        assert_eq!(err.source().unwrap().to_string(), "no tty");
     }
 
     #[test]
