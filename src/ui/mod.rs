@@ -27,10 +27,11 @@ use views::problems_view::{self, ProblemsView};
 const MAIN_MIN_COLS: u16 = 40;
 /// Fewest rows the main screen fits in; see `MAIN_MIN_COLS`.
 const MAIN_MIN_ROWS: u16 = 8;
-/// Smallest terminal the problem form and the filter popup fit in. Below
-/// it they say the terminal is too small, even where the screen under
-/// them still fits. Their layouts assume at least this size.
-const POPUP_MIN: (u16, u16) = (80, 14);
+/// Smallest terminal the problem form and the filter popup fit in, a
+/// 60-column tmux split included. Below it they say the terminal is too
+/// small, even where the screen under them still fits. Their layouts
+/// assume at least this size.
+const POPUP_MIN: (u16, u16) = (60, 14);
 
 /// Take over the terminal, run until the user quits, and give the terminal
 /// back as it was, even on error or panic.

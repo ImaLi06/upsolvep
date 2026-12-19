@@ -73,6 +73,16 @@ pub fn hints(pairs: &[(&'static str, &'static str, Color)]) -> Line<'static> {
     Line::from(spans)
 }
 
+/// `hints` cut to `cols` columns: hints before the last are dropped from
+/// the end until the rest fits, so the last one (the way out) stays.
+pub fn fit_hints(pairs: &[(&'static str, &'static str, Color)], cols: usize) -> Line<'static> {
+    let mut kept = pairs.to_vec();
+    while kept.len() > 1 && hints(&kept).width() > cols {
+        kept.remove(kept.len() - 2);
+    }
+    hints(&kept)
+}
+
 #[cfg(test)]
 mod tests {
     use ratatui::Terminal;
@@ -120,6 +130,24 @@ mod tests {
         let (lines, said) = screen(40, 8);
         assert!(!said);
         assert!(lines.iter().all(|l| *l == "#".repeat(40)));
+    }
+
+    #[test]
+    fn fit_hints_keeps_the_last_hint() {
+        let pairs = [
+            ("a", "one", RED),
+            ("b", "two", RED),
+            ("c", "three", RED),
+            ("esc", "close", RED),
+        ];
+        let text = |cols| fit_hints(&pairs, cols).to_string();
+        assert_eq!(text(100), "a one   b two   c three   esc close");
+        assert_eq!(text(30), "a one   b two   esc close");
+        assert_eq!(
+            text(10),
+            "esc close",
+            "the last one even if it does not fit"
+        );
     }
 
     #[test]

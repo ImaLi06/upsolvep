@@ -477,7 +477,7 @@ the UI.
   (`ICON_COLS`, `LABEL_COLS`) live in `theme.rs`; the box padding is
   `frame::BOX_PADDING`. Views use these names, never the literals.
 - **Minimum size:** 40×8 for the problems screen (`ui::MAIN_MIN_COLS` /
-  `MAIN_MIN_ROWS`), 80×14 for the problem form and filter popup
+  `MAIN_MIN_ROWS`), 60×14 for the problem form and filter popup
   (`ui::POPUP_MIN`), 40×8 for the notes screen, 40×10 for the note editor.
   The problems screen shows its notes panel under the details from 20
   rows, also when the details take a narrow screen; below that the details
@@ -486,7 +486,10 @@ the UI.
   details (narrow). Smaller terminals get a message instead of the screen; the
   problem form and filter popup clear the screen and show the same message
   (`frame::draw_too_small`). The small popups are still drawn, shrunk to the
-  screen.
+  screen. A popup's hints that do not fit drop from the end, keeping the
+  last one, the way out (`frame::fit_hints`; the filter popup below
+  about 74 columns). The keys dropped there still work; that they are not
+  shown is accepted.
 - **Narrow terminals:** from 80 columns the notes list and the selected note
   are side by side; below that (a tmux split) they take the whole screen in
   turn. The problems screen does the same: below 80 columns it shows the

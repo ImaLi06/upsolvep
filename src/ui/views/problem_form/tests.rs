@@ -465,6 +465,29 @@ fn says_too_small_below_its_minimum() {
 }
 
 #[test]
+fn fits_its_minimum_size() {
+    let app = app();
+    let mut message = Message::default();
+    message.error("Some error".into());
+    let mut form = ProblemForm::new(&app, None);
+    form.field = Field::Platform;
+    let (cols, rows) = POPUP_MIN;
+    let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+    terminal.draw(|f| form.draw(f, &app, &message)).unwrap();
+    let buf = terminal.backend().buffer();
+    let text: Vec<String> = (0..rows)
+        .map(|y| (0..cols).map(|x| buf[(x, y)].symbol()).collect())
+        .collect();
+    let text = text.join("\n");
+    println!("{text}");
+    assert!(text.contains("╭─ New problem "));
+    assert!(text.contains("› Platform  ‹ AOJ ›") && text.contains("(←/→)"));
+    assert!(text.contains("  Status    ○ unsolved"));
+    assert!(text.contains("Some error"));
+    assert!(text.contains("tab next   enter pick   ^s save   esc close"));
+}
+
+#[test]
 fn draws_fields_hints_and_message() {
     let app = app();
     let mut message = Message::default();

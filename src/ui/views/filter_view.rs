@@ -22,7 +22,7 @@ use crate::ui::theme::{
 };
 use crate::ui::views::popup;
 use crate::ui::views::problems_view::{ProblemsView, status_name};
-use crate::ui::widgets::frame::{draw_too_small, hints, popup_frame};
+use crate::ui::widgets::frame::{draw_too_small, fit_hints, popup_frame};
 use crate::ui::{POPUP_MIN, is_cancel, read_key};
 
 /// Widest the filter popup gets; on smaller screens it leaves a margin.
@@ -323,7 +323,9 @@ impl FilterView {
             frame,
             x + left_w + 3,
             list_y - 1,
-            HEADING_COLS,
+            // Kept inside the column: the line's style fills its whole area,
+            // and on a narrow screen 20 columns reach past the border.
+            HEADING_COLS.min(w - left_w - 4),
             Line::styled("Saved filters", bold(DIM)),
         );
         for r in list_y - 1..list_y + list_rows {
@@ -340,22 +342,26 @@ impl FilterView {
             ("esc", "close", ACCENT)
         };
         let keys = if self.right {
-            hints(&[
+            vec![
                 ("enter", "activate", ACCENT),
                 ("n", "save as", ACCENT),
                 ("x", "delete", ACCENT),
                 ("tab", "topics", ACCENT),
                 esc,
-            ])
+            ]
         } else {
-            hints(&[
+            vec![
                 ("space", "tick", ACCENT),
                 ("s", "status", ACCENT),
                 ("tab", "saved", ACCENT),
                 ("n", "save as", ACCENT),
                 esc,
-            ])
+            ]
         };
+        // Narrow, the last hints before esc go first; esc always stays.
+        // Below about 74 columns some keys are then not shown (accepted:
+        // they still work, and the full row returns on a wider screen).
+        let keys = fit_hints(&keys, usize::from(w - 6));
         put(frame, x + 3, hint_y, w - 6, keys);
         if let Some(kind) = message.kind() {
             let msg = fit(message.text(), usize::from(w - 6));

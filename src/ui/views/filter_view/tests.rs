@@ -336,6 +336,58 @@ fn says_too_small_below_its_minimum() {
 }
 
 #[test]
+fn keeps_esc_in_the_hints_at_its_minimum_width() {
+    let message = Message::default();
+    let app = app();
+    let mut fv = FilterView::new(&app);
+    let (cols, rows) = POPUP_MIN;
+    let text_of = |fv: &mut FilterView| {
+        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+        terminal.draw(|f| fv.draw(f, &app, &message)).unwrap();
+        let buf = terminal.backend().buffer();
+        let lines: Vec<String> = (0..rows)
+            .map(|y| (0..cols).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        println!("{}", lines.join("\n"));
+        lines.join("\n")
+    };
+
+    let text = text_of(&mut fv);
+    assert!(text.contains("Topics") && text.contains("Saved filters"));
+    assert!(text.contains("space tick") && text.contains("esc close"));
+    fv.right = true;
+    let text = text_of(&mut fv);
+    assert!(text.contains("enter activate") && text.contains("esc close"));
+}
+
+#[test]
+fn the_saved_filters_heading_stays_inside_the_popup() {
+    let message = Message::default();
+    let app = app();
+    let mut fv = FilterView::new(&app);
+    let (cols, rows) = POPUP_MIN;
+    let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+    terminal.draw(|f| fv.draw(f, &app, &message)).unwrap();
+    let buf = terminal.backend().buffer();
+    let y = (0..rows)
+        .find(|&y| {
+            let row: String = (0..cols).map(|x| buf[(x, y)].symbol()).collect();
+            row.contains("Saved filters")
+        })
+        .unwrap();
+    let border = (0..cols)
+        .rev()
+        .find(|&x| buf[(x, y)].symbol() == "│")
+        .unwrap();
+    // The border keeps its own style, and the screen beside it none.
+    assert_eq!(buf[(border, y)].style(), buf[(border, y + 1)].style());
+    assert_eq!(
+        buf[(border + 1, y)].style(),
+        buf[(border + 1, y + 1)].style()
+    );
+}
+
+#[test]
 fn draws_status_tree_and_saved_filters() {
     let message = Message::default();
     let app = app();
