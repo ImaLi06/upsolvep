@@ -524,10 +524,11 @@ over a background (a note can be long).
   changes in the app until the user saves / closes. If the filter popup
   cannot store its edits on close, it stays open with them and the error;
   Esc again (the hint says "esc discard") closes without them.
-- **Unsaved changes:** the note editor compares its fields with the note it
-  opened. Esc or Ctrl-C with changes asks (`popup::unsaved`): `y` save, `n`
-  discard, any other key keeps editing. This also gives a way to save where
-  Ctrl-S never reaches the app (some multiplexers take it).
+- **Unsaved changes:** the note editor and the problem form compare their
+  fields with what they opened. Esc or Ctrl-C with changes asks
+  (`popup::unsaved`): `y` save, `n` discard, any other key keeps editing.
+  This also gives a way to save where Ctrl-S never reaches the app (some
+  multiplexers take it).
 
 ### Screens and widgets
 
@@ -558,7 +559,7 @@ over a background (a note can be long).
 | Reading a note | `j/k` `↑↓` scroll, `PgUp/PgDn`/`space` page, `g/G` `Home/End` top / bottom, `e` edit, `d` delete, `Esc`/`q`/`h`/`←` back to the list |
 | Note editor  | Fields in order: Title, Topics, Problems, body. Title: `Enter`/`Tab`/`↓` next. Topics / Problems: `Enter` open the picker, `Tab`/`↓` next, `Shift-Tab`/`↑` previous. Body: `Shift-Tab`, or `↑` on the first line, back to Problems; `Tab` indents; the rest is `ratatui-textarea`'s editing (arrows, `Home/End`, `Ctrl-U`/`Ctrl-R` undo / redo, ...). Everywhere: `F2` show / hide the preview, `Ctrl-E` edit the body in `$EDITOR` (here Ctrl-E is not "end of line": End is), `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved). Narrow preview shown: `j/k` `↑↓` `PgUp/PgDn` `g/G` scroll it |
 | Unsaved      | `y` save, `n` discard, any other key keeps editing |
-| Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
+| Problem form | `Tab`/`↓` next field, `Shift-Tab`/`↑` previous, `Enter` next field (text) or open picker, `h/l` `←/→` platform, `space`/`Enter` status, `Ctrl-S` save, `Esc`/`Ctrl-C` close (asks if unsaved) |
 | Contest form | `Tab`/`↓`/`Enter` next field, `Shift-Tab`/`↑` previous, `Enter` on the last field or `Ctrl-S` save, `Esc`/`Ctrl-C` cancel |
 | Filter popup | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Tab` `h/l` `←/→` switch column, `space` tick, `s` status, `n` save as, `Enter` activate, `x` delete, `Esc`/`Ctrl-C`/`q`/`f` close and store (if that fails: stay open, again to discard) |
 | Pickers      | `j/k` `↑↓` `g/G` `PgUp/PgDn` move, `Enter` choose / accept, `space` tick (multi), `/` search, `Esc` clear the search or cancel, `Ctrl-C`/`q` cancel |

@@ -3,7 +3,9 @@
 //!
 //! Fields: Name, URL (text), Platform (←/→ or Enter), Contest (Enter: pick
 //! one, none, or create a new one), Topics (Enter: tick several), Status
-//! (space). Tab / ↑↓ move between fields, Ctrl-S saves, Esc cancels.
+//! (space). Tab / ↑↓ move between fields, Ctrl-S saves. Esc closes; with
+//! unsaved changes it first asks whether to save them, so the form also
+//! works where Ctrl-S never arrives (some terminal multiplexers take it).
 
 use std::ops::RangeInclusive;
 
@@ -21,6 +23,7 @@ use crate::ui::render::text::fit;
 use crate::ui::theme::{
     ACCENT, DIM, GREEN, RED, SOLVED_MARK, UNSOLVED_MARK, bold, fg, message_style,
 };
+use crate::ui::views::popup::{self, Unsaved};
 use crate::ui::views::problems_view::{ProblemsView, platform_style};
 use crate::ui::widgets::frame::{hints, popup_box};
 use crate::ui::widgets::picker::{self, PickerItem};
@@ -93,6 +96,8 @@ enum Step {
     },
     /// Open a picker: it needs the terminal, so the loop does it.
     Pick(Pick),
+    /// Closing with unsaved changes: ask first.
+    AskUnsaved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,6 +147,22 @@ pub fn run(
             Step::Stay => {}
             Step::Close { saved } => return Ok(saved),
             Step::Pick(what) => form.pick(terminal, view, app, message, what)?,
+            Step::AskUnsaved => {
+                let background = |f: &mut Frame| {
+                    view.draw(f, app, message);
+                    form.draw(f, app, message);
+                };
+                match popup::unsaved(terminal, background)? {
+                    Unsaved::Save => {
+                        if form.save(app, message) {
+                            return Ok(true);
+                        }
+                        // Not saved (empty name...): the message says why.
+                    }
+                    Unsaved::Discard => return Ok(false),
+                    Unsaved::Keep => {}
+                }
+            }
         }
     }
 }
@@ -149,7 +170,10 @@ pub fn run(
 struct ProblemForm {
     /// The problem being edited; `None` for a new one.
     id: Option<Id<Problem>>,
-    /// The edited copy.
+    /// The fields as they were opened, compared with the edited ones to find
+    /// changes.
+    original: ProblemFields,
+    /// The edited copy. Name and URL live in their inputs until saved.
     p: ProblemFields,
     name: TextInput,
     url: TextInput,
@@ -166,14 +190,29 @@ impl ProblemForm {
             id,
             name: TextInput::new(&p.name),
             url: TextInput::new(&p.url),
+            original: p.clone(),
             p,
             field: Field::Name,
         }
     }
 
+    /// The fields differ from how they were opened.
+    fn changed(&self) -> bool {
+        let edited = ProblemFields {
+            name: self.name.text(),
+            url: self.url.text(),
+            ..self.p.clone()
+        };
+        edited != self.original
+    }
+
     fn handle_key(&mut self, app: &mut App, message: &mut Message, key: KeyEvent) -> Step {
         if is_cancel(key) {
-            return Step::Close { saved: false };
+            return if self.changed() {
+                Step::AskUnsaved
+            } else {
+                Step::Close { saved: false }
+            };
         }
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         // Ctrl / Alt with Tab or an arrow: not a move (see `field_key`).
@@ -431,7 +470,7 @@ impl ProblemForm {
             ("tab", "next", ACCENT),
             ("enter", "pick", ACCENT),
             ("^s", "save", ACCENT),
-            ("esc", "cancel", ACCENT),
+            ("esc", "close", ACCENT),
         ]);
         frame.render_widget(keys, bottom(4));
     }

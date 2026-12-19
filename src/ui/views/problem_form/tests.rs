@@ -187,6 +187,74 @@ fn platform_cycles_and_pickers_are_requested() {
         form.handle_key(&mut app, &mut message, key(KeyCode::Char(' '))),
         Step::Pick(Pick::Topics)
     );
+}
+
+#[test]
+fn esc_without_changes_closes() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut form = ProblemForm::new(&app, None);
+    assert_eq!(
+        form.handle_key(&mut app, &mut message, key(KeyCode::Esc)),
+        Step::Close { saved: false }
+    );
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    assert_eq!(
+        form.handle_key(&mut app, &mut message, ctrl_c),
+        Step::Close { saved: false }
+    );
+}
+
+#[test]
+fn esc_with_changes_asks() {
+    let mut message = Message::default();
+    let mut app = app();
+    let platform = app.platforms[0].id;
+    app.save_problem(None, &ProblemFields::named("A", platform))
+        .unwrap()
+        .fresh();
+    let existing = app.selected().cloned();
+    assert!(existing.is_some(), "the changes are to a stored problem");
+    let esc = key(KeyCode::Esc);
+    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+
+    // One change per kind of field.
+    type Change = fn(&mut ProblemForm, &App);
+    let changes: [(&str, Change); 6] = [
+        ("name", |f, _| f.name = TextInput::new("B")),
+        ("url", |f, _| f.url = TextInput::new("https://x.y")),
+        ("platform", |f, app| f.cycle_platform(app, 1)),
+        ("status", |f, _| f.p.solved = true),
+        ("topics", |f, app| {
+            f.p.topic_ids.insert(app.topics[0].id);
+        }),
+        ("contest", |f, _| {
+            f.p.contest_id = Some(db::testing::unknown())
+        }),
+    ];
+    for (what, change) in changes {
+        let mut form = ProblemForm::new(&app, existing.clone());
+        change(&mut form, &app);
+        for k in [esc, ctrl_c] {
+            assert_eq!(
+                form.handle_key(&mut app, &mut message, k),
+                Step::AskUnsaved,
+                "{what}"
+            );
+        }
+    }
+    assert_eq!(app.problems[0].fields.name, "A", "nothing was saved");
+}
+
+#[test]
+fn text_typed_and_erased_is_not_a_change() {
+    let mut message = Message::default();
+    let mut app = app();
+    let mut form = ProblemForm::new(&app, None);
+    type_text(&mut form, &mut app, &mut message, "ab");
+    for _ in 0..2 {
+        form.handle_key(&mut app, &mut message, key(KeyCode::Backspace));
+    }
     assert_eq!(
         form.handle_key(&mut app, &mut message, key(KeyCode::Esc)),
         Step::Close { saved: false }
@@ -345,5 +413,5 @@ fn draws_fields_hints_and_message() {
     assert!(text.contains("(←/→)"));
     assert!(text.contains("  Status    ○ unsolved"));
     assert!(text.contains("Some error"));
-    assert!(text.contains("tab next   enter pick   ^s save   esc cancel"));
+    assert!(text.contains("tab next   enter pick   ^s save   esc close"));
 }
