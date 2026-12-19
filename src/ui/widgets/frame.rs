@@ -1,5 +1,6 @@
 //! The frame every popup is drawn in: a centred rounded box over the
-//! screen, and the key hints on its bottom row.
+//! screen, the key hints on its bottom row, and the message shown instead
+//! when the screen is too small.
 
 use ratatui::Frame;
 use ratatui::layout::Rect;
@@ -7,7 +8,7 @@ use ratatui::style::Color;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Padding};
 
-use crate::ui::theme::{DIM, bold, fg, rounded_box};
+use crate::ui::theme::{DIM, RED, bold, fg, rounded_box};
 
 /// Space between a box border and its content: two columns on each side,
 /// one row on top, none at the bottom (the key bar sits there).
@@ -44,6 +45,20 @@ pub fn popup_frame(
     inner
 }
 
+/// If the screen is smaller than `(min_cols, min_rows)`, blank it and say
+/// so. Returns whether it did; then the caller draws nothing else.
+pub fn draw_too_small(frame: &mut Frame, (min_cols, min_rows): (u16, u16)) -> bool {
+    let screen = frame.area();
+    if screen.width >= min_cols && screen.height >= min_rows {
+        return false;
+    }
+    // Cleared: a popup is drawn over a screen that may still fit.
+    frame.render_widget(Clear, screen);
+    let msg = format!("Terminal too small (min {min_cols}x{min_rows})");
+    frame.render_widget(Line::styled(msg, fg(RED)), screen);
+    true
+}
+
 /// "key label   key label" hints for the bottom row of a popup.
 pub fn hints(pairs: &[(&'static str, &'static str, Color)]) -> Line<'static> {
     let mut spans = Vec::new();
@@ -64,7 +79,48 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use super::*;
-    use crate::ui::theme::RED;
+
+    /// The rows of a `cols` x `rows` screen filled with "#", after
+    /// `draw_too_small`, and whether it said the screen is too small.
+    fn screen(cols: u16, rows: u16) -> (Vec<String>, bool) {
+        let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
+        let mut said = false;
+        terminal
+            .draw(|f| {
+                let filler = "#".repeat(usize::from(cols));
+                for y in 0..rows {
+                    let row = Rect::new(0, y, cols, 1);
+                    f.render_widget(Line::raw(filler.clone()), row);
+                }
+                said = draw_too_small(f, (40, 8));
+            })
+            .unwrap();
+        let buf = terminal.backend().buffer();
+        let lines = (0..rows)
+            .map(|y| (0..cols).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        (lines, said)
+    }
+
+    #[test]
+    fn too_small_clears_the_screen_and_says_so() {
+        let (lines, said) = screen(39, 8);
+        assert!(said);
+        assert_eq!(lines[0].trim_end(), "Terminal too small (min 40x8)");
+        let (lines, said) = screen(60, 7);
+        assert!(said);
+        assert!(
+            lines.iter().all(|l| !l.contains('#')),
+            "what was under it is gone"
+        );
+    }
+
+    #[test]
+    fn too_small_draws_nothing_at_the_minimum() {
+        let (lines, said) = screen(40, 8);
+        assert!(!said);
+        assert!(lines.iter().all(|l| *l == "#".repeat(40)));
+    }
 
     #[test]
     fn popup_fits_a_small_screen() {

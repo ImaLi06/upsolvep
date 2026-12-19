@@ -26,10 +26,10 @@ use crate::ui::theme::{
 };
 use crate::ui::views::popup::{self, Unsaved};
 use crate::ui::views::problems_view::{ProblemsView, platform_style};
-use crate::ui::widgets::frame::{hints, popup_box};
+use crate::ui::widgets::frame::{draw_too_small, hints, popup_box};
 use crate::ui::widgets::picker::{self, PickerItem};
 use crate::ui::widgets::text_input::TextInput;
-use crate::ui::{MAIN_MIN_COLS, MAIN_MIN_ROWS, is_cancel, read_key};
+use crate::ui::{POPUP_MIN, is_cancel, read_key};
 
 const FORM_WIDTH: u16 = 76;
 const FORM_HEIGHT: u16 = 14;
@@ -402,11 +402,10 @@ impl ProblemForm {
     }
 
     fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
-        let screen = frame.area();
-        if screen.width < MAIN_MIN_COLS || screen.height < MAIN_MIN_ROWS {
-            return; // the main screen already says "too small"
+        if draw_too_small(frame, POPUP_MIN) {
+            return;
         }
-        let width = (screen.width - 8).min(FORM_WIDTH);
+        let width = frame.area().width.saturating_sub(8).min(FORM_WIDTH);
         let title = if self.id.is_none() {
             "New problem"
         } else {
@@ -415,7 +414,8 @@ impl ProblemForm {
         let inner = popup_box(frame, FORM_HEIGHT, width, ACCENT, title);
 
         let value_x = inner.x + 12;
-        let value_cols = width - 27;
+        // The value, then the pick hint ("(←/→)") on its right.
+        let value_cols = width.saturating_sub(27);
         for (i, field) in Field::ALL.into_iter().enumerate() {
             let focused = field == self.field;
             let y = inner.y + i as u16;

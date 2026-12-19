@@ -323,6 +323,19 @@ fn render(fv: &mut FilterView, app: &App, message: &Message) -> String {
 }
 
 #[test]
+fn says_too_small_below_its_minimum() {
+    let app = app();
+    let message = Message::default();
+    let mut fv = FilterView::new(&app);
+    let (cols, rows) = POPUP_MIN;
+    let mut terminal = Terminal::new(TestBackend::new(cols, rows - 1)).unwrap();
+    terminal.draw(|f| fv.draw(f, &app, &message)).unwrap();
+    let buf = terminal.backend().buffer();
+    let first: String = (0..cols).map(|x| buf[(x, 0)].symbol()).collect();
+    assert!(first.starts_with(&format!("Terminal too small (min {cols}x{rows})")));
+}
+
+#[test]
 fn draws_status_tree_and_saved_filters() {
     let message = Message::default();
     let app = app();

@@ -22,12 +22,14 @@ use render::formula;
 use views::notes_view::{self, NotesView};
 use views::problems_view::{self, ProblemsView};
 
-/// Smallest terminal the main screen fits in. Popups opened from it
-/// (problem form, filter) draw nothing below it: the screen under them
-/// already says the terminal is too small.
+/// Smallest terminal the main screen fits in.
 const MAIN_MIN_COLS: u16 = 80;
 /// Fewest rows the main screen fits in; see `MAIN_MIN_COLS`.
 const MAIN_MIN_ROWS: u16 = 14;
+/// Smallest terminal the problem form and the filter popup fit in. Below
+/// it they say the terminal is too small, even where the screen under
+/// them still fits. Their layouts assume at least this size.
+const POPUP_MIN: (u16, u16) = (80, 14);
 
 /// Take over the terminal, run until the user quits, and give the terminal
 /// back as it was, even on error or panic.

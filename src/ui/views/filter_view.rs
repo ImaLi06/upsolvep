@@ -22,8 +22,8 @@ use crate::ui::theme::{
 };
 use crate::ui::views::popup;
 use crate::ui::views::problems_view::{ProblemsView, status_name};
-use crate::ui::widgets::frame::{hints, popup_frame};
-use crate::ui::{MAIN_MIN_COLS, MAIN_MIN_ROWS, is_cancel, read_key};
+use crate::ui::widgets::frame::{draw_too_small, hints, popup_frame};
+use crate::ui::{POPUP_MIN, is_cancel, read_key};
 
 /// Widest the filter popup gets; on smaller screens it leaves a margin.
 const MAX_COLS: u16 = 84;
@@ -282,12 +282,12 @@ impl FilterView {
     /* ---- Drawing --------------------------------------------------- */
 
     fn draw(&mut self, frame: &mut Frame, app: &App, message: &Message) {
-        let screen = frame.area();
-        if screen.width < MAIN_MIN_COLS || screen.height < MAIN_MIN_ROWS {
-            return; // the main screen already says "too small"
+        if draw_too_small(frame, POPUP_MIN) {
+            return;
         }
-        let w = (screen.width - 6).min(MAX_COLS);
-        let h = screen.height - 4;
+        let screen = frame.area();
+        let w = screen.width.saturating_sub(6).min(MAX_COLS);
+        let h = screen.height.saturating_sub(4);
         let title = format!("Filter: {}", app.filter.name);
         let inner = popup_frame(frame, h, w, ACCENT, &title, Padding::ZERO);
         // (x, y) is the popup's corner; everything below is placed from it.

@@ -452,6 +452,19 @@ fn edit_form_says_edit() {
 }
 
 #[test]
+fn says_too_small_below_its_minimum() {
+    let app = app();
+    let message = Message::default();
+    let mut form = ProblemForm::new(&app, None);
+    let (cols, rows) = POPUP_MIN;
+    let mut terminal = Terminal::new(TestBackend::new(cols - 1, rows)).unwrap();
+    terminal.draw(|f| form.draw(f, &app, &message)).unwrap();
+    let buf = terminal.backend().buffer();
+    let first: String = (0..cols - 1).map(|x| buf[(x, 0)].symbol()).collect();
+    assert!(first.starts_with(&format!("Terminal too small (min {cols}x{rows})")));
+}
+
+#[test]
 fn draws_fields_hints_and_message() {
     let app = app();
     let mut message = Message::default();
