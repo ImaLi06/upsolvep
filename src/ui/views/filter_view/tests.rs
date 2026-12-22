@@ -278,7 +278,11 @@ fn delete_of_the_active_filter_that_cannot_switch_keeps_everything() {
     assert_eq!(app.filter.name, "Mine", "still active");
     assert_eq!(fv.saved, 1, "the cursor stays");
     assert_eq!(fv.work.status, FilterStatus::Solved, "the edit is kept");
-    assert!(message.text().starts_with("Cannot delete the filter: "));
+    assert_eq!(
+        message.text(),
+        "Cannot delete the filter: the default filter cannot be loaded: \
+         the filter no longer exists"
+    );
 }
 
 #[test]

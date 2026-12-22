@@ -2,7 +2,7 @@
 
 use super::{App, Done};
 use crate::db;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::model::{Filter, Id, Problem, Selection};
 
 impl App {
@@ -92,16 +92,21 @@ impl App {
     ///
     /// - `Error::DefaultFilter` if `id` is the default filter.
     /// - `Error::NotFound` if no filter has id `id`.
-    /// - `Error::Db` if it is active and the default filter or its problems
-    ///   cannot be loaded (then it is not deleted), or for any other
-    ///   database failure.
+    /// - `Error::LoadDefault` if it is active and the default filter or its
+    ///   problems cannot be loaded (then it is not deleted).
+    /// - `Error::Db` for any other database failure.
     ///
     /// On error nothing changes.
     pub fn delete_saved_filter(&mut self, id: Id<Filter>) -> Result<Done> {
         // Load what replaces it before deleting: the active filter must
         // never be one that no longer exists.
         let replacement = if self.filter.id == id && !self.filter.is_default {
-            Some(self.load_filter(self.default_filter_id)?)
+            let default =
+                self.load_filter(self.default_filter_id)
+                    .map_err(|e| Error::LoadDefault {
+                        source: Box::new(e),
+                    })?;
+            Some(default)
         } else {
             None
         };
@@ -294,9 +299,36 @@ mod tests {
         app.conn.execute_batch("DROP TABLE problem").unwrap();
 
         let err = app.delete_saved_filter(id).unwrap_err();
-        assert!(matches!(err, Error::Db(_)), "{err:?}");
+        assert!(
+            matches!(&err, Error::LoadDefault { source } if matches!(**source, Error::Db(_))),
+            "{err:?}"
+        );
         assert_eq!(app.filter, filter, "still active");
         assert_eq!(app.problems, problems);
+        assert_eq!(app.saved_filters.len(), 1);
+        assert!(db::filter::get(&app.conn, id).is_ok(), "not deleted");
+        assert!(app.conn.is_autocommit());
+    }
+
+    #[test]
+    fn deleting_active_filter_keeps_it_if_the_default_is_missing() {
+        let mut app = app();
+        let id = app
+            .save_filter_as(&Selection::default(), "Mine")
+            .unwrap()
+            .value;
+        app.activate_filter(id).unwrap();
+        let filter = app.filter.clone();
+        app.default_filter_id = unknown();
+
+        // Not a bare `NotFound`: that would be about the filter to delete.
+        let err = app.delete_saved_filter(id).unwrap_err();
+        assert!(
+            matches!(&err, Error::LoadDefault { source }
+                if matches!(**source, Error::NotFound { .. })),
+            "{err:?}"
+        );
+        assert_eq!(app.filter, filter, "still active");
         assert_eq!(app.saved_filters.len(), 1);
         assert!(db::filter::get(&app.conn, id).is_ok(), "not deleted");
         assert!(app.conn.is_autocommit());

@@ -44,6 +44,13 @@ pub enum Error {
     /// The default filter must always exist, so it cannot be deleted.
     #[error("the default filter cannot be deleted")]
     DefaultFilter,
+    /// The default filter or its problems cannot be loaded, so it cannot
+    /// replace the active filter (which is then not deleted).
+    #[error("the default filter cannot be loaded: {source}")]
+    LoadDefault {
+        #[source]
+        source: Box<Error>,
+    },
     /// Another `entity` already uses this name (or name and year).
     #[error("a {entity} with that {} already exists", entity.unique_key())]
     Duplicate {
@@ -200,6 +207,18 @@ mod tests {
              the note text is kept in /tmp/upsolvep-note-1-2-0.md"
         );
         assert_eq!(err.source().unwrap().to_string(), "no tty");
+    }
+
+    #[test]
+    fn load_default_says_why_and_keeps_its_source() {
+        let err = Error::LoadDefault {
+            source: Box::new(Error::Io(std::io::Error::other("disk full"))),
+        };
+        assert_eq!(
+            err.to_string(),
+            "the default filter cannot be loaded: I/O error: disk full"
+        );
+        assert_eq!(err.source().unwrap().to_string(), "I/O error: disk full");
     }
 
     #[test]

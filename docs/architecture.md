@@ -281,6 +281,7 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
     `.map_err(Error::on(Entity::Problem))?`; `src/error.rs` is the only
     place that reads SQLite's codes. The SQLite error stays as the source.
   - `Error::DefaultFilter`: an attempt to delete the default filter.
+    (`Error::LoadDefault` comes from `app`, see `delete_saved_filter`.)
   - Each function lists the variants it can return in an `# Errors` section
     of its doc comment.
 - `create` returns the new id; it does not modify its argument.
@@ -360,8 +361,9 @@ aside and replace the state only after the write succeeded.
 replaces both only if both loaded. `apply_filter` writes nothing if the
 selection did not change.
 `delete_saved_filter` on the active filter loads the default and its
-problems first, and deletes nothing if they cannot be loaded, so the
-active filter is never one that no longer exists.
+problems first, and deletes nothing if they cannot be loaded
+(`Error::LoadDefault`, with the cause as its source), so the active filter
+is never one that no longer exists.
 
 `App` knows nothing about the screen: the list's scroll position belongs to
 the UI.
