@@ -21,6 +21,7 @@ use crate::model::{Category, Filter, FilterStatus, Id, IdSet, Selection, Topic};
 const CATEGORIES: Links<Filter, Category> = Links {
     insert_sql: "INSERT INTO saved_filter_category (filter_id, category_id) VALUES (?1, ?2)",
     load_sql: "SELECT category_id FROM saved_filter_category WHERE filter_id = ?1 ORDER BY rowid",
+    load_all_sql: "SELECT filter_id, category_id FROM saved_filter_category ORDER BY rowid",
     delete_sql: "DELETE FROM saved_filter_category WHERE filter_id = ?1",
     entities: PhantomData,
 };
@@ -28,6 +29,7 @@ const CATEGORIES: Links<Filter, Category> = Links {
 const TOPICS: Links<Filter, Topic> = Links {
     insert_sql: "INSERT INTO saved_filter_topic (filter_id, topic_id) VALUES (?1, ?2)",
     load_sql: "SELECT topic_id FROM saved_filter_topic WHERE filter_id = ?1 ORDER BY rowid",
+    load_all_sql: "SELECT filter_id, topic_id FROM saved_filter_topic ORDER BY rowid",
     delete_sql: "DELETE FROM saved_filter_topic WHERE filter_id = ?1",
     entities: PhantomData,
 };

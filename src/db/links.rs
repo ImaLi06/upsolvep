@@ -1,6 +1,7 @@
 //! Junction tables: rows that link one owner (a problem, a filter) to a set
 //! of ids (topics, categories).
 
+use std::collections::HashMap;
 use std::marker::PhantomData;
 
 use rusqlite::{Connection, params};
@@ -9,13 +10,16 @@ use crate::error::Result;
 use crate::model::{Id, IdSet};
 
 /// The SQL of one junction table, linking an `Owner` to `Linked` items. In
-/// every statement `?1` is the owner id; in `insert_sql`, `?2` is the linked
-/// id.
+/// every statement but `load_all_sql`, which has no parameters, `?1` is the
+/// owner id; in `insert_sql`, `?2` is the linked id.
 pub struct Links<Owner, Linked> {
     /// Adds one link.
     pub insert_sql: &'static str,
     /// Must `ORDER BY rowid`, so ids come back in insertion order.
     pub load_sql: &'static str,
+    /// The owner id and the linked id of every link, in that order. Must
+    /// `ORDER BY rowid`, like `load_sql`.
+    pub load_all_sql: &'static str,
     /// Removes every link of the owner.
     pub delete_sql: &'static str,
     /// Ties the SQL to its two entities, so the ids cannot be swapped.
@@ -31,7 +35,7 @@ impl<Owner, Linked> Links<Owner, Linked> {
     /// caller maps it to a typed variant with `Error::on`.
     pub fn insert(&self, conn: &Connection, owner: Id<Owner>, ids: &IdSet<Linked>) -> Result<()> {
         // prepare_cached: the statement is compiled once per connection and
-        // reused on later calls (load runs once per problem in a list).
+        // reused on later calls.
         let mut st = conn.prepare_cached(self.insert_sql)?;
         for id in ids.iter() {
             st.execute(params![owner, id])?;
@@ -50,6 +54,24 @@ impl<Owner, Linked> Links<Owner, Linked> {
             .query_map([owner], |row| row.get(0))?
             .collect::<rusqlite::Result<IdSet<Linked>>>()?;
         Ok(ids)
+    }
+
+    /// The linked ids of every owner, each set in insertion order. An owner
+    /// without links has no entry.
+    ///
+    /// For lists: one query for all of them instead of one per owner.
+    ///
+    /// # Errors
+    ///
+    /// `Error::Db` if the query fails.
+    pub fn load_all(&self, conn: &Connection) -> Result<HashMap<Id<Owner>, IdSet<Linked>>> {
+        let mut st = conn.prepare_cached(self.load_all_sql)?;
+        let mut rows = st.query([])?;
+        let mut links: HashMap<_, IdSet<Linked>> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            links.entry(row.get(0)?).or_default().insert(row.get(1)?);
+        }
+        Ok(links)
     }
 
     /// Replace the links of `owner` with `ids`: delete the old rows, insert
@@ -78,6 +100,7 @@ mod tests {
     const TOPICS: Links<Problem, Topic> = Links {
         insert_sql: "INSERT INTO problem_topic (problem_id, topic_id) VALUES (?1, ?2)",
         load_sql: "SELECT topic_id FROM problem_topic WHERE problem_id = ?1 ORDER BY rowid",
+        load_all_sql: "SELECT problem_id, topic_id FROM problem_topic ORDER BY rowid",
         delete_sql: "DELETE FROM problem_topic WHERE problem_id = ?1",
         entities: PhantomData,
     };
@@ -136,6 +159,33 @@ mod tests {
     fn load_without_links_is_empty() {
         let s = setup();
         assert!(TOPICS.load(&s.conn, s.owner_a).unwrap().is_empty());
+    }
+
+    #[test]
+    fn load_all_groups_ids_by_owner_in_insertion_order() {
+        let s = setup();
+        let [t1, t2, t3] = s.topics;
+        // Interleaved, so the rows of one owner are not together.
+        TOPICS.insert(&s.conn, s.owner_a, &ids(&[t3])).unwrap();
+        TOPICS.insert(&s.conn, s.owner_b, &ids(&[t2])).unwrap();
+        TOPICS.insert(&s.conn, s.owner_a, &ids(&[t1])).unwrap();
+
+        let all = TOPICS.load_all(&s.conn).unwrap();
+        let linked_to = |owner| all[&owner].iter().collect::<Vec<_>>();
+        assert_eq!(all.len(), 2);
+        assert_eq!(linked_to(s.owner_a), [t3, t1]);
+        assert_eq!(linked_to(s.owner_b), [t2]);
+    }
+
+    #[test]
+    fn load_all_has_no_entry_for_an_owner_without_links() {
+        let s = setup();
+        assert!(TOPICS.load_all(&s.conn).unwrap().is_empty());
+
+        TOPICS.insert(&s.conn, s.owner_a, &ids(&s.topics)).unwrap();
+        let all = TOPICS.load_all(&s.conn).unwrap();
+        assert!(all.contains_key(&s.owner_a));
+        assert!(!all.contains_key(&s.owner_b));
     }
 
     #[test]

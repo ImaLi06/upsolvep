@@ -292,13 +292,13 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
   dropping the transaction rolls it back: all or nothing. Single-statement
   writes and reads take `&Connection`.
 - Junction tables go through `links.rs`: each repository declares a
-  `const Links<Owner, Linked> { insert_sql, load_sql, delete_sql, entities }`
-  (e.g. `Links<Problem, Topic>`, so owner and linked ids cannot be swapped)
-  and calls
-  `insert` / `load` / `replace` (replace = delete the old rows, insert the new
-  ones). Loads `ORDER BY rowid`, which follows insertion order. Statements are
-  `prepare_cached`, so loading the topics of every problem in a list compiles
-  the query once.
+  `const Links<Owner, Linked> { insert_sql, load_sql, load_all_sql,
+  delete_sql, entities }` (e.g. `Links<Problem, Topic>`, so owner and linked
+  ids cannot be swapped) and calls `insert` / `load` / `load_all` / `replace`
+  (replace = delete the old rows, insert the new ones). Loads `ORDER BY
+  rowid`, which follows insertion order. `load_all` returns the links of every
+  owner at once: `problem::load` uses it, so a list takes one query for its
+  topics, not one per problem. Statements are `prepare_cached`.
 - Queries that reload a list after a write (`contest::load`, `note::load`,
   `filter::load_saved`, `problem::load_names`) are `prepare_cached` too.
   `problem::load` is not: its text changes with the filter. Catalog and seed

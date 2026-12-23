@@ -17,6 +17,7 @@ use crate::model::{FilterStatus, Id, Problem, ProblemFields, Selection, Topic};
 const TOPICS: Links<Problem, Topic> = Links {
     insert_sql: "INSERT INTO problem_topic (problem_id, topic_id) VALUES (?1, ?2)",
     load_sql: "SELECT topic_id FROM problem_topic WHERE problem_id = ?1 ORDER BY rowid",
+    load_all_sql: "SELECT problem_id, topic_id FROM problem_topic ORDER BY rowid",
     delete_sql: "DELETE FROM problem_topic WHERE problem_id = ?1",
     entities: PhantomData,
 };
@@ -120,8 +121,12 @@ pub fn load(conn: &Connection, selection: &Selection) -> Result<Vec<Problem>> {
     let mut problems = st
         .query_map(params_from_iter(values), read_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    // The links of every problem, even those the filter hides: simpler than
+    // repeating its conditions here, and the table is small.
+    let mut topics = TOPICS.load_all(conn)?;
     for p in &mut problems {
-        p.fields.topic_ids = TOPICS.load(conn, p.id)?;
+        // No entry: a problem without topics.
+        p.fields.topic_ids = topics.remove(&p.id).unwrap_or_default();
     }
     Ok(problems)
 }
@@ -541,7 +546,7 @@ mod tests {
 
         // Inserted out of order on purpose: the result is sorted by name.
         for (name, solved, topics) in [
-            ("E", false, vec![t1, t2]), // topics in both categories
+            ("E", false, vec![t2, t1]), // both categories; not in id order
             ("C", false, vec![t2]),
             ("A", false, vec![t1]),
             ("D", true, vec![]), // no topics
@@ -561,11 +566,19 @@ mod tests {
                 .join(",")
         };
 
-        // Empty filter: everything, with topics loaded.
+        let topics = |f: &Selection| -> Vec<Vec<Id<Topic>>> {
+            let list = load(&s.conn, f).unwrap();
+            list.iter().map(|p| ids(&p.fields.topic_ids)).collect()
+        };
+
+        // Empty filter: everything, each problem with its own topics
+        // in the order they were added.
         let mut f = Selection::default();
         assert_eq!(names(&f), "A,B,C,D,E");
-        let all = load(&s.conn, &f).unwrap();
-        assert_eq!(ids(&all[4].fields.topic_ids), [t1, t2]);
+        assert_eq!(
+            topics(&f),
+            [vec![t1], vec![t1b], vec![t2], vec![], vec![t2, t1]]
+        );
 
         // Status only.
         f.status = FilterStatus::Solved;
@@ -577,6 +590,8 @@ mod tests {
         // One topic; two topics = any of them.
         f.topic_ids.insert(t1);
         assert_eq!(names(&f), "A,E");
+        // All the topics of a match, not only the ticked one.
+        assert_eq!(topics(&f), [vec![t1], vec![t2, t1]]);
         f.topic_ids.insert(t2);
         assert_eq!(names(&f), "A,C,E");
         f.topic_ids = IdSet::new();

@@ -25,9 +25,9 @@ use crate::error::{Entity, Error, Result};
 /// Wait this long for a lock held by another process before failing.
 const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Room for every `prepare_cached` statement (19 today: 3 per junction
-/// table, plus the list reloads). rusqlite's default of 16 is too small, so
-/// some would be compiled again on every use.
+/// Room for every `prepare_cached` statement (at most 24 today: 4 per
+/// junction table, plus the list reloads). rusqlite's default of 16 is too
+/// small, so some would be compiled again on every use.
 const STATEMENT_CACHE: usize = 32;
 
 /// Tables and indexes, embedded in the binary at compile time.

@@ -21,6 +21,7 @@ use crate::model::{Id, IdSet, Note, NoteFields, Problem, Topic};
 const TOPICS: Links<Note, Topic> = Links {
     insert_sql: "INSERT INTO note_topic (note_id, topic_id) VALUES (?1, ?2)",
     load_sql: "SELECT topic_id FROM note_topic WHERE note_id = ?1 ORDER BY rowid",
+    load_all_sql: "SELECT note_id, topic_id FROM note_topic ORDER BY rowid",
     delete_sql: "DELETE FROM note_topic WHERE note_id = ?1",
     entities: PhantomData,
 };
@@ -28,6 +29,7 @@ const TOPICS: Links<Note, Topic> = Links {
 const PROBLEMS: Links<Note, Problem> = Links {
     insert_sql: "INSERT INTO note_problem (note_id, problem_id) VALUES (?1, ?2)",
     load_sql: "SELECT problem_id FROM note_problem WHERE note_id = ?1 ORDER BY rowid",
+    load_all_sql: "SELECT note_id, problem_id FROM note_problem ORDER BY rowid",
     delete_sql: "DELETE FROM note_problem WHERE note_id = ?1",
     entities: PhantomData,
 };
