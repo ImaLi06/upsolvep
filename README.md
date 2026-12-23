@@ -5,32 +5,15 @@ save the problems you meet on Codeforces, AtCoder, CSES and other judges, tag
 them by topic, mark them solved, and filter the list to decide what to
 practice next.
 
-```
-  ◆ upsolvep    1 Problems  2 Notes                             Default · all · 6 shown · 4 solved
-╭─ Problems ───────────────────────────────────────────────╮╭─ Details ────────────────────────────╮
-│  ○ Counting Rooms         CSES           DFS           +1││                                      │
-│  ✓ Dijkstra?              Codeforces     Dijkstra        ││  Static Range Minimum Queries        │
-│  ✓ Frog 1                 AtCoder        Basic DP        ││  https://cses.fi/problemset/task/16  │
-│  ○ Knapsack 1             AtCoder        Knapsack        ││  47                                  │
-│▸ ✓ Static Range Minimum … CSES           Sparse table  +1││                                      │
-│  ✓ Watermelon             Codeforces   * Greedy          ││  Platform  CSES                      │
-│                                                          ││  Contest   —                         │
-│                                                          ││  Status    ✓ solved                  │
-│                                                          ││                                      │
-│                                                          ││  Topics                              │
-│                                                          ││       Sparse table  Data Structures  │
-│                                                          ││       Segment tree  Data Structures  │
-╰──────────────────────────────────────────────────────────╯╰──────────────────────────────────────╯
-  a add   e edit   space solved   s all   f filter   d delete   q quit
-```
+![The problems screen: the list on the left, the details and notes of the selected problem on the right](docs/screenshot.png)
 
 ## Features
 
 - **Problems** with name, URL, platform, contest (optional), topics and
   solved / unsolved status. Add, edit, delete.
 - **A predefined catalog**: more than 25 judges with their colours, and
-  around 70 techniques (segment tree, Dijkstra, digit DP, ...) grouped in
-  categories (Graph Theory, Data Structures, ...).
+  more than 470 topics (segment tree, Dijkstra, digit DP, ...) grouped in
+  11 categories (Graph Theory, Data Structures, ...).
 - **Contests**: say where a problem comes from (ICPC World Finals 2019, ...);
   new contests are created from the problem form.
 - **Filters** by status and by topic: tick whole categories or single topics
@@ -138,3 +121,10 @@ Debug builds never touch the installed app's data: they use
   by hand.
 - [docs/scope.md](docs/scope.md): what is done and what comes next.
 - [docs/schema.puml](docs/schema.puml): the database schema (PlantUML).
+
+## Credits
+
+The topic catalog is based on
+[The Ultimate Topic List](https://youkn0wwho.academy/topic-list) by
+YouKn0wWho, with some topics merged or renamed. This project is not
+affiliated with the site.
