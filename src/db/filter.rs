@@ -76,13 +76,6 @@ fn read_row(row: &Row) -> rusqlite::Result<Filter> {
     })
 }
 
-/// Fill in the selections of a filter read with `read_row`.
-fn load_selections(conn: &Connection, f: &mut Filter) -> Result<()> {
-    f.selection.category_ids = CATEGORIES.load(conn, f.id)?;
-    f.selection.topic_ids = TOPICS.load(conn, f.id)?;
-    Ok(())
-}
-
 /// Filter `id` with its selections (in the order they were added).
 ///
 /// # Errors
@@ -101,7 +94,8 @@ pub fn get(conn: &Connection, id: Id<Filter>) -> Result<Filter> {
         .ok_or(Error::NotFound {
             entity: Entity::Filter,
         })?;
-    load_selections(conn, &mut f)?;
+    f.selection.category_ids = CATEGORIES.load(conn, f.id)?;
+    f.selection.topic_ids = TOPICS.load(conn, f.id)?;
     Ok(f)
 }
 
@@ -139,8 +133,12 @@ pub fn load_saved(conn: &Connection) -> Result<Vec<Filter>> {
     let mut filters = st
         .query_map([], read_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut categories = CATEGORIES.load_all(conn)?;
+    let mut topics = TOPICS.load_all(conn)?;
     for f in &mut filters {
-        load_selections(conn, f)?;
+        // No entry: nothing of that kind is ticked.
+        f.selection.category_ids = categories.remove(&f.id).unwrap_or_default();
+        f.selection.topic_ids = topics.remove(&f.id).unwrap_or_default();
     }
     Ok(filters)
 }
@@ -470,6 +468,53 @@ mod tests {
         assert_eq!(names, ["Alpha", "Graphs", "zeta"]); // case-insensitive
         assert!(list.iter().all(|f| !f.is_default));
         assert_eq!(ids(&list[1].selection.category_ids), [s.cat_a]); // selections loaded
+    }
+
+    #[test]
+    fn load_saved_gives_each_filter_its_own_selection_in_order() {
+        let mut s = setup();
+        // Not in id order.
+        let categories: IdSet<Category> = [s.cat_b, s.cat_a].into_iter().collect();
+        let topics: IdSet<Topic> = [s.topic_b, s.topic_a].into_iter().collect();
+        let both = Selection {
+            category_ids: categories.clone(),
+            topic_ids: topics.clone(),
+            ..Selection::default()
+        };
+        let only_categories = Selection {
+            category_ids: categories,
+            ..Selection::default()
+        };
+        let only_topics = Selection {
+            topic_ids: topics,
+            ..Selection::default()
+        };
+        // The default filter has ticks too: they must not reach the others.
+        let default_id = get_default(&s.conn).unwrap().id;
+        set_selection(&mut s.conn, default_id, &both).unwrap();
+        // Named so that the list comes back in this order.
+        let saved = [
+            ("a", both),
+            ("b", only_categories),
+            ("c", only_topics),
+            ("d", Selection::default()),
+        ];
+        for (name, selection) in &saved {
+            create(&mut s.conn, name, selection).unwrap();
+        }
+
+        let list = load_saved(&s.conn).unwrap();
+        assert_eq!(list.len(), saved.len());
+        for (got, (name, expected)) in list.iter().zip(&saved) {
+            assert_eq!(got.name, *name);
+            let got = &got.selection;
+            assert_eq!(
+                ids(&got.category_ids),
+                ids(&expected.category_ids),
+                "{name}"
+            );
+            assert_eq!(ids(&got.topic_ids), ids(&expected.topic_ids), "{name}");
+        }
     }
 
     #[test]

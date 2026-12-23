@@ -63,13 +63,6 @@ fn timestamp(row: &Row, i: usize) -> rusqlite::Result<Timestamp> {
     Timestamp::from_second(secs).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(i, secs))
 }
 
-/// Fill in the links of a note read with `read_row`.
-fn load_links(conn: &Connection, n: &mut Note) -> Result<()> {
-    n.fields.topic_ids = TOPICS.load(conn, n.id)?;
-    n.fields.problem_ids = PROBLEMS.load(conn, n.id)?;
-    Ok(())
-}
-
 /// Insert a note with fields `n` and its links, all or nothing. Both
 /// timestamps become "now". Returns the new id.
 ///
@@ -121,7 +114,8 @@ pub fn get(conn: &Connection, id: Id<Note>) -> Result<Note> {
         .ok_or(Error::NotFound {
             entity: Entity::Note,
         })?;
-    load_links(conn, &mut n)?;
+    n.fields.topic_ids = TOPICS.load(conn, n.id)?;
+    n.fields.problem_ids = PROBLEMS.load(conn, n.id)?;
     Ok(n)
 }
 
@@ -137,8 +131,12 @@ pub fn load(conn: &Connection) -> Result<Vec<Note>> {
     let mut notes = st
         .query_map([], read_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut topics = TOPICS.load_all(conn)?;
+    let mut problems = PROBLEMS.load_all(conn)?;
     for n in &mut notes {
-        load_links(conn, n)?;
+        // No entry: a note without links of that kind.
+        n.fields.topic_ids = topics.remove(&n.id).unwrap_or_default();
+        n.fields.problem_ids = problems.remove(&n.id).unwrap_or_default();
     }
     Ok(notes)
 }
@@ -191,7 +189,7 @@ mod tests {
     use super::*;
     use crate::db::open_in_memory;
     use crate::db::testing::{query_id, query_int, unknown};
-    use crate::model::IdSet;
+    use crate::model::ProblemFields;
 
     /// A database with one problem, plus seeded topic ids.
     struct Setup {
@@ -472,6 +470,38 @@ mod tests {
         assert_eq!(titles, ["New", "Mid", "Old"]);
         assert_eq!(list[1].fields.topic_ids.len(), 2, "links are loaded");
         assert!(load(&open_in_memory().unwrap()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn load_gives_each_note_its_own_links_in_order() {
+        let mut s = setup();
+        let platform = query_id(&s.conn, "SELECT min(id) FROM platform");
+        let other = ProblemFields::named("Other", platform);
+        let other = crate::db::problem::create(&mut s.conn, &other).unwrap();
+
+        // Topics b, a and problems other, first: not in id order.
+        let mut both = s.linked_note("Both");
+        both.problem_ids = [other, s.problem].into_iter().collect();
+        let mut only_topic = s.linked_note("Only topic");
+        only_topic.topic_ids = [s.topic_a].into_iter().collect();
+        only_topic.problem_ids = IdSet::new();
+        let mut only_problem = s.linked_note("Only problem");
+        only_problem.topic_ids = IdSet::new();
+        let none = NoteFields {
+            title: "None".into(),
+            ..NoteFields::default()
+        };
+        let notes = [both, only_topic, only_problem, none];
+        let note_ids = notes.each_ref().map(|n| create(&mut s.conn, n).unwrap());
+
+        let list = load(&s.conn).unwrap();
+        assert_eq!(list.len(), notes.len());
+        for (id, expected) in note_ids.into_iter().zip(&notes) {
+            let got = &list.iter().find(|n| n.id == id).unwrap().fields;
+            let title = &expected.title;
+            assert_eq!(ids(&got.topic_ids), ids(&expected.topic_ids), "{title}");
+            assert_eq!(ids(&got.problem_ids), ids(&expected.problem_ids), "{title}");
+        }
     }
 
     #[test]

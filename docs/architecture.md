@@ -297,8 +297,9 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
   ids cannot be swapped) and calls `insert` / `load` / `load_all` / `replace`
   (replace = delete the old rows, insert the new ones). Loads `ORDER BY
   rowid`, which follows insertion order. `load_all` returns the links of every
-  owner at once: `problem::load` uses it, so a list takes one query for its
-  topics, not one per problem. Statements are `prepare_cached`.
+  owner at once: the lists (`problem::load`, `note::load`,
+  `filter::load_saved`) use it, so they take one query per junction table,
+  not one per item. Statements are `prepare_cached`.
 - Queries that reload a list after a write (`contest::load`, `note::load`,
   `filter::load_saved`, `problem::load_names`) are `prepare_cached` too.
   `problem::load` is not: its text changes with the filter. Catalog and seed
