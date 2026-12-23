@@ -4,6 +4,7 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
 use super::*;
+use crate::app::testing::delete_stored_filter;
 use crate::db;
 use crate::model::FilterStatus;
 use crate::ui::message::Kind;
@@ -200,12 +201,11 @@ fn activate_stores_edits_then_switches() {
 fn app_with_missing_filter() -> (App, FilterView) {
     let mut message = Message::default();
     let mut app = app();
-    app.saved_filters.push(Filter {
-        id: db::testing::unknown(),
-        name: "Gone".into(),
-        is_default: false,
-        selection: Selection::default(),
-    });
+    let id = app
+        .save_filter_as(&Selection::default(), "Gone")
+        .unwrap()
+        .fresh();
+    delete_stored_filter(&app, id);
     let mut fv = FilterView::new(&app);
     fv.handle_key(&mut app, &mut message, key(KeyCode::Tab));
     fv.handle_key(&mut app, &mut message, key(KeyCode::Down));
@@ -272,7 +272,7 @@ fn delete_of_the_active_filter_that_cannot_switch_keeps_everything() {
     fv.handle_key(&mut app, &mut message, key(KeyCode::Down));
     fv.handle_key(&mut app, &mut message, key(KeyCode::Enter)); // activate "Mine"
     fv.work.status = FilterStatus::Solved; // an edit not stored yet
-    app.default_filter_id = db::testing::unknown(); // the default cannot load
+    delete_stored_filter(&app, app.default_filter_id); // the default cannot load
 
     fv.delete_selected(&mut app, &mut message); // what `run` does after "y"
     assert_eq!(app.filter.name, "Mine", "still active");

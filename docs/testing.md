@@ -125,9 +125,13 @@ that no reload failed; error paths match the variant
 
 The UI cannot reach the database, and neither can UI tests: they check
 everything through `App`; notes for a test are stored with `app.save_note`.
-To force an error, a UI test puts an id that no row has
-(`db::testing::unknown()`) in a public field: `app.filter.id`,
-`app.problems[0].id`, or a fake entry in `app.saved_filters`.
+They never write to `App`'s fields either: the cursor moves with
+`move_cursor` / `move_note_cursor`. To force an error, a UI test either
+puts an id that no row has (`db::testing::unknown()`) in the copy being
+edited or passes it to an action, or deletes a row behind the app's back
+with `app::testing::delete_stored_problem` or `delete_stored_filter`: `App`
+still has the problem or filter, and the next action that needs the row
+fails.
 
 ## Screen tests
 

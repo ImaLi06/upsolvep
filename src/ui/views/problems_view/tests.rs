@@ -5,6 +5,7 @@ use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 
 use super::*;
+use crate::app::testing::{delete_stored_filter, delete_stored_problem};
 use crate::db;
 use crate::model::{NoteFields, ProblemFields};
 use crate::ui::message::Kind;
@@ -28,7 +29,7 @@ fn app() -> App {
         };
         app.save_problem(None, &p).unwrap().fresh();
     }
-    app.cursor = 0;
+    app.move_cursor(-2); // from Zeta, saved last
     app
 }
 
@@ -59,7 +60,7 @@ fn press(view: &mut ProblemsView, app: &mut App, message: &mut Message, code: Ke
 fn draws_list_details_and_keybar() {
     let message = Message::default();
     let mut app = app();
-    app.cursor = 1; // sorted by name: Graph walk, Two Sum, Zeta
+    app.move_cursor(1); // sorted by name: Graph walk, Two Sum, Zeta
     let screen = render(&mut ProblemsView::default(), &app, &message, 100, 16);
     println!("{screen}"); // visible with `cargo test -- --nocapture`
 
@@ -110,7 +111,7 @@ fn long_name_is_cut_before_the_platform_column() {
 fn t_hides_and_shows_the_topics() {
     let mut message = Message::default();
     let mut app = app();
-    app.cursor = 1; // Two Sum: two topics
+    app.move_cursor(1); // Two Sum: two topics
     let topic = app.topics[0].name.clone();
     let mut view = ProblemsView::default();
     let screen = render(&mut view, &app, &message, 100, 16);
@@ -442,7 +443,7 @@ fn n_without_notes_or_without_panel() {
     let mut view = ProblemsView::default();
     render(&mut view, &app, &message, 100, 24);
 
-    app.cursor = 1; // Two Sum: no notes
+    app.move_cursor(1); // Two Sum: no notes
     let n = KeyEvent::from(KeyCode::Char('n'));
     assert_eq!(view.handle_key(&mut app, &mut message, n), Outcome::Stay);
     assert_eq!(view.focus, Focus::List);
@@ -450,7 +451,7 @@ fn n_without_notes_or_without_panel() {
     assert_eq!(message.kind(), Some(Kind::Info));
 
     // Panel hidden: n asks for the notes directly.
-    app.cursor = 0;
+    app.move_cursor(-1);
     render(&mut view, &app, &message, 100, 16);
     assert_eq!(
         view.handle_key(&mut app, &mut message, n),
@@ -724,7 +725,7 @@ fn s_reports_a_filter_that_cannot_be_saved() {
     let mut message = Message::default();
     let mut app = app();
     // The active filter is gone: storing its status fails.
-    app.filter.id = db::testing::unknown();
+    delete_stored_filter(&app, app.filter.id);
     let mut view = ProblemsView::default();
     press(&mut view, &mut app, &mut message, KeyCode::Char('s'));
     assert_eq!(app.filter.selection.status, FilterStatus::All);
@@ -739,7 +740,7 @@ fn space_reports_a_problem_that_cannot_be_updated() {
     let mut message = Message::default();
     let mut app = app();
     // Listed, but not stored (deleted behind the app's back).
-    app.problems[0].id = db::testing::unknown();
+    delete_stored_problem(&app, app.problems[0].id);
     let mut view = ProblemsView::default();
     press(&mut view, &mut app, &mut message, KeyCode::Char(' '));
     assert_eq!(

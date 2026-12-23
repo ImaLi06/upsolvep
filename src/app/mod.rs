@@ -155,6 +155,30 @@ fn cursor_after_reload(kept: Option<usize>, old: usize, len: usize) -> usize {
     kept.unwrap_or_else(|| old.min(len.saturating_sub(1)))
 }
 
+/// Test helpers for the UI tests, which cannot reach the database: rows
+/// deleted behind the app's back, so its next action on them fails.
+#[cfg(test)]
+pub mod testing {
+    use super::App;
+    use crate::db;
+    use crate::model::{Filter, Id, Problem};
+
+    /// Delete problem `id` from the database only: `app` still lists it.
+    pub fn delete_stored_problem(app: &App, id: Id<Problem>) {
+        db::problem::delete(&app.conn, id).unwrap();
+    }
+
+    /// Delete filter `id` from the database only: `app` still has it. Plain
+    /// SQL, because `db::filter::delete` refuses the default filter.
+    pub fn delete_stored_filter(app: &App, id: Id<Filter>) {
+        let deleted = app
+            .conn
+            .execute("DELETE FROM saved_filter WHERE id = ?", [id])
+            .unwrap();
+        assert_eq!(deleted, 1, "the filter was stored");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

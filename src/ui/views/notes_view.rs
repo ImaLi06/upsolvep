@@ -451,8 +451,7 @@ mod tests {
         )
         .unwrap()
         .fresh();
-        app.note_cursor = 0;
-        app
+        app // the cursor is on the note saved last, the first one
     }
 
     fn render(view: &mut NotesView, app: &App, message: &Message, cols: u16, rows: u16) -> String {
@@ -501,7 +500,7 @@ mod tests {
     fn note_without_links_shows_dashes() {
         let message = Message::default();
         let mut app = app();
-        app.note_cursor = 1; // "Empty"
+        app.move_note_cursor(1); // "Empty"
         let screen = render(&mut NotesView::default(), &app, &message, 100, 16);
         assert!(screen.contains("Topics    —") && screen.contains("Problems  —"));
     }
@@ -685,12 +684,7 @@ mod tests {
         )
         .unwrap()
         .fresh();
-        app.note_cursor = app
-            .notes
-            .iter()
-            .position(|n| n.fields.title == "Long")
-            .unwrap();
-        app
+        app // the cursor is on the note just saved
     }
 
     #[test]
@@ -768,7 +762,7 @@ mod tests {
         view.handle_key(&mut app, key(KeyCode::Enter));
         view.handle_key(&mut app, key(KeyCode::Char('G')));
         // As after deleting it: the cursor lands on another note.
-        app.note_cursor = (app.note_cursor + 1) % app.notes.len();
+        app.move_note_cursor(1);
         render(&mut view, &app, &message, 100, 20);
         assert_eq!(view.scroll, 0);
     }
