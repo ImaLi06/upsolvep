@@ -131,10 +131,10 @@ struct FilterView {
 impl FilterView {
     fn new(app: &App) -> Self {
         let mut rows = Vec::new();
-        for cat in &app.categories {
+        for cat in app.categories() {
             rows.push(Row::Category(cat.id));
             rows.extend(
-                app.topics
+                app.topics()
                     .iter()
                     .filter(|t| t.category_id == cat.id)
                     .map(|t| Row::Topic(t.id)),
@@ -160,27 +160,27 @@ impl FilterView {
     /// Start editing a fresh copy of the active filter. Normalized, so the
     /// tree shows it right even if the stored copy is not in canonical form.
     fn reset_work(&mut self, app: &App) {
-        self.work = app.filter.selection.clone();
-        self.work.normalize(&app.topics);
+        self.work = app.filter().selection.clone();
+        self.work.normalize(app.topics());
     }
 
     /// Entries of the right column: Default + every saved filter.
     fn saved_count(app: &App) -> usize {
-        1 + app.saved_filters.len()
+        1 + app.saved_filters().len()
     }
 
     /// Filter id of entry `i` of the right column.
     fn saved_id(app: &App, i: usize) -> Id<Filter> {
         match i {
-            0 => app.default_filter_id,
-            _ => app.saved_filters[i - 1].id,
+            0 => app.default_filter_id(),
+            _ => app.saved_filters()[i - 1].id,
         }
     }
 
     fn saved_name<'a>(&self, app: &'a App, i: usize) -> &'a str {
         match i {
             0 => "Default",
-            _ => &app.saved_filters[i - 1].name,
+            _ => &app.saved_filters()[i - 1].name,
         }
     }
 
@@ -308,10 +308,10 @@ impl FilterView {
 
     fn toggle_row(&mut self, app: &App) {
         match self.visible.get(self.row).map(|&i| self.rows[i]) {
-            Some(Row::Category(id)) => self.work.toggle_category(&app.topics, id),
+            Some(Row::Category(id)) => self.work.toggle_category(app.topics(), id),
             Some(Row::Topic(id)) => {
-                if let Some(t) = find(&app.topics, id) {
-                    self.work.toggle_topic(&app.topics, t);
+                if let Some(t) = find(app.topics(), id) {
+                    self.work.toggle_topic(app.topics(), t);
                 }
             }
             None => {}
@@ -336,7 +336,7 @@ impl FilterView {
 
     fn delete_selected(&mut self, app: &mut App, message: &mut Message) {
         let id = Self::saved_id(app, self.saved);
-        let was_active = id == app.filter.id;
+        let was_active = id == app.filter().id;
         let result = app.delete_saved_filter(id);
         if message::report(message, Action::DeleteFilter, result).is_none() {
             return;
@@ -356,7 +356,7 @@ impl FilterView {
         let screen = frame.area();
         let w = screen.width.saturating_sub(6).min(MAX_COLS);
         let h = screen.height.saturating_sub(4);
-        let title = format!("Filter: {}", app.filter.name);
+        let title = format!("Filter: {}", app.filter().name);
         let inner = popup_frame(frame, h, w, ACCENT, &title, Padding::ZERO);
         // (x, y) is the popup's corner; everything below is placed from it.
         let (x, y) = (inner.x - 1, inner.y - 1);
@@ -499,13 +499,13 @@ impl FilterView {
     fn tree_line(&self, app: &App, i: usize, cols: usize) -> Line<'static> {
         match self.rows[i] {
             Row::Category(id) => {
-                let tick = self.work.category_tick(&app.topics, id);
+                let tick = self.work.category_tick(app.topics(), id);
                 let (mark, color) = match tick {
                     CategoryTick::Full => (CHECKED, GREEN),
                     CategoryTick::Partial => (PARTIAL, GREEN),
                     CategoryTick::Empty => (UNCHECKED, DIM),
                 };
-                let cat = find(&app.categories, id);
+                let cat = find(app.categories(), id);
                 let icon = cat.and_then(|c| c.icon.as_deref()).unwrap_or("");
                 let name = cat.map_or("?", |c| c.name.as_str());
                 Line::from(vec![
@@ -526,7 +526,7 @@ impl FilterView {
                 ])
             }
             Row::Topic(id) => {
-                let t = find(&app.topics, id);
+                let t = find(app.topics(), id);
                 let on = t.is_some_and(|t| self.work.topic_ticked(t));
                 let (mark, color) = if on {
                     (CHECKED, GREEN)
@@ -553,7 +553,7 @@ impl FilterView {
     fn draw_saved(&self, frame: &mut Frame, app: &App, x: u16, y: u16, w: u16) {
         let cols = usize::from(w);
         for i in 0..Self::saved_count(app).min(self.list_rows) {
-            let active = Self::saved_id(app, i) == app.filter.id;
+            let active = Self::saved_id(app, i) == app.filter().id;
             let name_style = if active {
                 Style::new().add_modifier(Modifier::BOLD)
             } else {
@@ -586,14 +586,14 @@ fn matching_rows(rows: &[Row], app: &App, query: &str) -> Vec<usize> {
     for (i, row) in rows.iter().enumerate() {
         match *row {
             Row::Category(id) => {
-                whole_category = find(&app.categories, id).is_some_and(|c| contains(&c.name));
+                whole_category = find(app.categories(), id).is_some_and(|c| contains(&c.name));
                 category = Some(i);
                 if whole_category {
                     visible.extend(category.take());
                 }
             }
             Row::Topic(id) => {
-                if whole_category || find(&app.topics, id).is_some_and(|t| contains(&t.name)) {
+                if whole_category || find(app.topics(), id).is_some_and(|t| contains(&t.name)) {
                     visible.extend(category.take());
                     visible.push(i);
                 }

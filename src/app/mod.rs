@@ -4,7 +4,7 @@
 //! returns the error and leaves the state as it was; `ui::message` words
 //! it for the user. Depends on `db` and `model`; never on `ui`.
 //!
-//!   mod.rs       state, startup, cursor, reload
+//!   mod.rs       state and its accessors, startup, cursor, reload
 //!   problems.rs  actions on problems
 //!   filters.rs   actions on the active filter
 //!   notes.rs     actions on notes
@@ -54,41 +54,97 @@ impl<T> Done<T> {
 }
 
 /// The whole app state: catalog, filters, problems and notes, plus the
-/// private connection every action writes through.
+/// connection every action writes through.
+///
+/// Every field is private: the UI reads the state through the methods named
+/// after each field, changes it only through actions, and cannot reach the
+/// database. (`problems.rs`, `filters.rs` and `notes.rs` are child modules,
+/// so they can use the fields.)
 pub struct App {
-    /// Private: the UI can read the state but cannot reach the database.
-    /// (`problems.rs` and `filters.rs` are child modules, so they can.)
     conn: Connection,
 
     // Catalog (seeded, read-only): loaded once at startup. Contests:
     // reloaded when one is created.
+    platforms: Vec<Platform>,
+    categories: Vec<Category>,
+    topics: Vec<Topic>,
+    contests: Vec<Contest>,
+
+    filter: Filter,
+    default_filter_id: Id<Filter>,
+    saved_filters: Vec<Filter>,
+    problems: Vec<Problem>,
+    /// Always a row of `problems`, or 0 if it is empty.
+    cursor: usize,
+    problem_names: HashMap<Id<Problem>, String>,
+
+    notes: Vec<Note>,
+    /// Always a row of `notes`, or 0 if it is empty.
+    note_cursor: usize,
+}
+
+/// Read access to the state.
+impl App {
     /// Every platform.
-    pub platforms: Vec<Platform>,
+    pub fn platforms(&self) -> &[Platform] {
+        &self.platforms
+    }
+
     /// Every category.
-    pub categories: Vec<Category>,
+    pub fn categories(&self) -> &[Category] {
+        &self.categories
+    }
+
     /// Every topic.
-    pub topics: Vec<Topic>,
+    pub fn topics(&self) -> &[Topic] {
+        &self.topics
+    }
+
     /// Every contest.
-    pub contests: Vec<Contest>,
+    pub fn contests(&self) -> &[Contest] {
+        &self.contests
+    }
 
     /// The active filter.
-    pub filter: Filter,
+    pub fn filter(&self) -> &Filter {
+        &self.filter
+    }
+
     /// The filter active on startup.
-    pub default_filter_id: Id<Filter>,
+    pub fn default_filter_id(&self) -> Id<Filter> {
+        self.default_filter_id
+    }
+
     /// Saved (non-default) filters, by name.
-    pub saved_filters: Vec<Filter>,
+    pub fn saved_filters(&self) -> &[Filter] {
+        &self.saved_filters
+    }
+
     /// Problems matching the active filter.
-    pub problems: Vec<Problem>,
-    /// Selected row in `problems`.
-    pub cursor: usize,
+    pub fn problems(&self) -> &[Problem] {
+        &self.problems
+    }
+
+    /// Selected row in `problems` (0 if it is empty).
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
     /// The name of every problem by id, also those the filter hides: notes
     /// show the problems they link to.
-    pub problem_names: HashMap<Id<Problem>, String>,
+    pub fn problem_names(&self) -> &HashMap<Id<Problem>, String> {
+        &self.problem_names
+    }
 
     /// Every note, most recently edited first.
-    pub notes: Vec<Note>,
-    /// Selected row in `notes`.
-    pub note_cursor: usize,
+    pub fn notes(&self) -> &[Note] {
+        &self.notes
+    }
+
+    /// Selected row in `notes` (0 if it is empty).
+    pub fn note_cursor(&self) -> usize {
+        self.note_cursor
+    }
 }
 
 impl App {

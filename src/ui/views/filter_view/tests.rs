@@ -21,14 +21,14 @@ fn key(code: KeyCode) -> KeyEvent {
 fn rows_are_categories_followed_by_their_topics() {
     let app = app();
     let fv = FilterView::new(&app);
-    assert_eq!(fv.rows.len(), app.categories.len() + app.topics.len());
+    assert_eq!(fv.rows.len(), app.categories().len() + app.topics().len());
     let Row::Category(first) = fv.rows[0] else {
         panic!("starts with a category")
     };
     let Row::Topic(t) = fv.rows[1] else {
         panic!("then its topics")
     };
-    assert_eq!(find(&app.topics, t).unwrap().category_id, first);
+    assert_eq!(find(app.topics(), t).unwrap().category_id, first);
 }
 
 #[test]
@@ -41,10 +41,10 @@ fn edits_stay_on_the_copy_until_close() {
     let Row::Category(cat) = fv.rows[0] else {
         unreachable!()
     };
-    assert_eq!(fv.work.category_tick(&app.topics, cat), CategoryTick::Full);
+    assert_eq!(fv.work.category_tick(app.topics(), cat), CategoryTick::Full);
     assert_eq!(fv.work.status, FilterStatus::Unsolved);
     assert!(
-        !app.filter.selection.has_ticks(),
+        !app.filter().selection.has_ticks(),
         "the active filter is untouched"
     );
 
@@ -53,8 +53,8 @@ fn edits_stay_on_the_copy_until_close() {
         Step::Close
     );
     assert!(fv.close(&mut app, &mut message), "stored: it closes"); // what `run` does
-    assert!(app.filter.selection.category_ids.contains(cat));
-    assert_eq!(app.filter.selection.status, FilterStatus::Unsolved);
+    assert!(app.filter().selection.category_ids.contains(cat));
+    assert_eq!(app.filter().selection.status, FilterStatus::Unsolved);
     assert!(message.is_empty());
 }
 
@@ -77,7 +77,7 @@ fn failed_close() -> (App, Message, FilterView) {
 fn close_that_cannot_store_keeps_the_popup_and_the_edits() {
     let (app, message, mut fv) = failed_close();
     assert!(fv.work.topic_ids.contains(db::testing::unknown()));
-    assert!(!app.filter.selection.has_ticks(), "nothing stored");
+    assert!(!app.filter().selection.has_ticks(), "nothing stored");
     assert_eq!(
         message.text(),
         "Cannot save the filter: the filter refers to something that no longer exists"
@@ -104,7 +104,7 @@ fn any_close_key_again_after_a_failed_close_discards() {
             "{close:?}"
         );
         assert!(fv.close(&mut app, &mut message), "closes on {close:?}");
-        assert!(!app.filter.selection.has_ticks(), "nothing stored");
+        assert!(!app.filter().selection.has_ticks(), "nothing stored");
         assert_eq!(message.text(), "The filter changes were discarded");
         assert_eq!(message.kind(), Some(Kind::Info));
     }
@@ -189,11 +189,11 @@ fn activate_stores_edits_then_switches() {
     fv.handle_key(&mut app, &mut message, key(KeyCode::Down)); // "Done"
     fv.handle_key(&mut app, &mut message, key(KeyCode::Enter));
 
-    assert_eq!(app.filter.name, "Done");
+    assert_eq!(app.filter().name, "Done");
     assert_eq!(fv.work.status, FilterStatus::Solved, "now editing Done");
     // Back to the default: it kept the edits made before switching.
-    app.activate_filter(app.default_filter_id).unwrap();
-    assert!(app.filter.selection.has_ticks());
+    app.activate_filter(app.default_filter_id()).unwrap();
+    assert!(app.filter().selection.has_ticks());
 }
 
 /// A saved filter listed in the app but not stored (deleted behind its
@@ -226,7 +226,7 @@ fn activate_keeps_edits_that_cannot_be_stored() {
     fv.handle_key(&mut app, &mut message, key(KeyCode::Down)); // "Mine"
     fv.handle_key(&mut app, &mut message, key(KeyCode::Enter));
 
-    assert!(app.filter.is_default, "still on the default");
+    assert!(app.filter().is_default, "still on the default");
     assert_eq!(fv.work, edited, "the edits are kept");
     assert_eq!(
         message.text(),
@@ -240,7 +240,7 @@ fn activate_of_a_missing_filter_keeps_the_copy() {
     let (mut app, mut fv) = app_with_missing_filter();
     fv.work.status = FilterStatus::Solved; // stored on the default first
     fv.handle_key(&mut app, &mut message, key(KeyCode::Enter));
-    assert!(app.filter.is_default);
+    assert!(app.filter().is_default);
     assert_eq!(fv.work.status, FilterStatus::Solved);
     assert_eq!(
         message.text(),
@@ -272,10 +272,10 @@ fn delete_of_the_active_filter_that_cannot_switch_keeps_everything() {
     fv.handle_key(&mut app, &mut message, key(KeyCode::Down));
     fv.handle_key(&mut app, &mut message, key(KeyCode::Enter)); // activate "Mine"
     fv.work.status = FilterStatus::Solved; // an edit not stored yet
-    delete_stored_filter(&app, app.default_filter_id); // the default cannot load
+    delete_stored_filter(&app, app.default_filter_id()); // the default cannot load
 
     fv.delete_selected(&mut app, &mut message); // what `run` does after "y"
-    assert_eq!(app.filter.name, "Mine", "still active");
+    assert_eq!(app.filter().name, "Mine", "still active");
     assert_eq!(fv.saved, 1, "the cursor stays");
     assert_eq!(fv.work.status, FilterStatus::Solved, "the edit is kept");
     assert_eq!(
@@ -309,8 +309,12 @@ fn x_deletes_saved_filters_but_never_the_default() {
         Step::ConfirmDelete
     );
     fv.delete_selected(&mut app, &mut message); // what `run` does after "y"
-    assert!(app.saved_filters.is_empty());
-    assert_eq!(app.filter.id, app.default_filter_id, "back to the default");
+    assert!(app.saved_filters().is_empty());
+    assert_eq!(
+        app.filter().id,
+        app.default_filter_id(),
+        "back to the default"
+    );
     assert_eq!(fv.saved, 0);
 }
 
@@ -396,7 +400,7 @@ fn draws_status_tree_and_saved_filters() {
     let message = Message::default();
     let app = app();
     let mut fv = FilterView::new(&app);
-    fv.work.toggle_topic(&app.topics, &app.topics[0]); // category becomes [-]
+    fv.work.toggle_topic(app.topics(), &app.topics()[0]); // category becomes [-]
 
     let text = render(&mut fv, &app, &message);
 
@@ -414,7 +418,7 @@ fn draws_status_tree_and_saved_filters() {
 fn tree_rows_fill_the_column_but_one() {
     let app = app();
     let mut fv = FilterView::new(&app);
-    fv.work.toggle_topic(&app.topics, &app.topics[0]); // [x] and [-] rows too
+    fv.work.toggle_topic(app.topics(), &app.topics()[0]); // [x] and [-] rows too
     let cols = 14; // a few columns for each name
     for i in 0..fv.rows.len() {
         let line = row_line(false, fv.tree_line(&app, i, cols));
@@ -443,7 +447,7 @@ fn search_shows_matching_topics_under_their_category() {
     let mut message = Message::default();
     let mut app = app();
     let mut fv = FilterView::new(&app);
-    let target = app.topics.last().unwrap().clone();
+    let target = app.topics().last().unwrap().clone();
     let query = target.name.to_lowercase();
 
     fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
@@ -458,9 +462,9 @@ fn search_shows_matching_topics_under_their_category() {
         match *row {
             Row::Category(id) => category = Some(id),
             Row::Topic(id) => {
-                let t = find(&app.topics, id).unwrap();
+                let t = find(app.topics(), id).unwrap();
                 assert_eq!(Some(t.category_id), category, "under its category");
-                let cat = find(&app.categories, t.category_id).unwrap();
+                let cat = find(app.categories(), t.category_id).unwrap();
                 assert!(
                     t.name.to_lowercase().contains(&query)
                         || cat.name.to_lowercase().contains(&query)
@@ -476,14 +480,14 @@ fn a_matching_category_shows_all_its_topics() {
     let mut message = Message::default();
     let mut app = app();
     let mut fv = FilterView::new(&app);
-    let cat = app.categories[0].clone();
+    let cat = app.categories()[0].clone();
 
     fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
     type_text(&mut fv, &mut app, &mut message, &cat.name);
 
     let rows = shown(&fv);
     assert!(rows.contains(&Row::Category(cat.id)));
-    for t in app.topics.iter().filter(|t| t.category_id == cat.id) {
+    for t in app.topics().iter().filter(|t| t.category_id == cat.id) {
         assert!(rows.contains(&Row::Topic(t.id)), "{}", t.name);
     }
 }
@@ -501,7 +505,11 @@ fn keys_are_typed_while_searching() {
         );
     }
     assert_eq!(fv.query.text(), "js qfxn");
-    assert_eq!(fv.work, app.filter.selection, "nothing ticked, same status");
+    assert_eq!(
+        fv.work,
+        app.filter().selection,
+        "nothing ticked, same status"
+    );
 }
 
 #[test]
@@ -509,7 +517,7 @@ fn esc_clears_the_search_before_closing() {
     let mut message = Message::default();
     let mut app = app();
     let mut fv = FilterView::new(&app);
-    let target = app.topics.last().unwrap().clone();
+    let target = app.topics().last().unwrap().clone();
 
     fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
     type_text(&mut fv, &mut app, &mut message, &target.name);
@@ -550,7 +558,7 @@ fn q_and_f_close_while_filtered() {
     let mut message = Message::default();
     let mut app = app();
     let mut fv = FilterView::new(&app);
-    let name = app.topics[0].name.clone();
+    let name = app.topics()[0].name.clone();
     for close in ['q', 'f'] {
         fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
         type_text(&mut fv, &mut app, &mut message, &name);
@@ -568,7 +576,7 @@ fn q_and_f_close_while_filtered() {
 #[test]
 fn esc_that_clears_the_search_after_a_failed_close_tries_again() {
     let (mut app, mut message, mut fv) = failed_close();
-    let name = app.topics[0].name.clone();
+    let name = app.topics()[0].name.clone();
     fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
     type_text(&mut fv, &mut app, &mut message, &name);
     assert!(!fv.close_failed, "typing is another key");
@@ -605,7 +613,7 @@ fn ticks_survive_the_search() {
     let mut message = Message::default();
     let mut app = app();
     let mut fv = FilterView::new(&app);
-    let target = app.topics.last().unwrap().clone();
+    let target = app.topics().last().unwrap().clone();
 
     fv.handle_key(&mut app, &mut message, key(KeyCode::Char('/')));
     type_text(&mut fv, &mut app, &mut message, &target.name);
@@ -624,7 +632,7 @@ fn ticks_survive_the_search() {
         panic!("the topic's category comes first")
     };
     fv.handle_key(&mut app, &mut message, key(KeyCode::Char(' ')));
-    assert_eq!(fv.work.category_tick(&app.topics, cat), CategoryTick::Full);
+    assert_eq!(fv.work.category_tick(app.topics(), cat), CategoryTick::Full);
 }
 
 #[test]
@@ -661,5 +669,5 @@ fn draws_the_search_and_no_matches_at_its_minimum() {
         Step::Stay,
         "nothing to tick"
     );
-    assert_eq!(fv.work, app.filter.selection);
+    assert_eq!(fv.work, app.filter().selection);
 }

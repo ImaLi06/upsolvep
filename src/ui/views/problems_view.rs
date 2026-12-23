@@ -244,7 +244,7 @@ impl ProblemsView {
         frame.render_widget(block, area);
         self.list_rows = usize::from(inner.height);
 
-        if app.problems.is_empty() {
+        if app.problems().is_empty() {
             let text = vec![
                 Line::raw(""),
                 Line::styled("  No problems match the filter.", fg(DIM)),
@@ -283,8 +283,8 @@ impl ProblemsView {
             widths.push(Constraint::Length(topic_cols as u16));
         }
 
-        let rows = app.problems.iter().enumerate().map(|(i, p)| {
-            let selected = i == app.cursor;
+        let rows = app.problems().iter().enumerate().map(|(i, p)| {
+            let selected = i == app.cursor();
             let mark = if p.fields.solved {
                 Cell::from(format!(" {SOLVED_MARK}")).style(bold(GREEN))
             } else {
@@ -312,7 +312,7 @@ impl ProblemsView {
             // Space for the mark on every row, so columns never shift.
             .highlight_symbol(Span::styled(CURSOR, fg(ACCENT)))
             .highlight_spacing(HighlightSpacing::Always);
-        self.table.select(Some(app.cursor));
+        self.table.select(Some(app.cursor()));
         frame.render_stateful_widget(table, inner, &mut self.table);
     }
 
@@ -346,7 +346,7 @@ impl ProblemsView {
             return Outcome::Stay;
         };
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
-        let len = app.problems.len() as isize;
+        let len = app.problems().len() as isize;
 
         match action {
             // These need a selected problem.
@@ -482,7 +482,7 @@ impl ProblemsView {
             Modal::Filter => filter_view::run(terminal, self, app, message)?,
             Modal::ViewNote(id) => {
                 let app: &App = app; // only read from here on
-                if let Some(n) = app.notes.iter().find(|n| n.id == id) {
+                if let Some(n) = app.notes().iter().find(|n| n.id == id) {
                     note_popup::show(terminal, |f| self.draw(f, app, message), app, n)?;
                 }
             }
@@ -540,7 +540,7 @@ impl ProblemsView {
     /// The list's hints: the status shown now, and `l details` only when
     /// the details are not beside the list.
     fn list_hints(&self, app: &App) -> Vec<Hint> {
-        let status = status_name(app.filter.selection.status);
+        let status = status_name(app.filter().selection.status);
         keymap::hints(LIST_KEYS)
             .filter(|(action, _)| self.narrow || *action != ListAction::Details)
             .map(|(action, (key, label))| match action {
@@ -558,14 +558,14 @@ fn selected_notes(app: &App) -> Vec<&Note> {
 
 /// Icon of the category a topic belongs to ("" if unknown or none).
 fn topic_icon<'a>(app: &'a App, t: &Topic) -> &'a str {
-    find(&app.categories, t.category_id)
+    find(app.categories(), t.category_id)
         .and_then(|c| c.icon.as_deref())
         .unwrap_or("")
 }
 
 /// The platform's name in its own colour.
 pub(super) fn platform_style(app: &App, platform_id: Id<Platform>) -> (String, Style) {
-    match find(&app.platforms, platform_id) {
+    match find(app.platforms(), platform_id) {
         Some(pl) => (
             pl.name.clone(),
             pl.color.map(|c| fg(rgb(c))).unwrap_or_default(),
@@ -586,7 +586,7 @@ fn topics_cell<'a>(app: &App, p: &Problem, cols: usize) -> Cell<'a> {
         .topic_ids
         .iter()
         .next()
-        .and_then(|id| find(&app.topics, id))
+        .and_then(|id| find(app.topics(), id))
     else {
         return Cell::from("—").style(fg(DIM));
     };
@@ -605,12 +605,12 @@ fn topics_cell<'a>(app: &App, p: &Problem, cols: usize) -> Cell<'a> {
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &App) {
-    let solved = app.problems.iter().filter(|p| p.fields.solved).count();
+    let solved = app.problems().iter().filter(|p| p.fields.solved).count();
     let summary = format!(
         "{} · {} · {} shown · {} solved",
-        app.filter.name,
-        status_name(app.filter.selection.status),
-        app.problems.len(),
+        app.filter().name,
+        status_name(app.filter().selection.status),
+        app.problems().len(),
         solved,
     );
     header::draw(frame, area, Screen::Problems, &summary);
@@ -627,7 +627,7 @@ fn draw_details(frame: &mut Frame, area: Rect, app: &App, topics_hidden: bool) {
 
     let label = |text: &str| Span::styled(format!("{text:<LABEL_COLS$}"), fg(DIM));
     let (platform, platform_style) = platform_style(app, p.fields.platform_id);
-    let contest = p.fields.contest_id.and_then(|id| find(&app.contests, id));
+    let contest = p.fields.contest_id.and_then(|id| find(app.contests(), id));
 
     let mut lines = vec![Line::styled(
         fit(&p.fields.name, w),
@@ -681,9 +681,9 @@ fn topic_lines(app: &App, p: &Problem) -> Vec<Line<'static>> {
     p.fields
         .topic_ids
         .iter()
-        .filter_map(|id| find(&app.topics, id))
+        .filter_map(|id| find(app.topics(), id))
         .map(|t| {
-            let category = find(&app.categories, t.category_id).map_or("", |c| c.name.as_str());
+            let category = find(app.categories(), t.category_id).map_or("", |c| c.name.as_str());
             Line::from(vec![
                 Span::raw("  "),
                 Span::styled(fit(topic_icon(app, t), ICON_COLS), fg(ACCENT)),

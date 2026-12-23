@@ -100,7 +100,8 @@ shared and belong to no layer. Details (module map, rendering, keys) are in
 
 ### app (`src/app/`)
 
-- `App` holds the state; the connection is a private field, so `ui` cannot reach it.
+- `App` holds the state in private fields: `ui` reads it through accessors and
+  changes it only through actions; it cannot reach the connection.
 - Actions are `impl App` blocks split by area (`problems.rs`, `notes.rs`,
   `filters.rs`), named as verbs: `save_problem`, `toggle_solved`, `delete_selected`.
 - Actions return `Result<T>`; outcomes the UI must report are values, not text

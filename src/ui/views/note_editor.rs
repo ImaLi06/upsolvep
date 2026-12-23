@@ -328,7 +328,7 @@ impl NoteEditor {
         // editor. One arm per link type, as topic and problem ids differ.
         match links {
             Links::Topics => {
-                let items = picker::topic_items(&app.categories, &app.topics);
+                let items = picker::topic_items(app.categories(), app.topics());
                 let checked = self.topic_ids.clone();
                 let background = |f: &mut Frame| self.draw(f, app, message);
                 if let Some(ids) = picker::multi(terminal, background, "Topics", &items, &checked)?
@@ -527,7 +527,7 @@ fn body_area(text: &str) -> TextArea<'static> {
 /// filter hides).
 fn problem_items(app: &App) -> Vec<PickerItem<Problem>> {
     let mut items: Vec<PickerItem<Problem>> = app
-        .problem_names
+        .problem_names()
         .iter()
         .map(|(&id, name)| PickerItem {
             label: name.clone(),
@@ -541,14 +541,14 @@ fn problem_items(app: &App) -> Vec<PickerItem<Problem>> {
 
 fn topic_names(app: &App, ids: &IdSet<Topic>) -> Vec<String> {
     ids.iter()
-        .filter_map(|id| find(&app.topics, id))
+        .filter_map(|id| find(app.topics(), id))
         .map(|t| t.name.clone())
         .collect()
 }
 
 fn problem_names(app: &App, ids: &IdSet<Problem>) -> Vec<String> {
     ids.iter()
-        .filter_map(|id| app.problem_names.get(&id).cloned())
+        .filter_map(|id| app.problem_names().get(&id).cloned())
         .collect()
 }
 

@@ -14,8 +14,8 @@ use crate::ui::message::Kind;
 /// (solved, two topics) and "Zeta"; the cursor on the first.
 fn app() -> App {
     let mut app = App::new(db::open_in_memory().unwrap()).unwrap();
-    let platform = app.platforms[0].id;
-    let topics = [app.topics[0].id, app.topics[1].id];
+    let platform = app.platforms()[0].id;
+    let topics = [app.topics()[0].id, app.topics()[1].id];
     for (name, solved, topic_ids) in [
         ("Two Sum", true, topics.to_vec()),
         ("Graph walk", false, vec![]),
@@ -77,7 +77,7 @@ fn draws_list_details_and_keybar() {
 fn long_name_is_cut_before_the_platform_column() {
     let message = Message::default();
     let mut app = app();
-    let platform = app.platforms[0].clone();
+    let platform = app.platforms()[0].clone();
     let p = ProblemFields {
         url: "https://example.com/long".into(),
         ..ProblemFields::named(&"x".repeat(200), platform.id)
@@ -112,7 +112,7 @@ fn t_hides_and_shows_the_topics() {
     let mut message = Message::default();
     let mut app = app();
     app.move_cursor(1); // Two Sum: two topics
-    let topic = app.topics[0].name.clone();
+    let topic = app.topics()[0].name.clone();
     let mut view = ProblemsView::default();
     let screen = render(&mut view, &app, &message, 100, 16);
     assert!(screen.contains(&topic));
@@ -122,7 +122,7 @@ fn t_hides_and_shows_the_topics() {
     let screen = render(&mut view, &app, &message, 100, 16);
     println!("{screen}");
     assert!(!screen.contains(&topic), "not in the list nor the details");
-    assert!(!screen.contains(&app.topics[1].name));
+    assert!(!screen.contains(&app.topics()[1].name));
     assert!(!screen.contains("+1"));
     assert!(screen.contains("Topics"), "the heading stays");
     assert!(screen.contains("  hidden"));
@@ -137,7 +137,7 @@ fn t_hides_and_shows_the_topics() {
 fn hiding_topics_keeps_the_columns_in_place() {
     let mut message = Message::default();
     let mut app = app();
-    let platform = app.platforms[0].name.clone();
+    let platform = app.platforms()[0].name.clone();
     let mut view = ProblemsView::default();
     let shown = render(&mut view, &app, &message, 100, 16);
 
@@ -281,7 +281,7 @@ fn keys_move_toggle_and_quit() {
     assert!(!app.selected().unwrap().fields.solved);
 
     press(&mut view, &mut app, &mut message, KeyCode::Char('s'));
-    assert_eq!(app.filter.selection.status, FilterStatus::Unsolved);
+    assert_eq!(app.filter().selection.status, FilterStatus::Unsolved);
 
     // Ctrl-Q is not q.
     let ctrl_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL);
@@ -303,7 +303,7 @@ fn d_asks_to_confirm_only_with_a_selection() {
         view.handle_key(&mut app, &mut message, d),
         Outcome::Open(Modal::ConfirmDelete)
     );
-    assert_eq!(app.problems.len(), 3, "nothing deleted before the answer");
+    assert_eq!(app.problems().len(), 3, "nothing deleted before the answer");
 
     let mut empty = App::new(db::open_in_memory().unwrap()).unwrap();
     assert_eq!(view.handle_key(&mut empty, &mut message, d), Outcome::Stay);
@@ -414,9 +414,9 @@ fn n_moves_into_the_panel_and_back() {
     // j/k move in the panel, not in the problem list.
     press(&mut view, &mut app, &mut message, KeyCode::Char('j'));
     press(&mut view, &mut app, &mut message, KeyCode::Char('j')); // already the last
-    assert_eq!(app.cursor, 0);
+    assert_eq!(app.cursor(), 0);
     let dfs = app
-        .notes
+        .notes()
         .iter()
         .find(|n| n.fields.title == "DFS")
         .unwrap()
@@ -554,14 +554,14 @@ fn details_keys_move_between_problems_and_go_back() {
     let mut view = narrow_details(&mut app, &mut message);
 
     press(&mut view, &mut app, &mut message, KeyCode::Char('j'));
-    assert_eq!(app.cursor, 1);
+    assert_eq!(app.cursor(), 1);
     let screen = render(&mut view, &app, &message, 60, 16);
     assert!(screen.contains("Two Sum"), "the next problem's details");
     press(&mut view, &mut app, &mut message, KeyCode::Down);
-    assert_eq!(app.cursor, 2);
+    assert_eq!(app.cursor(), 2);
     press(&mut view, &mut app, &mut message, KeyCode::Char('k'));
     press(&mut view, &mut app, &mut message, KeyCode::Up);
-    assert_eq!(app.cursor, 0);
+    assert_eq!(app.cursor(), 0);
     assert_eq!(view.focus, Focus::Details, "still in the details");
 
     for code in [
@@ -672,12 +672,12 @@ fn focus_returns_when_the_notes_are_gone() {
     let mut view = ProblemsView::default();
     render(&mut view, &app, &message, 100, 24);
     press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
-    while !app.notes.is_empty() {
+    while !app.notes().is_empty() {
         app.delete_selected_note().unwrap().fresh(); // as on the notes screen
     }
     press(&mut view, &mut app, &mut message, KeyCode::Char('j'));
     assert_eq!(view.focus, Focus::List);
-    assert_eq!(app.cursor, 1, "j moved the problem list");
+    assert_eq!(app.cursor(), 1, "j moved the problem list");
 }
 
 #[test]
@@ -690,12 +690,12 @@ fn narrow_focus_returns_to_the_details_when_the_notes_are_gone() {
     render(&mut view, &app, &message, 60, 24);
     press(&mut view, &mut app, &mut message, KeyCode::Char('n'));
     assert_eq!(view.focus, Focus::Notes);
-    while !app.notes.is_empty() {
+    while !app.notes().is_empty() {
         app.delete_selected_note().unwrap().fresh(); // as on the notes screen
     }
     press(&mut view, &mut app, &mut message, KeyCode::Char('j'));
     assert_eq!(view.focus, Focus::Details);
-    assert_eq!(app.cursor, 1, "j moved to the next problem");
+    assert_eq!(app.cursor(), 1, "j moved to the next problem");
 }
 
 #[test]
@@ -725,10 +725,10 @@ fn s_reports_a_filter_that_cannot_be_saved() {
     let mut message = Message::default();
     let mut app = app();
     // The active filter is gone: storing its status fails.
-    delete_stored_filter(&app, app.filter.id);
+    delete_stored_filter(&app, app.filter().id);
     let mut view = ProblemsView::default();
     press(&mut view, &mut app, &mut message, KeyCode::Char('s'));
-    assert_eq!(app.filter.selection.status, FilterStatus::All);
+    assert_eq!(app.filter().selection.status, FilterStatus::All);
     assert_eq!(
         message.text(),
         "Cannot save the filter: the filter no longer exists"
@@ -740,7 +740,7 @@ fn space_reports_a_problem_that_cannot_be_updated() {
     let mut message = Message::default();
     let mut app = app();
     // Listed, but not stored (deleted behind the app's back).
-    delete_stored_problem(&app, app.problems[0].id);
+    delete_stored_problem(&app, app.problems()[0].id);
     let mut view = ProblemsView::default();
     press(&mut view, &mut app, &mut message, KeyCode::Char(' '));
     assert_eq!(

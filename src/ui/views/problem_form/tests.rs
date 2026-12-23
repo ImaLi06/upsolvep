@@ -40,7 +40,7 @@ fn new_problem_typed_and_saved() {
     let mut message = Message::default();
     let mut app = app();
     let mut form = ProblemForm::new(&app, None);
-    assert_eq!(form.p.platform_id, app.platforms[0].id);
+    assert_eq!(form.p.platform_id, app.platforms()[0].id);
 
     type_text(&mut form, &mut app, &mut message, "Two sums"); // 's' is typed, not saved
     assert_eq!(
@@ -64,8 +64,8 @@ fn new_problem_typed_and_saved() {
 #[test]
 fn new_problem_takes_the_selected_platform() {
     let mut app = app();
-    let last = app.platforms.last().unwrap().id;
-    assert_ne!(last, app.platforms[0].id, "the seed has two platforms");
+    let last = app.platforms().last().unwrap().id;
+    assert_ne!(last, app.platforms()[0].id, "the seed has two platforms");
     app.save_problem(None, &ProblemFields::named("A", last))
         .unwrap()
         .fresh();
@@ -91,7 +91,7 @@ fn empty_name_is_not_saved() {
     );
     assert_eq!(message.kind(), Some(Kind::Error));
     assert_eq!(form.field, Field::Name, "focus goes to the name");
-    assert!(app.problems.is_empty());
+    assert!(app.problems().is_empty());
 }
 
 #[test]
@@ -113,8 +113,8 @@ fn edit_keeps_the_id() {
         Step::Close { saved: true }
     );
 
-    assert_eq!(app.problems.len(), 1);
-    let p = &app.problems[0];
+    assert_eq!(app.problems().len(), 1);
+    let p = &app.problems()[0];
     assert_eq!(
         (p.id, p.fields.name.as_str(), p.fields.solved),
         (id, "Old name", true)
@@ -127,7 +127,7 @@ fn failed_save_keeps_the_form_and_says_why() {
     let mut app = app();
     let gone = Problem {
         id: db::testing::unknown(),
-        fields: ProblemFields::named("Gone", app.platforms[0].id),
+        fields: ProblemFields::named("Gone", app.platforms()[0].id),
     };
     let mut form = ProblemForm::new(&app, Some(gone));
     type_text(&mut form, &mut app, &mut message, " edited");
@@ -163,14 +163,14 @@ fn saved_but_hidden_says_so() {
 fn platform_cycles_and_pickers_are_requested() {
     let mut message = Message::default();
     let mut app = app();
-    let n = app.platforms.len();
+    let n = app.platforms().len();
     let mut form = ProblemForm::new(&app, None);
     form.field = Field::Platform;
 
     form.handle_key(&mut app, &mut message, key(KeyCode::Char('h'))); // first -> last
-    assert_eq!(form.p.platform_id, app.platforms[n - 1].id);
+    assert_eq!(form.p.platform_id, app.platforms()[n - 1].id);
     form.handle_key(&mut app, &mut message, key(KeyCode::Right)); // last -> first
-    assert_eq!(form.p.platform_id, app.platforms[0].id);
+    assert_eq!(form.p.platform_id, app.platforms()[0].id);
 
     let enter = key(KeyCode::Enter);
     assert_eq!(
@@ -209,7 +209,7 @@ fn esc_without_changes_closes() {
 fn esc_with_changes_asks() {
     let mut message = Message::default();
     let mut app = app();
-    let platform = app.platforms[0].id;
+    let platform = app.platforms()[0].id;
     app.save_problem(None, &ProblemFields::named("A", platform))
         .unwrap()
         .fresh();
@@ -226,7 +226,7 @@ fn esc_with_changes_asks() {
         ("platform", |f, app| f.cycle_platform(app, 1)),
         ("status", |f, _| f.p.solved = true),
         ("topics", |f, app| {
-            f.p.topic_ids.insert(app.topics[0].id);
+            f.p.topic_ids.insert(app.topics()[0].id);
         }),
         ("contest", |f, _| {
             f.p.contest_id = Some(db::testing::unknown())
@@ -243,7 +243,7 @@ fn esc_with_changes_asks() {
             );
         }
     }
-    assert_eq!(app.problems[0].fields.name, "A", "nothing was saved");
+    assert_eq!(app.problems()[0].fields.name, "A", "nothing was saved");
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn contest_form_validates_and_creates() {
     );
     assert_eq!(message.kind(), Some(Kind::Error));
     assert_eq!(form.field, C_NAME, "focus goes to the name");
-    assert!(app.contests.is_empty());
+    assert!(app.contests().is_empty());
 
     for c in "ICPC".chars() {
         form.handle_key(&mut app, &mut message, key(KeyCode::Char(c)));
@@ -340,7 +340,7 @@ fn contest_form_validates_and_creates() {
     else {
         panic!("Enter on the last field saves");
     };
-    let created = find(&app.contests, id).unwrap();
+    let created = find(app.contests(), id).unwrap();
     assert_eq!(
         (
             created.fields.name.as_str(),
@@ -360,7 +360,7 @@ fn contest_form_validates_and_creates() {
         message.text(),
         "Cannot create the contest: a contest with that name and year already exists"
     );
-    assert_eq!(app.contests.len(), 1);
+    assert_eq!(app.contests().len(), 1);
 }
 
 #[test]
@@ -398,7 +398,7 @@ fn contest_form_esc_asks_only_with_text() {
             ContestStep::Done(None)
         );
     }
-    assert!(app.contests.is_empty(), "nothing was created");
+    assert!(app.contests().is_empty(), "nothing was created");
 }
 
 #[test]
@@ -443,7 +443,7 @@ fn screen(draw_frame: impl FnOnce(&mut Frame)) -> String {
 fn edit_form_says_edit() {
     let message = Message::default();
     let mut app = app();
-    let platform = app.platforms[0].id;
+    let platform = app.platforms()[0].id;
     app.save_problem(None, &ProblemFields::named("A", platform))
         .unwrap()
         .fresh();

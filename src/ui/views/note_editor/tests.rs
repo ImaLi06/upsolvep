@@ -79,7 +79,7 @@ fn empty_title_is_not_saved() {
     );
     assert_eq!(ed.focus, Focus::Title, "back to the field to fix");
     assert_eq!(ed.body_text(), "text", "the text is kept");
-    assert!(app.notes.is_empty());
+    assert!(app.notes().is_empty());
 }
 
 #[test]
@@ -160,7 +160,7 @@ fn edit_an_existing_note() {
         got.fields.body, "BFS!\nDFS",
         "the cursor starts on the first line"
     );
-    assert_eq!(app.notes.len(), 1);
+    assert_eq!(app.notes().len(), 1);
 }
 
 #[test]
@@ -252,7 +252,7 @@ fn too_small_terminal() {
 
 /// A problem named `name` on the first platform, saved; returns its id.
 fn add_problem(app: &mut App, name: &str) -> Id<Problem> {
-    let p = crate::model::ProblemFields::named(name, app.platforms[0].id);
+    let p = crate::model::ProblemFields::named(name, app.platforms()[0].id);
     app.save_problem(None, &p).unwrap().fresh();
     app.selected().unwrap().id
 }
@@ -262,7 +262,7 @@ fn links_are_saved_and_count_as_changes() {
     let mut message = Message::default();
     let mut app = app();
     let problem_id = add_problem(&mut app, "Two Sum");
-    let topic_id = app.topics[0].id;
+    let topic_id = app.topics()[0].id;
 
     let mut ed = NoteEditor::new(None);
     type_text(&mut ed, &mut app, &mut message, "Hashing");
@@ -324,7 +324,7 @@ fn problem_items_are_every_problem_by_name() {
     }
     app.cycle_status().unwrap().fresh(); // unsolved only
     app.cycle_status().unwrap().fresh(); // solved only: none listed on the main screen
-    assert!(app.problems.is_empty());
+    assert!(app.problems().is_empty());
     let labels: Vec<String> = problem_items(&app).into_iter().map(|i| i.label).collect();
     assert_eq!(
         labels,
@@ -339,7 +339,9 @@ fn draws_linked_names() {
     let mut app = app();
     let problem_id = add_problem(&mut app, "Static Range Minimum Queries");
     let mut ed = NoteEditor::new(None);
-    ed.topic_ids = [app.topics[0].id, app.topics[1].id].into_iter().collect();
+    ed.topic_ids = [app.topics()[0].id, app.topics()[1].id]
+        .into_iter()
+        .collect();
     ed.problem_ids = [problem_id].into_iter().collect();
     ed.focus = Focus::Problems;
 
@@ -347,7 +349,8 @@ fn draws_linked_names() {
     println!("{screen}");
     let topics = format!(
         "│   Topics    {}, {}",
-        app.topics[0].name, app.topics[1].name
+        app.topics()[0].name,
+        app.topics()[1].name
     );
     assert!(screen.contains(&topics));
     assert!(screen.contains("│ › Problems  Static Range Minimum Queries"));

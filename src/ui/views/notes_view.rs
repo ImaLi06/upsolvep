@@ -92,7 +92,7 @@ impl NotesView {
         ])
         .areas(area);
 
-        let summary = match app.notes.len() {
+        let summary = match app.notes().len() {
             1 => "1 note".to_string(),
             n => format!("{n} notes"),
         };
@@ -123,7 +123,7 @@ impl NotesView {
         frame.render_widget(block, area);
         self.list_rows = usize::from(inner.height);
 
-        if app.notes.is_empty() {
+        if app.notes().is_empty() {
             let text = vec![
                 Line::raw(""),
                 Line::styled("  No notes yet.", fg(DIM)),
@@ -144,9 +144,9 @@ impl NotesView {
             Constraint::Length(title_cols as u16),
             Constraint::Length(DATE_COLS as u16),
         ];
-        let rows = app.notes.iter().enumerate().map(|(i, n)| {
+        let rows = app.notes().iter().enumerate().map(|(i, n)| {
             let mut title_style = Style::new();
-            if i == app.note_cursor {
+            if i == app.note_cursor() {
                 title_style = title_style.add_modifier(Modifier::BOLD);
             }
             Row::new([
@@ -159,7 +159,7 @@ impl NotesView {
             .row_highlight_style(Style::new().bg(SELECTED_BG))
             .highlight_symbol(Span::styled(CURSOR, fg(ACCENT)))
             .highlight_spacing(HighlightSpacing::Always);
-        self.table.select(Some(app.note_cursor));
+        self.table.select(Some(app.note_cursor()));
         frame.render_stateful_widget(table, inner, &mut self.table);
     }
 
@@ -210,7 +210,7 @@ impl NotesView {
             return Outcome::Stay;
         };
         let page = self.list_rows.saturating_sub(1).max(1) as isize;
-        let len = app.notes.len() as isize;
+        let len = app.notes().len() as isize;
 
         match action {
             // These need a selected note.
@@ -396,7 +396,7 @@ fn topic_names(app: &App, n: &Note) -> Vec<String> {
     n.fields
         .topic_ids
         .iter()
-        .filter_map(|id| find(&app.topics, id))
+        .filter_map(|id| find(app.topics(), id))
         .map(|t| t.name.clone())
         .collect()
 }
@@ -405,7 +405,7 @@ fn problem_names(app: &App, n: &Note) -> Vec<String> {
     n.fields
         .problem_ids
         .iter()
-        .filter_map(|id| app.problem_names.get(&id).cloned())
+        .filter_map(|id| app.problem_names().get(&id).cloned())
         .collect()
 }
 
@@ -425,11 +425,11 @@ mod tests {
         let mut app = App::new(db::open_in_memory().unwrap()).unwrap();
         let p = ProblemFields {
             url: "https://cses.fi/problemset/task/1647".into(),
-            ..ProblemFields::named("Static Range Minimum Queries", app.platforms[0].id)
+            ..ProblemFields::named("Static Range Minimum Queries", app.platforms()[0].id)
         };
         app.save_problem(None, &p).unwrap().fresh();
         let problem_id = app.selected().unwrap().id;
-        let topic = app.topics[0].clone();
+        let topic = app.topics()[0].clone();
 
         app.save_note(
             None,
@@ -484,11 +484,11 @@ mod tests {
         assert!(screen.contains("2 Notes") && screen.contains("2 notes"));
         assert!(screen.contains("╭─ Notes ") && screen.contains("╭─ Note "));
         assert!(screen.contains("│▸Segment tree"));
-        let today = time::date(app.notes[0].updated_at);
+        let today = time::date(app.notes()[0].updated_at);
         assert!(screen.contains(&format!("{today} │")), "date column");
         assert!(screen.contains("│ Empty "), "no mark on other rows");
         assert!(screen.contains("created ")); // never edited: no "edited"
-        assert!(screen.contains(&format!("Topics    {}", app.topics[0].name)));
+        assert!(screen.contains(&format!("Topics    {}", app.topics()[0].name)));
         assert!(screen.contains("Problems  Static Range Minimum Queries"));
         assert!(screen.contains("# Lazy propagation"));
         assert!(screen.contains("d delete") && screen.contains("q quit"));
@@ -652,14 +652,14 @@ mod tests {
         view.handle_key(&mut app, key(KeyCode::Char('j')));
         assert_eq!(app.selected_note().unwrap().fields.title, "Empty");
         view.handle_key(&mut app, key(KeyCode::Char('g')));
-        assert_eq!(app.note_cursor, 0);
+        assert_eq!(app.note_cursor(), 0);
 
         let d = key(KeyCode::Char('d'));
         assert_eq!(
             view.handle_key(&mut app, d),
             Outcome::Open(Modal::ConfirmDelete)
         );
-        assert_eq!(app.notes.len(), 2, "nothing deleted before the answer");
+        assert_eq!(app.notes().len(), 2, "nothing deleted before the answer");
 
         // Esc never quits; q does on the list.
         assert_eq!(view.handle_key(&mut app, key(KeyCode::Esc)), Outcome::Stay);
@@ -709,9 +709,9 @@ mod tests {
         view.handle_key(&mut app, key(KeyCode::Char('k')));
 
         view.handle_key(&mut app, key(KeyCode::Enter));
-        let cursor = app.note_cursor;
+        let cursor = app.note_cursor();
         view.handle_key(&mut app, key(KeyCode::Char('j')));
-        assert_eq!(app.note_cursor, cursor, "j scrolls, the cursor stays");
+        assert_eq!(app.note_cursor(), cursor, "j scrolls, the cursor stays");
         let screen = render(&mut view, &app, &message, 100, 20);
         println!("{screen}");
         assert!(screen.contains(" rows 2–16 of 46 ") && screen.contains("line 10"));

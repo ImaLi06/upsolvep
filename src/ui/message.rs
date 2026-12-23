@@ -157,7 +157,7 @@ mod tests {
     fn error_says_what_failed_and_why() {
         let mut app = app();
         let mut message = Message::default();
-        let result = app.delete_saved_filter(app.default_filter_id);
+        let result = app.delete_saved_filter(app.default_filter_id());
         assert_eq!(report(&mut message, Action::DeleteFilter, result), None);
         assert_eq!(
             message.text(),
@@ -171,7 +171,7 @@ mod tests {
         let mut message = Message::default();
         let result = app.save_filter_as(&Selection::default(), "Mine");
         let id = report(&mut message, Action::SaveFilter, result).unwrap();
-        assert_eq!(app.saved_filters[0].id, id);
+        assert_eq!(app.saved_filters()[0].id, id);
         assert!(message.is_empty());
     }
 

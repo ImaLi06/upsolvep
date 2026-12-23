@@ -19,8 +19,9 @@ Rules:
 
 - Each layer only calls the ones below it. `model` depends on nothing in the
   crate: no SQLite, no terminal code.
-- The UI never sees the database. `App`'s connection is a private field, so
-  `src/ui/` cannot reach it; the compiler rejects any attempt.
+- The UI never sees the database, and never changes the state directly.
+  `App`'s fields are private: `src/ui/` reads them through accessors and
+  changes them only through actions; the compiler rejects anything else.
 - `src/error.rs` (the error type) and `src/paths.rs` (where the database
   lives) are shared by everyone and belong to no layer.
 
@@ -78,7 +79,7 @@ upsolvep/
     │   ├── note.rs          create(), get() (tests), load(), update(), delete()
     │   └── filter.rs        get(), get_default(), load_saved(), set_selection(), create(), delete()
     ├── app/
-    │   ├── mod.rs           App struct, Done, new(), cursor, reload(), testing helpers
+    │   ├── mod.rs           App struct and accessors, Done, new(), cursor, reload(), testing helpers
     │   ├── problems.rs      toggle_solved, delete_selected, save_problem (Saved), create_contest
     │   ├── notes.rs         selected_note, notes_of, move_note_cursor, save_note, delete_selected_note
     │   └── filters.rs       cycle_status, apply_filter, activate_filter, save_filter_as,
@@ -194,7 +195,7 @@ named after the rule it enforces, not a column.
   id where a category id goes does not compile. `Id::new(raw)` / `id.get()`
   convert from and to the stored integer; `db/id.rs` maps it to SQLite.
 - **`HasId` + `find(&items, id)`**: every entity has a database id; `find`
-  looks one up in a slice (`find(&app.topics, id)` → `Option<&Topic>`).
+  looks one up in a slice (`find(app.topics(), id)` → `Option<&Topic>`).
 - **Optional values are `Option`**: a platform's colour, a category's icon, a
   contest's URL, a problem's contest. `NULL` in the database is `None`.
 - **Fields vs stored**: what the user enters is a fields type without an id
@@ -214,7 +215,7 @@ named after the rule it enforces, not a column.
 
 A **selection** (`model::Selection`: status, categories, topics) says which
 problems to show; a **filter** is a stored, named selection. Exactly one
-filter is **active** at a time (`app.filter`, a full copy; the database only
+filter is **active** at a time (`app.filter()`, a full copy; the database only
 stores filters, not which one is active).
 
 - On startup the **default** filter is active.
@@ -317,11 +318,13 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
 
 ## Application layer
 
-`App` (`src/app/mod.rs`) holds:
+`App` (`src/app/mod.rs`) holds the state in private fields. Each one except
+`conn` has a read accessor with the same name (`app.problems()`,
+`app.cursor()`); the lists are lent as slices:
 
 | Field                                   | Contents                                  |
 |-----------------------------------------|-------------------------------------------|
-| `conn` (private)                        | the database connection                    |
+| `conn` (no accessor)                    | the database connection                    |
 | `platforms`, `categories`, `topics`     | the catalog, loaded once                   |
 | `contests`                              | reloaded after one is created              |
 | `filter`, `default_filter_id`           | the active filter, and the default's id    |
@@ -332,7 +335,7 @@ Conventions shared by `src/db/{catalog,contest,problem,filter,note}.rs`:
 
 Actions are split by topic into `problems.rs`, `filters.rs` and `notes.rs` (separate
 `impl App` blocks; as child modules of `app` they can use the private
-connection). Every action follows the same pattern:
+fields). Every action follows the same pattern:
 
 1. Call the repository.
 2. On error, return it (`Result`) and leave the state as it was. `app` has

@@ -114,7 +114,7 @@ fn new_problem(app: &App) -> ProblemFields {
     let platform_id = app
         .selected()
         .map(|s| s.fields.platform_id)
-        .or(app.platforms.first().map(|pl| pl.id))
+        .or(app.platforms().first().map(|pl| pl.id))
         .expect("the seed always adds platforms, and they cannot be deleted");
     ProblemFields {
         name: String::new(),
@@ -289,7 +289,7 @@ impl ProblemForm {
 
     /// Index of the current platform in the catalog (0 if not found).
     fn platform_index(&self, app: &App) -> usize {
-        app.platforms
+        app.platforms()
             .iter()
             .position(|pl| pl.id == self.p.platform_id)
             .unwrap_or(0)
@@ -297,12 +297,12 @@ impl ProblemForm {
 
     /// Previous (-1) or next (1) platform, wrapping around.
     fn cycle_platform(&mut self, app: &App, step: isize) {
-        let n = app.platforms.len() as isize;
+        let n = app.platforms().len() as isize;
         if n == 0 {
             return;
         }
         let i = (self.platform_index(app) as isize + step).rem_euclid(n);
-        self.p.platform_id = app.platforms[i as usize].id;
+        self.p.platform_id = app.platforms()[i as usize].id;
     }
 
     /// Open a picker over the form and store what was chosen.
@@ -317,7 +317,7 @@ impl ProblemForm {
         match what {
             Pick::Platform => {
                 let items: Vec<PickerItem<Platform>> = app
-                    .platforms
+                    .platforms()
                     .iter()
                     .map(|pl| PickerItem {
                         label: pl.name.clone(),
@@ -349,7 +349,7 @@ impl ProblemForm {
                         ..Default::default()
                     },
                 ];
-                items.extend(app.contests.iter().map(|c| PickerItem {
+                items.extend(app.contests().iter().map(|c| PickerItem {
                     label: format!("{} {}", c.fields.name, c.fields.year),
                     id: Some(c.id),
                     ..Default::default()
@@ -357,7 +357,7 @@ impl ProblemForm {
                 let initial = self
                     .p
                     .contest_id
-                    .and_then(|id| app.contests.iter().position(|c| c.id == id))
+                    .and_then(|id| app.contests().iter().position(|c| c.id == id))
                     .map_or(0, |i| i + 2);
                 let background = |f: &mut Frame| {
                     view.draw(f, app, message);
@@ -383,7 +383,7 @@ impl ProblemForm {
             }
 
             Pick::Topics => {
-                let items = picker::topic_items(&app.categories, &app.topics);
+                let items = picker::topic_items(app.categories(), app.topics());
                 // Copied first: the background closure below borrows the
                 // whole form (to redraw it), so `self.p.topic_ids` cannot be
                 // lent to the picker at the same time.
@@ -497,7 +497,7 @@ impl ProblemForm {
                 };
                 Line::styled(fit(&text, cols), style)
             }
-            Field::Contest => match self.p.contest_id.and_then(|id| find(&app.contests, id)) {
+            Field::Contest => match self.p.contest_id.and_then(|id| find(app.contests(), id)) {
                 Some(c) => Line::raw(fit(&format!("{} {}", c.fields.name, c.fields.year), cols)),
                 None => Line::styled("—", fg(DIM)),
             },
@@ -506,7 +506,7 @@ impl ProblemForm {
                     .p
                     .topic_ids
                     .iter()
-                    .filter_map(|id| find(&app.topics, id))
+                    .filter_map(|id| find(app.topics(), id))
                     .map(|t| t.name.as_str())
                     .collect();
                 if names.is_empty() {

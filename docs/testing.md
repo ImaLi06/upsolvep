@@ -117,7 +117,8 @@ fn create_is_atomic() {
 The helpers in `app::tests` (`app()`, `problem(&app, name)`) are shared with
 `app::problems`, `app::filters` and `app::notes`. Actions are called as the UI
 would and the test checks the resulting state: `app.problems`, `app.cursor`,
-`app.filter`, `app.notes`. An action that returns
+`app.filter`, `app.notes` (the fields: these tests are child modules of `app`;
+UI tests use the accessors, `app.problems()`). An action that returns
 `Result<Done<T>>` is checked with `.unwrap().fresh()`, which also asserts
 that no reload failed; error paths match the variant
 (`matches!(r, Err(Error::Duplicate { .. }))`). A broken table
@@ -125,7 +126,7 @@ that no reload failed; error paths match the variant
 
 The UI cannot reach the database, and neither can UI tests: they check
 everything through `App`; notes for a test are stored with `app.save_note`.
-They never write to `App`'s fields either: the cursor moves with
+They cannot write to `App`'s fields either (private): the cursor moves with
 `move_cursor` / `move_note_cursor`. To force an error, a UI test either
 puts an id that no row has (`db::testing::unknown()`) in the copy being
 edited or passes it to an action, or deletes a row behind the app's back
@@ -171,7 +172,7 @@ in forms and the filter popup,
 ```rust
 let d = KeyEvent::from(KeyCode::Char('d'));
 assert_eq!(view.handle_key(&mut app, &mut message, d), Outcome::Open(Modal::ConfirmDelete));
-assert_eq!(app.problems.len(), 3, "nothing deleted before the answer");
+assert_eq!(app.problems().len(), 3, "nothing deleted before the answer");
 
 let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
 assert_eq!(form.handle_key(&mut app, &mut message, ctrl_s), Step::Close { saved: true });
